@@ -1,4 +1,7 @@
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -116,17 +119,141 @@ def test_active_intake_has_no_draft_control() -> None:
     assert "agent_pr_draft" not in intake
 
 
+def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Path) -> None:
+    """Verify intake accepts digit agent labels, rejects metadata, and skips registry lookup."""
+
+    if "agentKeyFromLabel" in intake:
+        assert ".github/scripts/agent_registry.js" in intake
+        assert re.search(
+            r"const\s*\{[^}]*\bagentKeyFromLabel\b[^}]*\}\s*=\s*require\(registryPath\)",
+            intake,
+        )
+        assert "labels.map(agentKeyFromLabel).find(Boolean)" in intake
+
+        registry = registry_path.read_text(encoding="utf-8")
+        assert "function agentKeyFromLabel(label)" in registry
+        assert "normalizeLabel(label).match(/^agents?:([a-z0-9-]+)$/)" in registry
+
+        node = shutil.which("node")
+        assert node is not None, "Node.js is required to verify agent_registry.js"
+        probe = """
+const { agentKeyFromLabel } = require(process.argv[1]);
+process.stdout.write(JSON.stringify({
+  codex: agentKeyFromLabel('agent:codex'),
+  digits: agentKeyFromLabel('agent:provider-2'),
+  plural_upper: agentKeyFromLabel('Agents:Model-4o'),
+  formatted: agentKeyFromLabel('agents:formatted'),
+  keepalive: agentKeyFromLabel('agents:keepalive'),
+  auto: agentKeyFromLabel('agent:auto'),
+  retry: agentKeyFromLabel('agent:retry'),
+  unrelated: agentKeyFromLabel('bug'),
+  invalid: agentKeyFromLabel('agent:bad_name'),
+}));
+"""
+        proc = subprocess.run(
+            [node, "-e", probe, str(registry_path.resolve())],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert json.loads(proc.stdout) == {
+            "codex": "codex",
+            "digits": "provider-2",
+            "plural_upper": "model-4o",
+            "formatted": "",
+            "keepalive": "",
+            "auto": "",
+            "retry": "",
+            "unrelated": "",
+            "invalid": "",
+        }
+    else:
+        assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
+        assert "!metadataLabels.has(suffix)" in intake
+
+
 def test_issue_intake_docs_match_permissive_label_filter() -> None:
     intake = (ROOT / ".github/workflows/agents-issue-intake.yml").read_text(encoding="utf-8")
+    registry_path = ROOT / ".github/scripts/agent_registry.js"
     system_docs = (ROOT / "docs/ci/WORKFLOW_SYSTEM.md").read_text(encoding="utf-8")
     normalized_docs = " ".join(system_docs.split())
 
     # The shared intake accepts digits in provider names as well as letters and hyphens.
-    assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
-    assert "!metadataLabels.has(suffix)" in intake
+    _assert_issue_intake_permissive_label_filter(intake, registry_path)
     assert "does not validate the suffix against the local agent registry" in normalized_docs
     assert "registered `agent:*`" not in system_docs
     assert "registered agent labels" not in system_docs
+
+
+def test_issue_intake_permissive_label_filter_supports_delegated_registry_helper(
+    tmp_path: Path,
+) -> None:
+    synced_intake = """
+          sparse-checkout: |
+            .github/scripts/agent_registry.js
+          script: |
+            const registryPath = './.github/scripts/agent_registry.js';
+            if (eventName === 'issues') {
+              const { agentKeyFromLabel, findIntakeHoldLabels } = require(registryPath);
+              const agentKey = labels.map(agentKeyFromLabel).find(Boolean);
+            }
+    """
+    synced_registry = """
+'use strict';
+
+function normalizeLabel(label) {
+  if (!label) return '';
+  if (typeof label === 'string') return label.trim().toLowerCase();
+  if (typeof label === 'object' && typeof label.name === 'string') {
+    return label.name.trim().toLowerCase();
+  }
+  return '';
+}
+
+const NON_AGENT_LABEL_SUFFIXES = new Set([
+  'auto', 'needs-attention', 'rate-limited', 'retry',
+  'keepalive', 'formatted', 'optimize', 'allow-change',
+]);
+
+function agentKeyFromLabel(label) {
+  const match = normalizeLabel(label).match(/^agents?:([a-z0-9-]+)$/);
+  if (!match || NON_AGENT_LABEL_SUFFIXES.has(match[1])) {
+    return '';
+  }
+  return match[1];
+}
+
+module.exports = { agentKeyFromLabel };
+"""
+    registry_file = tmp_path / "agent_registry.js"
+    registry_file.write_text(synced_registry, encoding="utf-8")
+
+    _assert_issue_intake_permissive_label_filter(synced_intake, registry_file)
+
+    registry_no_digits = tmp_path / "agent_registry_no_digits.js"
+    registry_no_digits.write_text(
+        synced_registry.replace("[a-z0-9-]+", "[a-z-]+"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(synced_intake, registry_no_digits)
+
+    registry_inverted_metadata = tmp_path / "agent_registry_inverted_metadata.js"
+    registry_inverted_metadata.write_text(
+        synced_registry.replace(
+            "NON_AGENT_LABEL_SUFFIXES.has(match[1])",
+            "!NON_AGENT_LABEL_SUFFIXES.has(match[1])",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(synced_intake, registry_inverted_metadata)
+
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            synced_intake.replace("labels.map(agentKeyFromLabel).find(Boolean)", "''"),
+            registry_file,
+        )
 
 
 def test_documented_agent_entrypoints_match_workflow_topology() -> None:
