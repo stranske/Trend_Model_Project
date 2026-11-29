@@ -116,17 +116,58 @@ def test_active_intake_has_no_draft_control() -> None:
     assert "agent_pr_draft" not in intake
 
 
+def _assert_issue_intake_permissive_label_filter(intake: str, registry: str) -> None:
+    """Assert issue intake accepts alphanumeric/hyphen agent labels and filters metadata suffixes."""
+
+    if "agentKeyFromLabel" in intake:
+        assert (
+            "const { agentKeyFromLabel, findIntakeHoldLabels } = require(registryPath);" in intake
+        )
+        assert "labels.map(agentKeyFromLabel).find(Boolean)" in intake
+        assert "function agentKeyFromLabel(label)" in registry
+        assert "normalizeLabel(label).match(/^agents?:([a-z0-9-]+)$/)" in registry
+        assert "NON_AGENT_LABEL_SUFFIXES.has(match[1])" in registry
+    else:
+        assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
+        assert "!metadataLabels.has(suffix)" in intake
+
+
 def test_issue_intake_docs_match_permissive_label_filter() -> None:
     intake = (ROOT / ".github/workflows/agents-issue-intake.yml").read_text(encoding="utf-8")
+    registry = (ROOT / ".github/scripts/agent_registry.js").read_text(encoding="utf-8")
     system_docs = (ROOT / "docs/ci/WORKFLOW_SYSTEM.md").read_text(encoding="utf-8")
     normalized_docs = " ".join(system_docs.split())
 
     # The shared intake accepts digits in provider names as well as letters and hyphens.
-    assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
-    assert "!metadataLabels.has(suffix)" in intake
+    _assert_issue_intake_permissive_label_filter(intake, registry)
     assert "does not validate the suffix against the local agent registry" in normalized_docs
     assert "registered `agent:*`" not in system_docs
     assert "registered agent labels" not in system_docs
+
+
+def test_issue_intake_permissive_label_filter_supports_synced_registry_helper() -> None:
+    synced_intake = """
+    if (eventName === 'issues') {
+      const { agentKeyFromLabel, findIntakeHoldLabels } = require(registryPath);
+      const agentKey = labels.map(agentKeyFromLabel).find(Boolean);
+    }
+    """
+    synced_registry = """
+    function agentKeyFromLabel(label) {
+      const match = normalizeLabel(label).match(/^agents?:([a-z0-9-]+)$/);
+      if (!match || NON_AGENT_LABEL_SUFFIXES.has(match[1])) {
+        return '';
+      }
+      return match[1];
+    }
+    """
+    _assert_issue_intake_permissive_label_filter(synced_intake, synced_registry)
+
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            synced_intake,
+            synced_registry.replace("[a-z0-9-]+", "[a-z-]+"),
+        )
 
 
 def test_documented_agent_entrypoints_match_workflow_topology() -> None:
