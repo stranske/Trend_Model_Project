@@ -126,14 +126,12 @@ const labels = JSON.parse(process.argv[2]);
 if (typeof registry.agentKeyFromLabel !== 'function') {
   throw new Error('agentKeyFromLabel export missing');
 }
-const results = Object.fromEntries(
-  labels.map((label) => [label, registry.agentKeyFromLabel(label)]),
-);
+const results = labels.map((label) => registry.agentKeyFromLabel(label));
 process.stdout.write(JSON.stringify(results));
 """
 
 
-def _eval_agent_key_from_label(registry_path: Path, labels: list[str]) -> dict[str, str]:
+def _eval_agent_key_from_label(registry_path: Path, labels: list[object]) -> list[str]:
     """Execute ``agentKeyFromLabel`` from ``registry_path`` against ``labels`` via Node."""
 
     node = shutil.which("node")
@@ -156,7 +154,7 @@ def _eval_agent_key_from_label(registry_path: Path, labels: list[str]) -> dict[s
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    return dict(json.loads(completed.stdout))
+    return list(json.loads(completed.stdout))
 
 
 def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Path) -> None:
@@ -169,22 +167,31 @@ def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Pat
             intake,
         )
         assert "labels.map(agentKeyFromLabel).find(Boolean)" in intake
-        expected = {
-            "agent:codex": "codex",
-            "agent:gpt-5": "gpt-5",
-            "agents:claude-4": "claude-4",
-            "Agent:Provider-2": "provider-2",
-            "Agents:Model-4o": "model-4o",
-            "agents:formatted": "",
-            "agent:keepalive": "",
-            "agents:keepalive": "",
-            "agent:auto": "",
-            "agent:retry": "",
-            "agents:paused": "",
-            "bug": "",
-            "agent:invalid_name": "",
-        }
-        assert _eval_agent_key_from_label(registry_path, list(expected)) == expected
+        expected: list[tuple[object, str]] = [
+            ("agent:codex", "codex"),
+            ("agent:gpt-5", "gpt-5"),
+            ("agents:claude-4", "claude-4"),
+            ("Agent:Provider-2", "provider-2"),
+            ("Agents:Model-4o", "model-4o"),
+            ("  Agent:Provider-2  ", "provider-2"),
+            ({"name": "  Agent:Provider-2  "}, "provider-2"),
+            ({"name": "  agents:keepalive  "}, ""),
+            ({"name": 123}, ""),
+            (None, ""),
+            ("", ""),
+            (123, ""),
+            ("agents:formatted", ""),
+            ("agent:keepalive", ""),
+            ("agents:keepalive", ""),
+            ("agent:auto", ""),
+            ("agent:retry", ""),
+            ("agents:paused", ""),
+            ("bug", ""),
+            ("agent:invalid_name", ""),
+        ]
+        labels = [label for label, _ in expected]
+        actual = _eval_agent_key_from_label(registry_path, labels)
+        assert list(zip(labels, actual, strict=True)) == expected
     else:
         assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
         assert "return !metadataLabels.has(suffix);" in intake
@@ -281,6 +288,18 @@ def test_issue_intake_permissive_label_filter_supports_synced_registry_helper(
             synced_intake.replace("labels.map(agentKeyFromLabel).find(Boolean)", "''"),
             registry_path,
         )
+
+    # Dropping object-label normalization must fail.
+    no_object_norm_path = tmp_path / "agent_registry_no_object_norm.js"
+    no_object_norm_path.write_text(
+        synced_registry.replace(
+            "typeof label === 'object' && typeof label.name === 'string'",
+            "false",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(synced_intake, no_object_norm_path)
 
 
 def test_documented_agent_entrypoints_match_workflow_topology() -> None:
