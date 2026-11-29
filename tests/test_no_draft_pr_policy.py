@@ -126,14 +126,12 @@ const labels = JSON.parse(process.argv[2]);
 if (typeof registry.agentKeyFromLabel !== 'function') {
   throw new Error('agentKeyFromLabel export missing');
 }
-const results = Object.fromEntries(
-  labels.map((label) => [label, registry.agentKeyFromLabel(label)]),
-);
+const results = labels.map((label) => registry.agentKeyFromLabel(label));
 process.stdout.write(JSON.stringify(results));
 """
 
 
-def _eval_agent_key_from_label(registry_path: Path, labels: list[str]) -> dict[str, str]:
+def _eval_agent_key_from_label(registry_path: Path, labels: list[object]) -> list[str]:
     """Execute ``agentKeyFromLabel`` from ``registry_path`` against ``labels`` via Node."""
 
     node = shutil.which("node")
@@ -156,7 +154,7 @@ def _eval_agent_key_from_label(registry_path: Path, labels: list[str]) -> dict[s
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    return dict(json.loads(completed.stdout))
+    return list(json.loads(completed.stdout))
 
 
 def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Path) -> None:
@@ -164,23 +162,39 @@ def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Pat
 
     if "agentKeyFromLabel" in intake:
         assert re.search(
+            r"const\s+registryPath\s*=\s*['\"](?:\.\/)?\.github/scripts/agent_registry\.js['\"];",
+            intake,
+        )
+        assert re.search(
             r"const\s*\{[^}]*\bagentKeyFromLabel\b[^}]*\}\s*=\s*require\(registryPath\);",
             intake,
         )
         assert "labels.map(agentKeyFromLabel).find(Boolean)" in intake
-        expected = {
-            "agent:codex": "codex",
-            "agent:gpt-5": "gpt-5",
-            "agents:claude-4": "claude-4",
-            "Agent:Provider-2": "provider-2",
-            "agents:formatted": "",
-            "agent:keepalive": "",
-            "agent:auto": "",
-            "agents:paused": "",
-            "bug": "",
-            "agent:invalid_name": "",
-        }
-        assert _eval_agent_key_from_label(registry_path, list(expected)) == expected
+        expected: list[tuple[object, str]] = [
+            ("agent:codex", "codex"),
+            ("agent:gpt-5", "gpt-5"),
+            ("agents:claude-4", "claude-4"),
+            ("Agent:Provider-2", "provider-2"),
+            ("Agents:Model-4o", "model-4o"),
+            ("  Agent:Provider-2  ", "provider-2"),
+            ({"name": "  Agent:Provider-2  "}, "provider-2"),
+            ({"name": "  agents:keepalive  "}, ""),
+            ({"name": 123}, ""),
+            (None, ""),
+            ("", ""),
+            (123, ""),
+            ("agents:formatted", ""),
+            ("agent:keepalive", ""),
+            ("agents:keepalive", ""),
+            ("agent:auto", ""),
+            ("agent:retry", ""),
+            ("agents:paused", ""),
+            ("bug", ""),
+            ("agent:invalid_name", ""),
+        ]
+        labels = [label for label, _ in expected]
+        actual = _eval_agent_key_from_label(registry_path, labels)
+        assert list(zip(labels, actual, strict=True)) == expected
     else:
         assert "l.match(/^agents?:([a-z0-9-]+)$/i)" in intake
         assert "return !metadataLabels.has(suffix);" in intake
@@ -203,15 +217,30 @@ def test_issue_intake_permissive_label_filter_supports_synced_registry_helper(
     tmp_path: Path,
 ) -> None:
     synced_intake = """
-    if (eventName === 'issues') {
-      const { agentKeyFromLabel, findIntakeHoldLabels } = require(registryPath);
-      const agentKey = labels.map(agentKeyFromLabel).find(Boolean);
-    }
+          sparse-checkout: |
+            .github/scripts/agent_registry.js
+          script: |
+            const registryPath = './.github/scripts/agent_registry.js';
+            if (eventName === 'issues') {
+              const { agentKeyFromLabel, findIntakeHoldLabels } = require(registryPath);
+              const agentKey = labels.map(agentKeyFromLabel).find(Boolean);
+            }
     """
     synced_registry = """
-    const NON_AGENT_LABEL_SUFFIXES = new Set(['auto', 'formatted', 'keepalive', 'paused']);
+    const NON_AGENT_LABEL_SUFFIXES = new Set([
+      'auto',
+      'formatted',
+      'keepalive',
+      'paused',
+      'retry',
+    ]);
     function normalizeLabel(label) {
-      return String(label || '').trim().toLowerCase();
+      if (!label) return '';
+      if (typeof label === 'string') return label.trim().toLowerCase();
+      if (typeof label === 'object' && typeof label.name === 'string') {
+        return label.name.trim().toLowerCase();
+      }
+      return '';
     }
     function agentKeyFromLabel(label) {
       const match = normalizeLabel(label).match(/^agents?:([a-z0-9-]+)$/);
@@ -255,6 +284,65 @@ def test_issue_intake_permissive_label_filter_supports_synced_registry_helper(
     )
     with pytest.raises(AssertionError):
         _assert_issue_intake_permissive_label_filter(synced_intake, no_metadata_filter_path)
+
+    # Dropping the delegated lookup from intake must fail.
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            synced_intake.replace("labels.map(agentKeyFromLabel).find(Boolean)", "''"),
+            registry_path,
+        )
+
+    # Dropping object-label normalization must fail.
+    no_object_norm_path = tmp_path / "agent_registry_no_object_norm.js"
+    no_object_norm_path.write_text(
+        synced_registry.replace(
+            "typeof label === 'object' && typeof label.name === 'string'",
+            "false",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(synced_intake, no_object_norm_path)
+
+    # Pointing registryPath at a different module must fail even if sparse-checkout lists the file.
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            synced_intake.replace(
+                "const registryPath = './.github/scripts/agent_registry.js';",
+                "const registryPath = './.github/scripts/other_registry.js';",
+            ),
+            registry_path,
+        )
+
+    # Omitting the agentKeyFromLabel export must fail.
+    missing_export_path = tmp_path / "agent_registry_missing_export.js"
+    missing_export_path.write_text(
+        synced_registry.replace("module.exports = { agentKeyFromLabel };", "module.exports = {};"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="agentKeyFromLabel export missing"):
+        _assert_issue_intake_permissive_label_filter(synced_intake, missing_export_path)
+
+    # Pre-sync inline workflow filter fallback must accept valid filters and reject regressions.
+    legacy_intake = """
+    const agentLabels = labels.filter((l) => {
+      const m = l.match(/^agents?:([a-z0-9-]+)$/i);
+      if (!m) return false;
+      const suffix = m[1].toLowerCase();
+      return !metadataLabels.has(suffix);
+    });
+    """
+    _assert_issue_intake_permissive_label_filter(legacy_intake, registry_path)
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            legacy_intake.replace("[a-z0-9-]+", "[a-z-]+"),
+            registry_path,
+        )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            legacy_intake.replace("return !metadataLabels.has(suffix);", "return true;"),
+            registry_path,
+        )
 
 
 def test_documented_agent_entrypoints_match_workflow_topology() -> None:
