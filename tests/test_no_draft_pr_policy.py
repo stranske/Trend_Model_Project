@@ -161,7 +161,10 @@ def _assert_issue_intake_permissive_label_filter(intake: str, registry_path: Pat
     """Assert issue intake accepts alphanumeric/hyphen agent labels and filters metadata suffixes."""
 
     if "agentKeyFromLabel" in intake:
-        assert ".github/scripts/agent_registry.js" in intake
+        assert re.search(
+            r"const\s+registryPath\s*=\s*['\"](?:\.\/)?\.github/scripts/agent_registry\.js['\"];",
+            intake,
+        )
         assert re.search(
             r"const\s*\{[^}]*\bagentKeyFromLabel\b[^}]*\}\s*=\s*require\(registryPath\);",
             intake,
@@ -300,6 +303,46 @@ def test_issue_intake_permissive_label_filter_supports_synced_registry_helper(
     )
     with pytest.raises(AssertionError):
         _assert_issue_intake_permissive_label_filter(synced_intake, no_object_norm_path)
+
+    # Pointing registryPath at a different module must fail even if sparse-checkout lists the file.
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            synced_intake.replace(
+                "const registryPath = './.github/scripts/agent_registry.js';",
+                "const registryPath = './.github/scripts/other_registry.js';",
+            ),
+            registry_path,
+        )
+
+    # Omitting the agentKeyFromLabel export must fail.
+    missing_export_path = tmp_path / "agent_registry_missing_export.js"
+    missing_export_path.write_text(
+        synced_registry.replace("module.exports = { agentKeyFromLabel };", "module.exports = {};"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="agentKeyFromLabel export missing"):
+        _assert_issue_intake_permissive_label_filter(synced_intake, missing_export_path)
+
+    # Pre-sync inline workflow filter fallback must accept valid filters and reject regressions.
+    legacy_intake = """
+    const agentLabels = labels.filter((l) => {
+      const m = l.match(/^agents?:([a-z0-9-]+)$/i);
+      if (!m) return false;
+      const suffix = m[1].toLowerCase();
+      return !metadataLabels.has(suffix);
+    });
+    """
+    _assert_issue_intake_permissive_label_filter(legacy_intake, registry_path)
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            legacy_intake.replace("[a-z0-9-]+", "[a-z-]+"),
+            registry_path,
+        )
+    with pytest.raises(AssertionError):
+        _assert_issue_intake_permissive_label_filter(
+            legacy_intake.replace("return !metadataLabels.has(suffix);", "return true;"),
+            registry_path,
+        )
 
 
 def test_documented_agent_entrypoints_match_workflow_topology() -> None:
