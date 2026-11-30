@@ -600,6 +600,7 @@ def test_build_diagnostics_frame_includes_cost_regimes_with_turnover() -> None:
     diagnostics = build_diagnostics_frame([evaluation])
 
     assert "cost_regime" in diagnostics.columns
+    assert diagnostics["period"].tolist() == list(dates)
     assert diagnostics["turnover"].tolist() == [0.11, 0.09, 0.05]
     assert diagnostics["cost_regime"].iloc[:2].tolist() == ["calm", "stress"]
     assert pd.isna(diagnostics["cost_regime"].iloc[2])
@@ -624,8 +625,11 @@ def test_build_diagnostics_frame_includes_cost_regimes_without_turnover_or_bindi
 
     diagnostics = build_diagnostics_frame([evaluation])
 
+    assert len(diagnostics) == 2
+    assert diagnostics["period"].tolist() == list(dates)
     assert diagnostics["cost_regime"].tolist() == ["calm", "stress"]
     assert diagnostics["turnover"].tolist() == [None, None]
+    assert diagnostics["turnover_cap_regime"].tolist() == [None, None]
     assert diagnostics["turnover_cap_binding"].tolist() == [None, None]
     assert "cost_regime" in build_diagnostics_frame([]).columns
 
