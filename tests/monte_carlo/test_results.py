@@ -1181,6 +1181,34 @@ def test_no_result_multi_period_exception_returns_diagnostic_and_skips_score_fra
 
 
 def test_no_result_build_results_frame_converts_none_metric_to_missing() -> None:
+    standalone_none_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="UsableNoneCostOnly",
+        metrics=cast(Any, {"total_cost_drag": None}),
+        metric_source="scenario_cost_net",
+        path_hash="hash-standalone-none-metric",
+        seed=10,
+        diagnostic=None,
+    )
+    standalone_frame = build_results_frame([standalone_none_eval])
+    assert pd.api.types.is_float_dtype(standalone_frame["total_cost_drag"])
+    assert pd.isna(standalone_frame.loc[0, "total_cost_drag"])
+
+    standalone_summary = build_summary_frame(standalone_frame).set_index("strategy")
+    assert standalone_summary.loc["UsableNoneCostOnly", "paths"] == 1
+    assert standalone_summary.loc["UsableNoneCostOnly", "paths_usable"] == 1
+    assert standalone_summary.loc["UsableNoneCostOnly", "paths_failed"] == 0
+    assert "total_cost_drag" in standalone_summary.columns
+    assert pd.isna(standalone_summary.loc["UsableNoneCostOnly", "total_cost_drag"])
+
+    standalone_pooled = build_pooled_summary_frame(standalone_frame).set_index("strategy")
+    assert standalone_pooled.loc["UsableNoneCostOnly", "paths_usable"] == 1
+    assert standalone_pooled.loc["UsableNoneCostOnly", "paths_failed"] == 0
+    assert "total_cost_drag" in standalone_pooled.columns
+    assert pd.isna(standalone_pooled.loc["UsableNoneCostOnly", "total_cost_drag"])
+
     none_cost_eval = StrategyEvaluation(
         fold_id=1,
         fold_label="2024",
@@ -1191,6 +1219,17 @@ def test_no_result_build_results_frame_converts_none_metric_to_missing() -> None
         path_hash="hash-none-metric",
         seed=11,
         diagnostic={"reason_code": "PIPELINE_NO_FUNDS_SELECTED"},
+    )
+    usable_none_cost_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="UsableMissingCostStrategy",
+        metrics=cast(Any, {"cagr": 0.12, "total_cost_drag": None}),
+        metric_source="scenario_cost_net",
+        path_hash="hash-usable-none-metric",
+        seed=11,
+        diagnostic=None,
     )
     ok_eval = StrategyEvaluation(
         fold_id=1,
@@ -1204,10 +1243,13 @@ def test_no_result_build_results_frame_converts_none_metric_to_missing() -> None
         diagnostic=None,
     )
 
-    frame = build_results_frame([none_cost_eval, ok_eval])
+    frame = build_results_frame([none_cost_eval, usable_none_cost_eval, ok_eval])
     by_strategy = frame.set_index("strategy")
     assert by_strategy.loc["NoneCostStrategy", "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
     assert pd.isna(by_strategy.loc["NoneCostStrategy", "total_cost_drag"])
+    assert pd.isna(by_strategy.loc["UsableMissingCostStrategy", "reason_code"])
+    assert by_strategy.loc["UsableMissingCostStrategy", "cagr"] == pytest.approx(0.12)
+    assert pd.isna(by_strategy.loc["UsableMissingCostStrategy", "total_cost_drag"])
     assert by_strategy.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.005)
 
     summary = build_summary_frame(frame).set_index("strategy")
@@ -1215,9 +1257,18 @@ def test_no_result_build_results_frame_converts_none_metric_to_missing() -> None
     assert summary.loc["NoneCostStrategy", "paths_usable"] == 0
     assert summary.loc["NoneCostStrategy", "paths_failed"] == 1
     assert pd.isna(summary.loc["NoneCostStrategy", "total_cost_drag"])
+    assert summary.loc["UsableMissingCostStrategy", "paths"] == 1
+    assert summary.loc["UsableMissingCostStrategy", "paths_usable"] == 1
+    assert summary.loc["UsableMissingCostStrategy", "paths_failed"] == 0
+    assert summary.loc["UsableMissingCostStrategy", "cagr"] == pytest.approx(0.12)
+    assert pd.isna(summary.loc["UsableMissingCostStrategy", "total_cost_drag"])
     assert summary.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.005)
 
     pooled = build_pooled_summary_frame(frame).set_index("strategy")
     assert pooled.loc["NoneCostStrategy", "paths_usable"] == 0
     assert pooled.loc["NoneCostStrategy", "paths_failed"] == 1
     assert pd.isna(pooled.loc["NoneCostStrategy", "total_cost_drag"])
+    assert pooled.loc["UsableMissingCostStrategy", "paths_usable"] == 1
+    assert pooled.loc["UsableMissingCostStrategy", "paths_failed"] == 0
+    assert pooled.loc["UsableMissingCostStrategy", "cagr"] == pytest.approx(0.12)
+    assert pd.isna(pooled.loc["UsableMissingCostStrategy", "total_cost_drag"])
