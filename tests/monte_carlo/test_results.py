@@ -781,3 +781,80 @@ def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
         rng=np.random.default_rng(0),
     )
     assert empty_sample.total_cost_drag is None
+
+
+def test_no_result_mixed_paths_exclude_failed_metrics_and_count_failed_evaluations() -> None:
+    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+
+    evaluations = [
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=0,
+            strategy_name="MixedStrategy",
+            metrics={"cagr": 0.10, "total_cost_drag": 0.002},
+            metric_source="scenario_cost_net",
+            path_hash="h0",
+            seed=1,
+            diagnostic=None,
+        ),
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=1,
+            strategy_name="MixedStrategy",
+            metrics={"cagr": 0.20, "total_cost_drag": 0.004},
+            metric_source="scenario_cost_net",
+            path_hash="h1",
+            seed=2,
+            diagnostic={"reason_code": "   "},
+        ),
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=2,
+            strategy_name="MixedStrategy",
+            metrics={"cagr": 0.99, "total_cost_drag": 0.0},
+            metric_source=None,
+            path_hash="h2",
+            seed=3,
+            diagnostic={"reason_code": "PIPELINE_NO_FUNDS_SELECTED"},
+        ),
+    ]
+
+    frame = build_results_frame(evaluations)
+    assert pd.isna(frame.loc[0, "reason_code"])
+    assert pd.isna(frame.loc[1, "reason_code"])
+    assert frame.loc[2, "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+
+    summary = build_summary_frame(frame).set_index("strategy")
+    assert summary.loc["MixedStrategy", "paths"] == 3
+    assert summary.loc["MixedStrategy", "paths_usable"] == 2
+    assert summary.loc["MixedStrategy", "paths_failed"] == 1
+    assert summary.loc["MixedStrategy", "cagr"] == pytest.approx(0.15)
+    assert summary.loc["MixedStrategy", "total_cost_drag"] == pytest.approx(0.003)
+
+    pooled = build_pooled_summary_frame(frame).set_index("strategy")
+    assert pooled.loc["MixedStrategy", "paths"] == 3
+    assert pooled.loc["MixedStrategy", "paths_usable"] == 2
+    assert pooled.loc["MixedStrategy", "paths_failed"] == 1
+    assert pooled.loc["MixedStrategy", "cagr"] == pytest.approx(0.15)
+    assert pooled.loc["MixedStrategy", "total_cost_drag"] == pytest.approx(0.003)
+
+    results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=evaluations,
+        errors=[],
+        results_frame=frame,
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(results) == 1
+
+    legacy_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=evaluations,
+        errors=[],
+        results_frame=frame.drop(columns=["reason_code"]),
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(legacy_results) == 1

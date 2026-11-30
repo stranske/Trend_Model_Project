@@ -103,6 +103,8 @@ def build_results_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.DataFra
     for evaluation in evaluations:
         diagnostic = evaluation.diagnostic
         reason_code = diagnostic.get("reason_code") if isinstance(diagnostic, Mapping) else None
+        if isinstance(reason_code, str) and not reason_code.strip():
+            reason_code = None
         row: dict[str, Any] = {
             "fold_id": (int(evaluation.fold_id) if evaluation.fold_id is not None else None),
             "fold_label": evaluation.fold_label,
@@ -237,7 +239,11 @@ def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     working = _coerce_metric_frame(results_frame, metric_cols)
     if working is results_frame:
         working = results_frame.copy()
-    working["__mc_failed__"] = _failed_evaluation_mask(results_frame).astype(int)
+    failed_mask = _failed_evaluation_mask(results_frame)
+    working["__mc_failed__"] = failed_mask.astype(int)
+    if metric_cols and failed_mask.any():
+        for col in metric_cols:
+            working[col] = working[col].astype(float).mask(failed_mask)
     if fold_group_cols:
         grouped = working.groupby(
             [*fold_group_cols, "strategy"],
@@ -279,7 +285,11 @@ def build_pooled_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     working = _coerce_metric_frame(results_frame, metric_cols)
     if working is results_frame:
         working = results_frame.copy()
-    working["__mc_failed__"] = _failed_evaluation_mask(results_frame).astype(int)
+    failed_mask = _failed_evaluation_mask(results_frame)
+    working["__mc_failed__"] = failed_mask.astype(int)
+    if metric_cols and failed_mask.any():
+        for col in metric_cols:
+            working[col] = working[col].astype(float).mask(failed_mask)
 
     grouped = working.groupby(
         "strategy",
