@@ -27,7 +27,11 @@ from trend_analysis.monte_carlo import (
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.costs import CostProcess
 from trend_analysis.monte_carlo.registry import load_scenario_from_path
-from trend_analysis.monte_carlo.results import MonteCarloResults, export_results
+from trend_analysis.monte_carlo.results import (
+    MonteCarloResults,
+    count_failed_evaluations,
+    export_results,
+)
 from trend_analysis.util.hash import normalise_for_json
 
 
@@ -195,6 +199,17 @@ def handle_mc_command(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"Scenario run failed: {exc}", file=sys.stderr)
         return 2
+    failed_evaluations = count_failed_evaluations(results)
+    if failed_evaluations > 0:
+        results_files = [
+            Path(path).name for key, path in exported.items() if key.startswith("results_")
+        ]
+        results_hint = ", ".join(results_files) if results_files else "exported results"
+        print(
+            f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
+            f"(see reason_code in {results_hint}).",
+            file=sys.stderr,
+        )
     print(f"Monte Carlo run completed. Output: {output_dir}")
     return 0
 
@@ -436,6 +451,7 @@ def write_mc_manifest(
                     "rows": int(results.results_frame.shape[0]),
                     "summary_rows": int(results.summary_frame.shape[0]),
                     "errors": len(results.errors),
+                    "failed_evaluations": count_failed_evaluations(results),
                 },
                 "outputs": {
                     "directory": str(output_dir),

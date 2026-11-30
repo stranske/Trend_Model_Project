@@ -176,6 +176,11 @@ def _run_multi_period_simulation(
             details={"error": str(exc)},
             seed=seed,
             environment=env,
+            diagnostic=DiagnosticPayload(
+                reason_code="PIPELINE_MULTI_PERIOD_ERROR",
+                message=f"Multi-period simulation failed: {exc}",
+                context={"error": str(exc), "error_type": type(exc).__name__},
+            ),
             timings={"wall_ms": (time.perf_counter() - _dispatch_start) * 1000.0},
         )
     timings: dict[str, float] = {"wall_ms": (time.perf_counter() - _dispatch_start) * 1000.0}
@@ -187,6 +192,10 @@ def _run_multi_period_simulation(
             details={},
             seed=seed,
             environment=env,
+            diagnostic=DiagnosticPayload(
+                reason_code=PipelineReasonCode.NO_FUNDS_SELECTED.value,
+                message="Multi-period simulation returned no results.",
+            ),
             timings=timings,
         )
 

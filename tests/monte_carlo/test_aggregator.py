@@ -194,7 +194,7 @@ def test_path_frame_metrics_match_summary_metrics() -> None:
     path_frame = build_path_frame(results_frame)
     summary_frame = build_summary_frame(results_frame)
 
-    excluded = {"fold_id", "fold_label", "strategy", "paths"}
+    excluded = {"fold_id", "fold_label", "strategy", "paths", "paths_usable", "paths_failed"}
     summary_metrics = [col for col in summary_frame.columns if col not in excluded]
     path_metrics = [col for col in path_frame.columns if col not in PATH_COLUMNS]
 
@@ -2545,3 +2545,130 @@ def test_path_frame_and_aggregation_exports_keep_nav_path_metrics_with_costs(
             loaded = readers[fmt](exported[key])
             assert loaded.loc[0, "time_underwater"] == 2
             assert loaded.loc[0, "terminal_wealth"] == pytest.approx(_COST_TERMINAL_WEALTH)
+
+
+def test_aggregate_masks_failed_evaluation_rows_with_reason_code() -> None:
+    results_frame = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "Mixed",
+                "reason_code": None,
+                "sharpe": 1.0,
+                "total_cost_drag": 0.01,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 1,
+                "strategy": "Mixed",
+                "reason_code": "   ",
+                "sharpe": 3.0,
+                "total_cost_drag": 0.03,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 2,
+                "strategy": "Mixed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 99.0,
+                "total_cost_drag": 0.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "AllFailed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 50.0,
+                "total_cost_drag": 0.0,
+            },
+        ]
+    )
+
+    aggregation = aggregate_monte_carlo_results(
+        results_frame,
+        quantiles=[0.5],
+        breach_spec={"sharpe": [2.0]},
+        expected_shortfall_spec={"sharpe": 0.5},
+    )
+
+    path_frame = aggregation.path_frame.set_index(["strategy", "path"])
+    assert path_frame.loc[("Mixed", 0), "sharpe"] == pytest.approx(1.0)
+    assert path_frame.loc[("Mixed", 1), "sharpe"] == pytest.approx(3.0)
+    assert pd.isna(path_frame.loc[("Mixed", 2), "sharpe"])
+    assert pd.isna(path_frame.loc[("Mixed", 2), "total_cost_drag"])
+    assert pd.isna(path_frame.loc[("AllFailed", 0), "sharpe"])
+    assert pd.isna(path_frame.loc[("AllFailed", 0), "total_cost_drag"])
+
+    sharpe_q = aggregation.quantiles_frame[
+        aggregation.quantiles_frame["metric"] == "sharpe"
+    ].set_index("strategy")
+    assert sharpe_q.loc["Mixed", "paths"] == 2
+    assert sharpe_q.loc["Mixed", "value"] == pytest.approx(2.0)
+    assert sharpe_q.loc["AllFailed", "paths"] == 0
+    assert pd.isna(sharpe_q.loc["AllFailed", "value"])
+
+    breach = aggregation.breach_frame.set_index("strategy")
+    assert breach.loc["Mixed", "paths"] == 2
+    assert breach.loc["Mixed", "breach_probability"] == pytest.approx(0.5)
+    assert breach.loc["AllFailed", "paths"] == 0
+    assert pd.isna(breach.loc["AllFailed", "breach_probability"])
+
+    shortfall = aggregation.expected_shortfall_frame.set_index("strategy")
+    assert shortfall.loc["Mixed", "paths"] == 2
+    assert shortfall.loc["Mixed", "expected_shortfall"] == pytest.approx(1.0)
+    assert shortfall.loc["AllFailed", "paths"] == 0
+    assert pd.isna(shortfall.loc["AllFailed", "expected_shortfall"])
+
+
+def test_direct_aggregator_builders_mask_failed_evaluation_rows_with_reason_code() -> None:
+    results_frame = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "Mixed",
+                "reason_code": None,
+                "sharpe": 1.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 1,
+                "strategy": "Mixed",
+                "reason_code": "   ",
+                "sharpe": 3.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 2,
+                "strategy": "Mixed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 99.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "AllFailed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 50.0,
+            },
+        ]
+    )
+
+    quantiles = build_quantiles_frame(results_frame, quantiles=[0.5]).set_index("strategy")
+    assert quantiles.loc["Mixed", "paths"] == 2
+    assert quantiles.loc["Mixed", "value"] == pytest.approx(2.0)
+    assert quantiles.loc["AllFailed", "paths"] == 0
+    assert pd.isna(quantiles.loc["AllFailed", "value"])
+
+    breach = build_breach_frame(results_frame, {"sharpe": [2.0]}).set_index("strategy")
+    assert breach.loc["Mixed", "paths"] == 2
+    assert breach.loc["Mixed", "breach_probability"] == pytest.approx(0.5)
+    assert breach.loc["AllFailed", "paths"] == 0
+    assert pd.isna(breach.loc["AllFailed", "breach_probability"])
+
+    shortfall = build_expected_shortfall_frame(results_frame, {"sharpe": 0.5}).set_index("strategy")
+    assert shortfall.loc["Mixed", "paths"] == 2
+    assert shortfall.loc["Mixed", "expected_shortfall"] == pytest.approx(1.0)
+    assert shortfall.loc["AllFailed", "paths"] == 0
+    assert pd.isna(shortfall.loc["AllFailed", "expected_shortfall"])

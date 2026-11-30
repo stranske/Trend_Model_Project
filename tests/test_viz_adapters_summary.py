@@ -21,9 +21,13 @@ def test_make_summary_required_columns_and_expected_shape() -> None:
 
     for column in SUMMARY_REQUIRED_COLUMNS:
         assert column in summary.columns
+    assert "paths_usable" in summary.columns
+    assert "paths_failed" in summary.columns
     assert "sharpe" in summary.columns
-    assert summary.shape == (3, 5)
+    assert summary.shape == (3, 7)
 
     rows = summary.sort_values(["fold_id", "strategy"]).reset_index(drop=True)
     assert rows["paths"].tolist() == [2, 1, 1]
+    assert rows["paths_usable"].tolist() == [2, 1, 1]
+    assert rows["paths_failed"].tolist() == [0, 0, 0]
     assert rows["sharpe"].tolist() == [1.2, 0.8, 0.9]

@@ -1258,6 +1258,244 @@ def test_audit_documented_cost_fragment_reaches_cli_preflight(
     assert set(tmp_path.rglob("*")) == before
 
 
+def test_mc_run_bundle_surfaces_no_result_failed_evaluations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    scenario_path = tmp_path / "no_result_scenario.yml"
+    _write_scenario(
+        scenario_path,
+        name="mc_no_result",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+costs:
+  kind: regime_stochastic
+  default_regime: calm
+  calm:
+    trade_cost_bps:
+      kind: fixed
+      value: 10
+    slippage_multiplier: 1.0
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    output_dir = tmp_path / "bundle"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Warning:" in captured.err
+    assert "2 strategy evaluation(s) produced no result" in captured.err
+    assert "results.csv" in captured.err
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    failing_rows = results_df[results_df["strategy"] == "NoFundsStrategy"]
+    usable_rows = results_df[results_df["strategy"] == "UsableStrategy"]
+    assert len(failing_rows) == 2
+    assert len(usable_rows) == 2
+    assert (failing_rows["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+    assert failing_rows["total_cost_drag"].isna().all()
+    assert usable_rows["reason_code"].isna().all()
+    assert usable_rows["total_cost_drag"].notna().all()
+
+    summary_df = pd.read_csv(output_dir / "summary.csv").set_index("strategy")
+    assert summary_df.loc["NoFundsStrategy", "paths"] == 2
+    assert summary_df.loc["NoFundsStrategy", "paths_usable"] == 0
+    assert summary_df.loc["NoFundsStrategy", "paths_failed"] == 2
+    assert pd.isna(summary_df.loc["NoFundsStrategy", "total_cost_drag"])
+    assert summary_df.loc["UsableStrategy", "paths"] == 2
+    assert summary_df.loc["UsableStrategy", "paths_usable"] == 2
+    assert summary_df.loc["UsableStrategy", "paths_failed"] == 0
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 2
+    assert manifest["results"]["errors"] == 0
+
+
+def test_mc_run_bundle_zero_failed_evaluations_emits_no_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    scenario_path = tmp_path / "all_usable_scenario.yml"
+    _write_scenario(
+        scenario_path,
+        name="mc_all_usable",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+""".strip(),
+    )
+
+    output_dir = tmp_path / "bundle_ok"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Warning:" not in captured.err
+
+    summary_df = pd.read_csv(output_dir / "summary.csv").set_index("strategy")
+    assert summary_df.loc["UsableStrategy", "paths"] == 2
+    assert summary_df.loc["UsableStrategy", "paths_usable"] == 2
+    assert summary_df.loc["UsableStrategy", "paths_failed"] == 0
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 0
+    assert manifest["results"]["errors"] == 0
+
+
+def test_mc_run_json_only_failed_evaluation_warning_does_not_cite_results_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    scenario_path = tmp_path / "json_no_result_scenario.yml"
+    _write_scenario(
+        scenario_path,
+        name="mc_json_no_result",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    output_dir = tmp_path / "bundle_json"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--formats",
+            "json",
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Warning:" in captured.err
+    assert "2 strategy evaluation(s) produced no result" in captured.err
+    assert "results.csv" not in captured.err
+    assert "results.json" in captured.err
+    assert (output_dir / "results.json").exists()
+    assert not (output_dir / "results.csv").exists()
+
+    results_df = pd.read_json(output_dir / "results.json")
+    failing_rows = results_df[results_df["strategy"] == "NoFundsStrategy"]
+    assert len(failing_rows) == 2
+    assert (failing_rows["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 2
+    assert manifest["results"]["errors"] == 0
+
+
 def _extract_first_documented_mc_run_command(doc_path: Path, scenario_name: str) -> str:
     import re
 

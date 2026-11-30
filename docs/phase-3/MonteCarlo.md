@@ -695,6 +695,16 @@ outputs/monte_carlo/hf_equity_ls_10y/2026-01-03_143052/
 
 ### Key Output Tables
 
+**results.csv:**
+- Base columns: `fold_id`, `fold_label`, `path_id`, `strategy`, `path_hash`, `seed`, `metric_source`, `reason_code`, followed by per-path metric columns (including `total_cost_drag` when scenario costs are enabled).
+- When a strategy evaluation produces no portfolio returns (for example `PIPELINE_NO_FUNDS_SELECTED`), `reason_code` records the diagnostic code and `total_cost_drag` is null rather than `0.0`.
+
+**summary.csv / pooled_summary.csv:**
+- Per-strategy (and per-fold for `summary.csv`) mean metrics plus path count columns: `paths` (total evaluated rows), `paths_usable` (rows with null `reason_code`), and `paths_failed` (rows with a non-null `reason_code`).
+
+**manifest.json:**
+- `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0`, `trend mc run` prints a warning to `stderr` while keeping exit code `0`.
+
 **summary_quantiles.csv:**
 ```csv
 strategy,metric,q01,q05,q10,q25,q50,q75,q90,q95,q99

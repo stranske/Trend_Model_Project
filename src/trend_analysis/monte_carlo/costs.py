@@ -134,7 +134,7 @@ class CostProcessOutput:
     turnover: pd.Series
     transaction_costs: pd.Series
     cost_drag: pd.Series
-    total_cost_drag: float
+    total_cost_drag: float | None
 
 
 class CostProcess:
@@ -221,7 +221,7 @@ class CostProcess:
 
         transaction_costs = turnover_series * (cost_bps / 10000.0) * slippage
         cost_drag = transaction_costs.copy()
-        total_cost_drag = float(cost_drag.sum()) if not cost_drag.empty else 0.0
+        total_cost_drag = float(cost_drag.sum()) if not cost_drag.empty else None
 
         return CostProcessOutput(
             regimes=regime_series,

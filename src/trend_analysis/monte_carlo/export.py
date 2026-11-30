@@ -179,7 +179,9 @@ def _reorder_path_frame(frame: pd.DataFrame) -> pd.DataFrame:
         frame["path"] = frame["path_hash"]
     base_cols = list(AGGREGATION_PATH_COLUMNS)
     excluded = set(RESULT_BASE_COLUMNS)
-    excluded.update({"path_id", "fold_id", "strategy_name", "paths", "folds"})
+    excluded.update(
+        {"path_id", "fold_id", "strategy_name", "paths", "paths_usable", "paths_failed", "folds"}
+    )
     metric_cols = [col for col in frame.columns if col not in base_cols and col not in excluded]
     return frame[base_cols + metric_cols]
 

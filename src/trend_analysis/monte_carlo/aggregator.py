@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from .results import RESULT_BASE_COLUMNS
+from .results import RESULT_BASE_COLUMNS, _failed_evaluation_mask
 
 __all__ = [
     "AGGREGATION_PATH_COLUMNS",
@@ -201,6 +201,9 @@ def build_path_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     frame = pd.DataFrame(data).reset_index(drop=True)
     if metric_cols:
         metrics_frame = results_frame[metric_cols].apply(pd.to_numeric, errors="coerce")
+        failed_mask = _failed_evaluation_mask(results_frame)
+        if failed_mask.any():
+            metrics_frame = metrics_frame.astype(float).mask(failed_mask)
         frame = pd.concat([frame, metrics_frame.reset_index(drop=True)], axis=1)
     schema = path_frame_schema(results_frame)
     if schema:
@@ -245,6 +248,7 @@ def build_quantiles_frame(
     schema = quantiles_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     numeric = path_frame[metric_cols].apply(pd.to_numeric, errors="coerce")
     finite_mask = np.isfinite(numeric.to_numpy(dtype=float))
@@ -306,6 +310,7 @@ def build_breach_frame(
     schema = breach_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     specs = _coerce_breach_specs(breach_spec, metric_cols)
     if not specs:
@@ -358,6 +363,7 @@ def build_expected_shortfall_frame(
     schema = expected_shortfall_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     specs = _coerce_shortfall_specs(expected_shortfall_spec, metric_cols)
     if not specs:
@@ -417,7 +423,7 @@ def build_expected_shortfall_frame(
 
 def _metric_columns(results_frame: pd.DataFrame) -> list[str]:
     excluded = set(RESULT_BASE_COLUMNS)
-    excluded.update({"path", "paths", "folds", "strategy_name"})
+    excluded.update({"path", "paths", "paths_usable", "paths_failed", "folds", "strategy_name"})
     metric_cols: list[str] = []
     for col in results_frame.columns:
         name = str(col)
@@ -431,7 +437,7 @@ def _metric_columns(results_frame: pd.DataFrame) -> list[str]:
 
 def _path_metric_columns(path_frame: pd.DataFrame) -> list[str]:
     excluded = set(RESULT_BASE_COLUMNS)
-    excluded.update({"path", "paths", "folds", "strategy_name"})
+    excluded.update({"path", "paths", "paths_usable", "paths_failed", "folds", "strategy_name"})
     metric_cols: list[str] = []
     for col in path_frame.columns:
         name = str(col)
@@ -488,6 +494,22 @@ def _is_numeric_like(series: pd.Series) -> bool:
 def _numeric_values(series: pd.Series) -> NDArray[np.float64]:
     numeric = pd.to_numeric(series, errors="coerce")
     return np.asarray(numeric.to_numpy(dtype=float), dtype=np.float64)
+
+
+def _mask_failed_path_metrics(
+    path_frame: pd.DataFrame,
+    metric_cols: Sequence[str],
+) -> pd.DataFrame:
+    if not metric_cols or "reason_code" not in path_frame.columns:
+        return path_frame
+    failed_mask = _failed_evaluation_mask(path_frame)
+    if not failed_mask.any():
+        return path_frame
+    masked = path_frame.copy()
+    cols = list(metric_cols)
+    metrics_frame = masked[cols].apply(pd.to_numeric, errors="coerce")
+    masked[cols] = metrics_frame.astype(float).mask(failed_mask)
+    return masked
 
 
 def _ensure_path_columns(path_frame: pd.DataFrame) -> pd.DataFrame:
