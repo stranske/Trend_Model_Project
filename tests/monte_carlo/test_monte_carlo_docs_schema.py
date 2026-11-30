@@ -239,8 +239,11 @@ def test_published_configuration_fragments_reach_their_consumers(tmp_path, secti
         strategies = runner._resolve_strategies()
         if section == "curated":
             assert [strategy.name for strategy in strategies] == [item["name"] for item in fragment]
+            defaults = yaml.safe_load(Path(scenario.base_config).read_text(encoding="utf-8"))
             for strategy, item in zip(strategies, fragment, strict=True):
                 assert strategy.overrides == item["overrides"]
+                merged = strategy.apply_to(defaults)
+                assert isinstance(merged, dict)
         else:
             assert len(strategies) == fragment["n_strategies"]
             assert all(
@@ -279,6 +282,10 @@ def test_complete_published_scenario_reaches_actual_model_strategy_and_cost_cons
     strategies = runner._resolve_strategies()
     curated = payload["strategy_set"]["curated"]
     assert [item.name for item in strategies[: len(curated)]] == [item["name"] for item in curated]
+    defaults = yaml.safe_load(Path(scenario.base_config).read_text(encoding="utf-8"))
+    for strategy in strategies[: len(curated)]:
+        merged = strategy.apply_to(defaults)
+        assert isinstance(merged, dict)
     assert len(strategies) == len(curated) + payload["strategy_set"]["sampled"]["n_strategies"]
     process = runner._get_cost_process()
     assert process is not None

@@ -154,3 +154,197 @@ def test_api_md_python_snippets_execute(tmp_path, monkeypatch) -> None:
         assert artifact.is_file() and artifact.stat().st_size > 0
     assert not pd.read_csv(tmp_path / "output_metrics.csv").empty
     assert not pd.read_json(tmp_path / "output_metrics.json").empty
+
+
+def _extract_mc_run_shell_commands(doc_path: Path) -> list[str]:
+    blocks = re.findall(r"```bash\n(.*?)```", doc_path.read_text(encoding="utf-8"), re.DOTALL)
+    commands: list[str] = []
+    for block in blocks:
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for raw_line in joined.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("trend mc run "):
+                commands.append(line)
+    return commands
+
+
+def test_documented_mc_run_shell_commands_execute(tmp_path, monkeypatch, capsys) -> None:
+    """Every published ``trend mc run`` command executes and docs agree on ``--data``."""
+    import json
+    import shlex
+    import shutil
+
+    from trend import cli
+
+    root = Path(__file__).resolve().parents[1]
+    docs = (root / "docs" / "CLI.md", root / "docs" / "phase-3" / "MonteCarlo.md")
+    expected_requirement = (
+        "Non-dry-run `trend mc run` requires a CSV/Parquet price or returns input via "
+        "`--data` (for example `--data demo/demo_returns.csv`) unless the scenario or "
+        "its `base_config` configures `data.csv_path`; `--dry-run` validates without "
+        "loading price history."
+    )
+    for doc in docs:
+        normalized_text = " ".join(doc.read_text(encoding="utf-8").split())
+        assert (
+            expected_requirement in normalized_text
+        ), f"{doc} does not match the canonical --data requirement text"
+
+    all_commands: list[tuple[Path, str]] = []
+    for doc in docs:
+        doc_commands = _extract_mc_run_shell_commands(doc)
+        assert doc_commands, f"Expected at least one 'trend mc run' command in {doc}"
+        all_commands.extend((doc, cmd) for cmd in doc_commands)
+
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / "demo" / "demo_returns.csv", demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    for index, (doc, command) in enumerate(all_commands):
+        tokens = shlex.split(command)
+        assert tokens[:3] == ["trend", "mc", "run"], f"{doc}: unexpected command {command!r}"
+        argv = list(tokens[1:])
+        out_dir: Path | None = None
+        if "--dry-run" not in argv:
+            out_dir = tmp_path / f"mc_doc_out_{index}"
+            argv.extend(["--n-paths", "3", "--out", str(out_dir)])
+        rc = cli.main(argv)
+        captured = capsys.readouterr()
+        assert rc == 0, f"{doc}: command failed ({command!r}):\n{captured.err}"
+        if out_dir is not None:
+            for artifact in ("manifest.json", "results.csv", "summary.csv"):
+                assert (out_dir / artifact).is_file(), f"{doc}: missing {artifact} for {command!r}"
+            manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+            assert manifest["results"]["errors"] == 0, f"{doc}: errors in manifest for {command!r}"
+
+
+def _deep_merge_mappings(base: dict[str, object], override: dict[str, object]) -> dict[str, object]:
+    import copy
+
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        existing = merged.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge_mappings(existing, value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _extract_readme_configuration_yaml(readme_path: Path) -> dict[str, object]:
+    import yaml
+
+    text = readme_path.read_text(encoding="utf-8")
+    section_match = re.search(
+        r"^## Configuration\s*$(.*?)(?=^##\s|\Z)",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert section_match is not None, "README.md is missing the '## Configuration' section"
+    yaml_match = re.search(r"```yaml\n(.*?)```", section_match.group(1), flags=re.DOTALL)
+    assert yaml_match is not None, "README.md '## Configuration' is missing a ```yaml block"
+    parsed = yaml.safe_load(yaml_match.group(1))
+    assert isinstance(parsed, dict), "README.md Configuration YAML block must parse to a mapping"
+    return parsed
+
+
+def test_readme_configuration_block_loads_and_runs() -> None:
+    """Validate and execute the literal README.md Configuration YAML overlay."""
+    import copy
+    import math
+
+    import yaml
+
+    from trend_analysis import pipeline
+    from trend_analysis.config.models import load_config
+    from trend_analysis.config_contract import resolve_portfolio_weighting_name
+
+    root = Path(__file__).resolve().parents[1]
+    readme_cfg = _extract_readme_configuration_yaml(root / "README.md")
+    demo_cfg = yaml.safe_load((root / "config/demo.yml").read_text(encoding="utf-8"))
+    assert isinstance(demo_cfg, dict)
+
+    merged = _deep_merge_mappings(demo_cfg, readme_cfg)
+    loaded = load_config(merged)
+
+    portfolio_overlay = readme_cfg["portfolio"]
+    assert isinstance(portfolio_overlay, dict)
+    rank_overlay = portfolio_overlay["rank"]
+    weighting_overlay = portfolio_overlay["weighting"]
+    assert isinstance(rank_overlay, dict) and isinstance(weighting_overlay, dict)
+    assert rank_overlay.get("inclusion_approach") == "top_n"
+    documented_n = rank_overlay["n"]
+    documented_weighting = weighting_overlay["name"]
+    assert isinstance(documented_n, int) and documented_n > 0
+    assert isinstance(documented_weighting, str) and documented_weighting != "equal"
+    assert (
+        Path(str(loaded.data["csv_path"])).resolve() == (root / "demo/demo_returns.csv").resolve()
+    )
+    assert loaded.portfolio.get("custom_weights") is None
+    assert resolve_portfolio_weighting_name(loaded.portfolio) == documented_weighting
+
+    result = pipeline.run_full(loaded)
+    assert result.diagnostic is None, f"Pipeline aborted: {result.diagnostic}"
+    assert isinstance(result.value, dict)
+    selected_funds = result.value["selected_funds"]
+    assert len(selected_funds) == documented_n
+    assert result.value.get("weight_engine_fallback") is None
+
+    equal_raw = copy.deepcopy(merged)
+    equal_portfolio = equal_raw["portfolio"]
+    assert isinstance(equal_portfolio, dict)
+    equal_portfolio["weighting"] = {"name": "equal"}
+    equal_cfg = load_config(equal_raw)
+    assert resolve_portfolio_weighting_name(equal_cfg.portfolio) == "equal"
+
+    equal_result = pipeline.run_full(equal_cfg)
+    assert equal_result.diagnostic is None, f"Equal control aborted: {equal_result.diagnostic}"
+    assert isinstance(equal_result.value, dict)
+    assert equal_result.value["selected_funds"] == selected_funds
+
+    readme_weights = result.value["fund_weights"]
+    equal_weights = equal_result.value["fund_weights"]
+    assert set(readme_weights) == set(selected_funds)
+    assert set(equal_weights) == set(selected_funds)
+    assert math.isclose(sum(readme_weights.values()), 1.0, rel_tol=1e-6, abs_tol=1e-6)
+    assert all(
+        math.isclose(weight, 1.0 / documented_n, rel_tol=1e-6, abs_tol=1e-6)
+        for weight in equal_weights.values()
+    )
+    assert any(
+        not math.isclose(readme_weights[fund], equal_weights[fund], rel_tol=1e-4, abs_tol=1e-4)
+        for fund in selected_funds
+    ), "Documented non-default weighting must differ from equal-weight control"
+    assert len({round(weight, 6) for weight in readme_weights.values()}) > 1
+
+
+def test_readme_configuration_block_overlays_defaults() -> None:
+    """Verify the literal README.md Configuration YAML overlays config/defaults.yml."""
+    import yaml
+
+    from trend_analysis.config.models import load_config
+    from trend_analysis.config_contract import resolve_portfolio_weighting_name
+
+    root = Path(__file__).resolve().parents[1]
+    readme_cfg = _extract_readme_configuration_yaml(root / "README.md")
+    defaults_cfg = yaml.safe_load((root / "config/defaults.yml").read_text(encoding="utf-8"))
+    assert isinstance(defaults_cfg, dict)
+
+    merged = _deep_merge_mappings(defaults_cfg, readme_cfg)
+    loaded = load_config(merged)
+
+    portfolio_overlay = readme_cfg["portfolio"]
+    assert isinstance(portfolio_overlay, dict)
+    rank_overlay = portfolio_overlay["rank"]
+    weighting_overlay = portfolio_overlay["weighting"]
+    assert isinstance(rank_overlay, dict) and isinstance(weighting_overlay, dict)
+
+    assert (
+        Path(str(loaded.data["csv_path"])).resolve() == (root / "demo/demo_returns.csv").resolve()
+    )
+    assert loaded.portfolio["rank"]["inclusion_approach"] == "top_n"
+    assert loaded.portfolio["rank"]["n"] == rank_overlay["n"]
+    assert resolve_portfolio_weighting_name(loaded.portfolio) == weighting_overlay["name"]

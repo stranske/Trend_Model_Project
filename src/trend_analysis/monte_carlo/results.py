@@ -47,6 +47,7 @@ DIAGNOSTIC_COLUMNS = (
     "turnover",
     "turnover_cap_regime",
     "turnover_cap_binding",
+    "cost_regime",
 )
 
 
@@ -140,13 +141,21 @@ def build_diagnostics_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.Dat
         if binding is None:
             binding = evaluation.turnover_cap_binding
         cap_regime = diagnostic.get("turnover_cap_regime")
-        if not isinstance(turnover, pd.Series) and not isinstance(binding, pd.Series):
+        costs = diagnostic.get("costs")
+        cost_regimes = costs.get("regimes") if isinstance(costs, Mapping) else None
+        if (
+            not isinstance(turnover, pd.Series)
+            and not isinstance(binding, pd.Series)
+            and not isinstance(cost_regimes, pd.Series)
+        ):
             continue
         index = None
         if isinstance(turnover, pd.Series):
             index = turnover.index
         if isinstance(binding, pd.Series):
             index = binding.index if index is None else index
+        if isinstance(cost_regimes, pd.Series):
+            index = cost_regimes.index if index is None else index
         if index is None:
             continue
         turnover_series = None
@@ -162,6 +171,9 @@ def build_diagnostics_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.Dat
         cap_regime_series = None
         if isinstance(cap_regime, pd.Series):
             cap_regime_series = cap_regime.reindex(index)
+        cost_regime_series = None
+        if isinstance(cost_regimes, pd.Series):
+            cost_regime_series = cost_regimes.reindex(index)
         for period in index:
             row: dict[str, Any] = {
                 "fold_id": (int(evaluation.fold_id) if evaluation.fold_id is not None else None),
@@ -184,6 +196,12 @@ def build_diagnostics_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.Dat
             }
             if cap_regime_series is not None and pd.notna(cap_regime_series.loc[period]):
                 row["turnover_cap_regime"] = str(cap_regime_series.loc[period])
+            if cost_regime_series is not None:
+                row["cost_regime"] = (
+                    str(cost_regime_series.loc[period])
+                    if pd.notna(cost_regime_series.loc[period])
+                    else None
+                )
             rows.append(row)
     if not rows:
         return pd.DataFrame(columns=list(DIAGNOSTIC_COLUMNS))

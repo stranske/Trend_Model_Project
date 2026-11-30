@@ -25,7 +25,7 @@ metrics:
 # those keys.
 regime:
   enabled: true
-  proxy: AssetA
+  proxy: SPX
   method: rolling_return
   lookback: 2
   smoothing: 1

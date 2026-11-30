@@ -124,14 +124,14 @@ curated:
       portfolio:
         selection_mode: manual
         manual_list:
-          - HF_EQ_Core_1
-          - HF_EQ_Core_2
-          - HF_EQ_Core_3
-          - HF_EQ_Core_4
-          - HF_EQ_Core_5
-          - HF_EQ_Core_6
-          - HF_EQ_Core_7
-          - HF_EQ_Core_8
+          - Mgr_01
+          - Mgr_02
+          - Mgr_03
+          - Mgr_04
+          - Mgr_05
+          - Mgr_06
+          - Mgr_07
+          - Mgr_08
         weighting: {name: equal, params: {}}
         max_turnover: 0.10
         constraints:

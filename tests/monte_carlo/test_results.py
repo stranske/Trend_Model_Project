@@ -588,6 +588,61 @@ def test_build_diagnostics_frame_uses_evaluation_binding_when_missing_in_diagnos
     assert diagnostics["turnover_cap_binding"].tolist() == [True, False]
 
 
+def test_build_diagnostics_frame_includes_cost_regimes_with_turnover() -> None:
+    dates = pd.date_range("2022-08-31", periods=3, freq="ME")
+    turnover = pd.Series([0.11, 0.09, 0.05], index=dates, name="turnover")
+    cost_regimes = pd.Series(["calm", "stress", None], index=dates, name="regimes")
+
+    evaluation = StrategyEvaluation(
+        fold_id=None,
+        path_id=8,
+        strategy_name="demo",
+        metrics={},
+        metric_source=None,
+        path_hash="hash",
+        seed=9,
+        diagnostic={"turnover": turnover, "costs": {"regimes": cost_regimes}},
+        turnover=None,
+        turnover_cap_binding=None,
+    )
+
+    diagnostics = build_diagnostics_frame([evaluation])
+
+    assert "cost_regime" in diagnostics.columns
+    assert diagnostics["period"].tolist() == list(dates)
+    assert diagnostics["turnover"].tolist() == [0.11, 0.09, 0.05]
+    assert diagnostics["cost_regime"].iloc[:2].tolist() == ["calm", "stress"]
+    assert pd.isna(diagnostics["cost_regime"].iloc[2])
+
+
+def test_build_diagnostics_frame_includes_cost_regimes_without_turnover_or_binding() -> None:
+    dates = pd.date_range("2022-09-30", periods=2, freq="ME")
+    cost_regimes = pd.Series(["calm", "stress"], index=dates, name="regimes")
+
+    evaluation = StrategyEvaluation(
+        fold_id=1,
+        path_id=9,
+        strategy_name="demo",
+        metrics={},
+        metric_source=None,
+        path_hash="hash",
+        seed=10,
+        diagnostic={"costs": {"regimes": cost_regimes}},
+        turnover=None,
+        turnover_cap_binding=None,
+    )
+
+    diagnostics = build_diagnostics_frame([evaluation])
+
+    assert len(diagnostics) == 2
+    assert diagnostics["period"].tolist() == list(dates)
+    assert diagnostics["cost_regime"].tolist() == ["calm", "stress"]
+    assert diagnostics["turnover"].tolist() == [None, None]
+    assert diagnostics["turnover_cap_regime"].tolist() == [None, None]
+    assert diagnostics["turnover_cap_binding"].tolist() == [None, None]
+    assert "cost_regime" in build_diagnostics_frame([]).columns
+
+
 _NAV_DATES = pd.date_range("2024-01-31", periods=6, freq="ME")
 # The first return is non-zero so normalising by ``nav.iloc[0]`` is observable.
 _DRAWDOWN_RETURNS = pd.Series([0.05, 0.10, -0.20, 0.05, 0.25, 0.02], index=_NAV_DATES)

@@ -265,19 +265,22 @@ trend mc viz --bundle tests/fixtures/mc_bundle --out tmp/reports/2026/02/12/mc -
 
 ## Configuration
 
-Analysis parameters are controlled via YAML configuration files. The key sections are:
+Analysis parameters are controlled via YAML configuration files. The snippet below shows the key sections and overlays a complete base configuration such as `config/defaults.yml` (or `config/demo.yml` for the bundled demo dataset). Because `config/demo.yml` defines `portfolio.custom_weights`, which take precedence over `portfolio.weighting.name`, either remove `portfolio.custom_weights` from the base file or keep the `custom_weights: null` override below so `weighting.name` takes effect:
 
 ```yaml
 data:
-  returns_file: "data/returns.csv"
-  risk_free_column: "T-Bill"          # Optional cash proxy
+  csv_path: "demo/demo_returns.csv"
+  risk_free_column: "RF"              # Optional cash proxy column
   missing_policy: "ffill"             # Handle gaps: drop, ffill, or zero
 
 portfolio:
   selection_mode: "rank"              # all, random, manual, or rank
-  top_n: 10                           # Number of funds to select
+  rank:
+    inclusion_approach: "top_n"       # top_n, top_pct, or threshold
+    n: 10                             # Number of funds to select
+  custom_weights: null                # Clear base custom_weights (e.g., config/demo.yml) so weighting.name applies
   weighting:
-    method: "equal"                   # equal, score_prop, risk_parity, hrp, etc.
+    name: "risk_parity"               # equal, risk_parity, hrp, erc, robust_mv, etc.
 
 vol_adjust:
   target_vol: 0.10                    # 10% annualized volatility target
