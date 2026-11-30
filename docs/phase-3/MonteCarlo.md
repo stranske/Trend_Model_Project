@@ -726,6 +726,11 @@ Rank_12_Equal,max_dd,-0.52,-0.41,-0.35,-0.28,-0.21,-0.15,-0.11,-0.09,-0.06
 
 ### CLI Commands
 
+Non-dry-run `trend mc run` requires a CSV/Parquet price or returns input via
+`--data` (for example `--data demo/demo_returns.csv`) unless the scenario or its
+`base_config` configures `data.csv_path`; `--dry-run` validates without loading
+price history.
+
 ```bash
 # List available scenarios
 trend mc list
@@ -735,8 +740,8 @@ trend mc list --tags hedge_fund
 trend mc validate config/scenarios/monte_carlo/hf_equity_ls_10y.yml
 
 # Run scenario
-trend mc run --scenario hf_equity_ls_10y --out outputs/mc_run_1
-trend mc run --scenario hf_equity_ls_10y --n-paths 500 --jobs 4
+trend mc run --scenario hf_equity_ls_10y --data demo/demo_returns.csv --out outputs/mc_run_1
+trend mc run --scenario hf_equity_ls_10y --data demo/demo_returns.csv --n-paths 500 --jobs 4
 
 # Quick test run
 trend mc run --scenario hf_equity_ls_10y --dry-run --n-paths 10

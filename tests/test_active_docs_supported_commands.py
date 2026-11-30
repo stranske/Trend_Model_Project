@@ -156,6 +156,71 @@ def test_api_md_python_snippets_execute(tmp_path, monkeypatch) -> None:
     assert not pd.read_json(tmp_path / "output_metrics.json").empty
 
 
+def _extract_mc_run_shell_commands(doc_path: Path) -> list[str]:
+    blocks = re.findall(r"```bash\n(.*?)```", doc_path.read_text(encoding="utf-8"), re.DOTALL)
+    commands: list[str] = []
+    for block in blocks:
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for raw_line in joined.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("trend mc run "):
+                commands.append(line)
+    return commands
+
+
+def test_documented_mc_run_shell_commands_execute(tmp_path, monkeypatch, capsys) -> None:
+    """Every published ``trend mc run`` command executes and docs agree on ``--data``."""
+    import json
+    import shlex
+    import shutil
+
+    from trend import cli
+
+    root = Path(__file__).resolve().parents[1]
+    docs = (root / "docs" / "CLI.md", root / "docs" / "phase-3" / "MonteCarlo.md")
+    expected_requirement = (
+        "Non-dry-run `trend mc run` requires a CSV/Parquet price or returns input via "
+        "`--data` (for example `--data demo/demo_returns.csv`) unless the scenario or "
+        "its `base_config` configures `data.csv_path`; `--dry-run` validates without "
+        "loading price history."
+    )
+    for doc in docs:
+        normalized_text = " ".join(doc.read_text(encoding="utf-8").split())
+        assert (
+            expected_requirement in normalized_text
+        ), f"{doc} does not match the canonical --data requirement text"
+
+    all_commands: list[tuple[Path, str]] = []
+    for doc in docs:
+        doc_commands = _extract_mc_run_shell_commands(doc)
+        assert doc_commands, f"Expected at least one 'trend mc run' command in {doc}"
+        all_commands.extend((doc, cmd) for cmd in doc_commands)
+
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / "demo" / "demo_returns.csv", demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    for index, (doc, command) in enumerate(all_commands):
+        tokens = shlex.split(command)
+        assert tokens[:3] == ["trend", "mc", "run"], f"{doc}: unexpected command {command!r}"
+        argv = list(tokens[1:])
+        out_dir: Path | None = None
+        if "--dry-run" not in argv:
+            out_dir = tmp_path / f"mc_doc_out_{index}"
+            argv.extend(["--n-paths", "3", "--out", str(out_dir)])
+        rc = cli.main(argv)
+        captured = capsys.readouterr()
+        assert rc == 0, f"{doc}: command failed ({command!r}):\n{captured.err}"
+        if out_dir is not None:
+            for artifact in ("manifest.json", "results.csv", "summary.csv"):
+                assert (out_dir / artifact).is_file(), f"{doc}: missing {artifact} for {command!r}"
+            manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+            assert manifest["results"]["errors"] == 0, f"{doc}: errors in manifest for {command!r}"
+
+
 def _deep_merge_mappings(base: dict[str, object], override: dict[str, object]) -> dict[str, object]:
     import copy
 

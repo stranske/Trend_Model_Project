@@ -539,3 +539,51 @@ def test_assemble_analysis_output_wraps_success(monkeypatch: pytest.MonkeyPatch)
     assert result.diagnostic is None
     assert result.value is not None
     assert set(result.value["selected_funds"]) == set(selection.fund_cols)
+
+
+def test_select_universe_rank_mode_aligns_datetime_index_with_risk_free() -> None:
+    df = _make_simple_frame()
+    stats_cfg = RiskStatsConfig(metrics_to_run=["Sharpe"], risk_free=0.0)
+    preprocess = _prepare_preprocess_stage(
+        df,
+        floor_vol=None,
+        warmup_periods=0,
+        missing_policy=None,
+        missing_limit=None,
+        stats_cfg=stats_cfg,
+        periods_per_year_override=None,
+        allow_risk_free_fallback=True,
+    )
+    window = _build_sample_windows(
+        preprocess,
+        in_start="2020-01",
+        in_end="2020-03",
+        out_start="2020-04",
+        out_end="2020-06",
+    )
+
+    selection = _select_universe(
+        preprocess,
+        window,
+        in_label="2020-01",
+        in_end_label="2020-03",
+        selection_mode="rank",
+        random_n=1,
+        custom_weights=None,
+        rank_kwargs={
+            "inclusion_approach": "threshold",
+            "threshold": 0.0,
+            "score_by": "Sharpe",
+        },
+        manual_funds=None,
+        indices_list=None,
+        seed=1,
+        stats_cfg=stats_cfg,
+        risk_free_column="rf",
+        allow_risk_free_fallback=True,
+    )
+
+    assert not isinstance(selection, PipelineResult)
+    assert selection.fund_cols
+    assert set(selection.fund_cols).issubset({"A", "B"})
+    assert selection.score_frame["Sharpe"].notna().all()
