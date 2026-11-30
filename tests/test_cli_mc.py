@@ -1318,7 +1318,11 @@ def test_documented_mc_run_command_executes(
 
     results_df = pd.read_csv(output_dir / "results.csv")
     assert set(results_df["strategy"]) == expected_strategies
+    assert set(results_df["path_id"]) == {0, 1, 2}
     assert len(results_df) == len(expected_strategies) * 3
+    assert set(zip(results_df["path_id"], results_df["strategy"])) == {
+        (path_id, strategy) for path_id in (0, 1, 2) for strategy in expected_strategies
+    }
     assert results_df["cagr"].notna().all(), (
         "Null cagr by strategy: "
         f"{results_df.groupby('strategy')['cagr'].apply(lambda s: int(s.isna().sum())).to_dict()}"

@@ -172,6 +172,7 @@ def _extract_mc_run_shell_commands(doc_path: Path) -> list[str]:
 
 def test_documented_mc_run_shell_commands_execute(tmp_path, monkeypatch, capsys) -> None:
     """Every published ``trend mc run`` command executes and docs agree on ``--data``."""
+    import json
     import shlex
     import shutil
 
@@ -206,11 +207,18 @@ def test_documented_mc_run_shell_commands_execute(tmp_path, monkeypatch, capsys)
         tokens = shlex.split(command)
         assert tokens[:3] == ["trend", "mc", "run"], f"{doc}: unexpected command {command!r}"
         argv = list(tokens[1:])
+        out_dir: Path | None = None
         if "--dry-run" not in argv:
-            argv.extend(["--n-paths", "3", "--out", str(tmp_path / f"mc_doc_out_{index}")])
+            out_dir = tmp_path / f"mc_doc_out_{index}"
+            argv.extend(["--n-paths", "3", "--out", str(out_dir)])
         rc = cli.main(argv)
         captured = capsys.readouterr()
         assert rc == 0, f"{doc}: command failed ({command!r}):\n{captured.err}"
+        if out_dir is not None:
+            for artifact in ("manifest.json", "results.csv", "summary.csv"):
+                assert (out_dir / artifact).is_file(), f"{doc}: missing {artifact} for {command!r}"
+            manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+            assert manifest["results"]["errors"] == 0, f"{doc}: errors in manifest for {command!r}"
 
 
 def _deep_merge_mappings(base: dict[str, object], override: dict[str, object]) -> dict[str, object]:
