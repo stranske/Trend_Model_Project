@@ -373,6 +373,18 @@ def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
                 result.model_copy(update={"errors": schema_errors}), include_warnings=False
             )
         )
+    try:
+        resolved_strategies = runner.resolve_strategies()
+    except (TypeError, ValueError) as exc:
+        errors.append(f"strategy_set: {exc}")
+    else:
+        for strategy in resolved_strategies:
+            if not strategy.curated:
+                continue
+            try:
+                strategy.apply_to(runner.base_config)
+            except (TypeError, ValueError) as exc:
+                errors.append(f"strategy_set.curated[{strategy.name}]: {exc}")
     return errors
 
 

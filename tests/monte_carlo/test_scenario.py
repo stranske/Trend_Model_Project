@@ -321,6 +321,36 @@ def test_validate_mc_scenario_reports_invalid_costs(tmp_path: Path) -> None:
     )
 
 
+def test_validate_mc_scenario_reports_unknown_curated_override() -> None:
+    scenario = MonteCarloScenario(
+        name="invalid_curated_override",
+        base_config="config/defaults.yml",
+        monte_carlo={"mode": "two_layer", "n_paths": 1, "horizon_years": 1.0, "frequency": "M"},
+        strategy_set={
+            "curated": [
+                {
+                    "name": "Rank_12_InvalidMetric",
+                    "overrides": {
+                        "portfolio": {
+                            "selection_mode": "rank",
+                            "rank": {"n": 12, "metric": "Sharpe"},
+                        }
+                    },
+                }
+            ]
+        },
+    )
+
+    errors = validate_mc_scenario(scenario)
+
+    assert any(
+        "strategy_set.curated[Rank_12_InvalidMetric]" in error
+        and "portfolio.rank.metric" in error
+        and "does not exist in base config" in error
+        for error in errors
+    )
+
+
 def test_monte_carlo_scenario_coerces_curated_variants() -> None:
     scenario = MonteCarloScenario(
         name="curated_demo",
