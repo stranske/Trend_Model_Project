@@ -3,6 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from trend_analysis.config.models import load_config
 from trend_analysis.config.validation import (
     ConfigIssue,
     ValidationResult,
@@ -572,3 +575,41 @@ def test_validation_result_coerces_string_issues() -> None:
     assert result.errors[0].actual == "unknown"
     assert result.errors[0].suggestion == "Update the configuration to match the expected value."
     assert result.warnings[0].path == "<root>"
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "expected_message"),
+    [
+        (
+            "portfolio",
+            "top_n",
+            10,
+            r"portfolio\.top_n: unexpected or inert portfolio key",
+        ),
+        (
+            "data",
+            "returns_file",
+            "returns.csv",
+            r"data\.returns_file: Extra inputs are not permitted",
+        ),
+        (
+            "portfolio",
+            "weighting",
+            {"method": "risk_parity"},
+            r"portfolio\.weighting\.method: unexpected or inert portfolio key",
+        ),
+    ],
+    ids=["top_n", "returns_file", "weighting.method"],
+)
+def test_load_config_rejects_deprecated_readme_keys(
+    tmp_path: Path,
+    section: str,
+    key: str,
+    value: Any,
+    expected_message: str,
+) -> None:
+    cfg = _base_config(tmp_path)
+    cfg[section][key] = value
+
+    with pytest.raises(ValueError, match=expected_message):
+        load_config(cfg)
