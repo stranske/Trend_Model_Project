@@ -289,7 +289,7 @@ curated:
         selection_mode: rank
         rank:
           n: 12
-          metric: Sharpe
+          score_by: sharpe_ratio
         weighting: {name: equal, params: {}}
         max_turnover: 0.08
         
@@ -608,7 +608,7 @@ strategy_set:
           selection_mode: rank
           rank:
             n: 12
-            metric: Sharpe
+            score_by: sharpe_ratio
           weighting: {name: equal, params: {}}
           max_turnover: 0.12
 
