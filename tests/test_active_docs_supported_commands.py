@@ -214,26 +214,17 @@ def test_readme_configuration_block_loads_and_runs() -> None:
     documented_weighting = weighting_overlay["name"]
     assert isinstance(documented_n, int) and documented_n > 0
     assert isinstance(documented_weighting, str) and documented_weighting != "equal"
+    assert loaded.portfolio.get("custom_weights") is None
     assert resolve_portfolio_weighting_name(loaded.portfolio) == documented_weighting
 
-    # config/demo.yml carries explicit custom_weights that take precedence over
-    # portfolio.weighting.name in single-period runs; clear them on a copy so the
-    # pipeline exercises the README weighting against an equal-weight control.
-    run_raw = copy.deepcopy(merged)
-    run_portfolio = run_raw["portfolio"]
-    assert isinstance(run_portfolio, dict)
-    run_portfolio.pop("custom_weights", None)
-    run_cfg = load_config(run_raw)
-    assert resolve_portfolio_weighting_name(run_cfg.portfolio) == documented_weighting
-
-    result = pipeline.run_full(run_cfg)
+    result = pipeline.run_full(loaded)
     assert result.diagnostic is None, f"Pipeline aborted: {result.diagnostic}"
     assert isinstance(result.value, dict)
     selected_funds = result.value["selected_funds"]
     assert len(selected_funds) == documented_n
     assert result.value.get("weight_engine_fallback") is None
 
-    equal_raw = copy.deepcopy(run_raw)
+    equal_raw = copy.deepcopy(merged)
     equal_portfolio = equal_raw["portfolio"]
     assert isinstance(equal_portfolio, dict)
     equal_portfolio["weighting"] = {"name": "equal"}
