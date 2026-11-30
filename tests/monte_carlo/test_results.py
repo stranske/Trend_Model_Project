@@ -1121,3 +1121,103 @@ def test_no_result_normalizes_nan_and_padded_reason_codes(
     evaluated = runner._evaluate_strategy(StrategyVariant(name="NaNReason"), context)
     assert evaluated.metric_source == "score_frame_mean"
     assert evaluated.metrics["cagr"] == pytest.approx(0.15)
+
+
+def test_no_result_multi_period_exception_returns_diagnostic_and_skips_score_frame_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import trend_analysis.multi_period as multi_period
+    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+
+    def _boom_multi_period(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        raise RuntimeError("boom in multi-period")
+
+    monkeypatch.setattr(multi_period, "run", _boom_multi_period)
+
+    dates = pd.date_range("2024-01-31", periods=24, freq="ME")
+    base_config = _base_config()
+    base_config["multi_period"] = {
+        "frequency": "M",
+        "in_sample_len": 6,
+        "out_sample_len": 3,
+        "start": "2024-01",
+        "end": "2025-12",
+    }
+    scenario = _scenario("two_layer")
+    scenario.costs = None
+    runner = MonteCarloRunner(scenario, base_config=base_config, price_history=_price_history())
+    context = _PathContext(
+        path_id=1,
+        prices=pd.DataFrame({"AssetA": [100.0 + i for i in range(len(dates))]}, index=dates),
+        returns=pd.DataFrame({"Date": dates, "AssetA": [0.01] * len(dates)}),
+        score_frame=pd.DataFrame({"cagr": [0.25]}, index=["AssetA"]),
+        path_hash="hash-mp-error",
+        seed=7,
+    )
+
+    evaluated = runner._evaluate_strategy(StrategyVariant(name="BoomMultiPeriod"), context)
+
+    assert evaluated.diagnostic is not None
+    assert evaluated.diagnostic["reason_code"] == "PIPELINE_MULTI_PERIOD_ERROR"
+    assert evaluated.metric_source is None
+    assert "cagr" not in evaluated.metrics
+
+    eval_frame = build_results_frame([evaluated])
+    assert eval_frame.loc[0, "reason_code"] == "PIPELINE_MULTI_PERIOD_ERROR"
+
+    summary = build_summary_frame(eval_frame).set_index("strategy")
+    assert summary.loc["BoomMultiPeriod", "paths"] == 1
+    assert summary.loc["BoomMultiPeriod", "paths_usable"] == 0
+    assert summary.loc["BoomMultiPeriod", "paths_failed"] == 1
+
+    mc_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[evaluated],
+        errors=[],
+        results_frame=eval_frame,
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(mc_results) == 1
+
+
+def test_no_result_build_results_frame_converts_none_metric_to_missing() -> None:
+    none_cost_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="NoneCostStrategy",
+        metrics=cast(Any, {"total_cost_drag": None}),
+        metric_source=None,
+        path_hash="hash-none-metric",
+        seed=11,
+        diagnostic={"reason_code": "PIPELINE_NO_FUNDS_SELECTED"},
+    )
+    ok_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="UsableStrategy",
+        metrics={"cagr": 0.10, "total_cost_drag": 0.005},
+        metric_source="scenario_cost_net",
+        path_hash="hash-ok-metric",
+        seed=11,
+        diagnostic=None,
+    )
+
+    frame = build_results_frame([none_cost_eval, ok_eval])
+    by_strategy = frame.set_index("strategy")
+    assert by_strategy.loc["NoneCostStrategy", "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+    assert pd.isna(by_strategy.loc["NoneCostStrategy", "total_cost_drag"])
+    assert by_strategy.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.005)
+
+    summary = build_summary_frame(frame).set_index("strategy")
+    assert summary.loc["NoneCostStrategy", "paths"] == 1
+    assert summary.loc["NoneCostStrategy", "paths_usable"] == 0
+    assert summary.loc["NoneCostStrategy", "paths_failed"] == 1
+    assert pd.isna(summary.loc["NoneCostStrategy", "total_cost_drag"])
+    assert summary.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.005)
+
+    pooled = build_pooled_summary_frame(frame).set_index("strategy")
+    assert pooled.loc["NoneCostStrategy", "paths_usable"] == 0
+    assert pooled.loc["NoneCostStrategy", "paths_failed"] == 1
+    assert pd.isna(pooled.loc["NoneCostStrategy", "total_cost_drag"])

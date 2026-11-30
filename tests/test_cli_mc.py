@@ -1326,7 +1326,8 @@ strategy_set:
     assert rc == 0
     captured = capsys.readouterr()
     assert "Warning:" in captured.err
-    assert "2" in captured.err
+    assert "2 strategy evaluation(s) produced no result" in captured.err
+    assert "results.csv" in captured.err
 
     results_df = pd.read_csv(output_dir / "results.csv")
     failing_rows = results_df[results_df["strategy"] == "NoFundsStrategy"]
@@ -1479,6 +1480,7 @@ strategy_set:
     assert rc == 0
     captured = capsys.readouterr()
     assert "Warning:" in captured.err
+    assert "2 strategy evaluation(s) produced no result" in captured.err
     assert "results.csv" not in captured.err
     assert "results.json" in captured.err
     assert (output_dir / "results.json").exists()
