@@ -481,7 +481,7 @@ def _select_universe(
         mask = (preprocess.df[preprocess.date_col] >= window.in_start) & (
             preprocess.df[preprocess.date_col] <= window.in_end
         )
-        sub = preprocess.df.loc[mask, fund_cols]
+        sub = preprocess.df.loc[mask].set_index(preprocess.date_col)[fund_cols]
         window_key = None
         bundle = None
         if stats_cfg is not None and fund_cols:

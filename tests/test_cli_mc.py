@@ -1226,3 +1226,113 @@ def test_audit_documented_cost_fragment_reaches_cli_preflight(
         assert captured.out == "Scenario 'mc_test': OK\n"
         assert captured.err == ""
     assert set(tmp_path.rglob("*")) == before
+
+
+def _extract_first_documented_mc_run_command(doc_path: Path, scenario_name: str) -> str:
+    import re
+
+    blocks = re.findall(r"```bash\n(.*?)```", doc_path.read_text(encoding="utf-8"), re.DOTALL)
+    for block in blocks:
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for raw_line in joined.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith(f"trend mc run --scenario {scenario_name}"):
+                return line
+    raise AssertionError(
+        f"Could not find documented 'trend mc run --scenario {scenario_name}' command in {doc_path}"
+    )
+
+
+def test_documented_mc_run_command_executes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import shlex
+    import shutil
+
+    import numpy as np
+
+    from trend_analysis.monte_carlo.registry import load_scenario
+
+    root = Path(__file__).resolve().parents[1]
+    command_line = _extract_first_documented_mc_run_command(
+        root / "docs" / "CLI.md",
+        "cost_regime_example",
+    )
+    tokens = shlex.split(command_line)
+    assert tokens[:3] == ["trend", "mc", "run"]
+
+    demo_src = root / "demo" / "demo_returns.csv"
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(demo_src, demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    output_dir = tmp_path / "mc_bundle"
+    rc = cli.main([*tokens[1:], "--n-paths", "3", "--out", str(output_dir)])
+    captured = capsys.readouterr()
+
+    assert rc == 0, f"Documented command failed ({command_line!r}):\n{captured.err}"
+    for artifact in ("manifest.json", "results.csv", "summary.csv", "diagnostics.csv"):
+        assert (output_dir / artifact).is_file(), f"Missing {artifact} in {output_dir}"
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["scenario"] == "cost_regime_example"
+    assert manifest["results"]["errors"] == 0
+
+    scenario = load_scenario("cost_regime_example")
+    expected_strategies = {variant.name for variant in scenario.strategy_set["curated"]}
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    assert set(results_df["strategy"]) == expected_strategies
+    assert len(results_df) == len(expected_strategies) * 3
+    assert results_df["cagr"].notna().all(), (
+        "Null cagr by strategy: "
+        f"{results_df.groupby('strategy')['cagr'].apply(lambda s: int(s.isna().sum())).to_dict()}"
+    )
+    assert np.isfinite(results_df["cagr"].to_numpy(dtype=float)).all()
+
+    summary_df = pd.read_csv(output_dir / "summary.csv")
+    assert set(summary_df["strategy"]) == expected_strategies
+
+    diagnostics_df = pd.read_csv(output_dir / "diagnostics.csv")
+    assert "cost_regime" in diagnostics_df.columns
+    sampled_regimes = set(diagnostics_df["cost_regime"].dropna().astype(str))
+    assert {"calm", "stress"}.issubset(
+        sampled_regimes
+    ), f"Expected both calm and stress cost regimes in diagnostics, got {sampled_regimes}"
+
+
+def test_mc_run_without_data_or_csv_path_raises_value_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scenario_path = tmp_path / "no_data.yml"
+    _write_scenario(scenario_path, name="no_data")
+
+    runner = runner_module.MonteCarloRunner(
+        runner_module.MonteCarloScenario(
+            name="no_data",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "two_layer",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": "M",
+                "seed": 7,
+            },
+        )
+    )
+    with pytest.raises(
+        ValueError,
+        match="price_history must be provided or data.csv_path must be configured",
+    ):
+        runner._resolve_price_history()
+
+    rc = cli.main(["mc", "run", "--scenario", str(scenario_path), "--out", str(tmp_path / "out")])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "price_history must be provided or data.csv_path must be configured" in err

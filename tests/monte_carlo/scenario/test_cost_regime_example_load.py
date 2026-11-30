@@ -23,7 +23,7 @@ def test_cost_regime_example_loads_without_exception() -> None:
     regime = raw.get("regime")
     assert isinstance(regime, Mapping)
     assert regime.get("enabled") is True
-    assert regime.get("proxy") == "AssetA"
+    assert regime.get("proxy") == "SPX"
 
 
 def test_cost_regime_example_regime_proxy_yields_risk_on_and_risk_off() -> None:

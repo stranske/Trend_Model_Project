@@ -170,13 +170,16 @@ trend mc validate cost_regime_example \
 ### Run Scenarios (`trend mc run`)
 
 Run a scenario by name or config path with `--scenario`, and optionally choose
-the output bundle directory with `--out`.
+the output bundle directory with `--out`. Non-dry-run `trend mc run` requires a
+CSV/Parquet price or returns input via `--data` (for example
+`--data demo/demo_returns.csv`) unless the scenario or its `base_config`
+configures `data.csv_path`; `--dry-run` validates without loading price history.
 
 ```bash
-trend mc run --scenario cost_regime_example --out outputs/mc_run_1
+trend mc run --scenario cost_regime_example --data demo/demo_returns.csv --out outputs/mc_run_1
 ```
 
-Runtime overrides include `--data` for an alternate CSV/Parquet input,
+Runtime overrides include `--data` to supply or override the CSV/Parquet input,
 `--formats` for output formats (`csv`, `json`, `parquet`; comma-separated or
 repeatable), `--n-paths`, `--jobs`, `--seed`, `--dry-run`, `--no-progress`, and
 `--registry`.
@@ -190,7 +193,7 @@ summaries, aggregation files such as `path_summary.<fmt>` and
 `nav_paths_fold_<id>.parquet`. No separate frozen scenario YAML file is produced.
 
 ```bash
-trend mc run --scenario cost_regime_example \
+trend mc run --scenario cost_regime_example --data demo/demo_returns.csv \
   --n-paths 500 --jobs 4 --seed 123
 trend mc run --scenario cost_regime_example \
   --dry-run --n-paths 10
