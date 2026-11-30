@@ -341,7 +341,16 @@ async function main() {
   env.MERGE_METHOD = normaliseEnvValue(env.MERGE_METHOD) || 'squash';
   env.DELETE_TEMP_BRANCH = normaliseEnvValue(env.DELETE_TEMP_BRANCH) || 'true';
 
-  await runKeepalivePostWork({ core, github, context, env });
+  let currentTimeMs = 0;
+  const clock = {
+    now: () => currentTimeMs,
+    sleep: async (ms) => {
+      const step = Number(ms);
+      currentTimeMs += Number.isFinite(step) && step > 0 ? step : 1;
+    },
+  };
+
+  await runKeepalivePostWork({ core, github, context, env, clock });
 
   const payload = {
     info,
