@@ -210,10 +210,14 @@ def test_readme_configuration_block_loads_and_runs() -> None:
     rank_overlay = portfolio_overlay["rank"]
     weighting_overlay = portfolio_overlay["weighting"]
     assert isinstance(rank_overlay, dict) and isinstance(weighting_overlay, dict)
+    assert rank_overlay.get("inclusion_approach") == "top_n"
     documented_n = rank_overlay["n"]
     documented_weighting = weighting_overlay["name"]
     assert isinstance(documented_n, int) and documented_n > 0
     assert isinstance(documented_weighting, str) and documented_weighting != "equal"
+    assert (
+        Path(str(loaded.data["csv_path"])).resolve() == (root / "demo/demo_returns.csv").resolve()
+    )
     assert loaded.portfolio.get("custom_weights") is None
     assert resolve_portfolio_weighting_name(loaded.portfolio) == documented_weighting
 
@@ -250,3 +254,32 @@ def test_readme_configuration_block_loads_and_runs() -> None:
         for fund in selected_funds
     ), "Documented non-default weighting must differ from equal-weight control"
     assert len({round(weight, 6) for weight in readme_weights.values()}) > 1
+
+
+def test_readme_configuration_block_overlays_defaults() -> None:
+    """Verify the literal README.md Configuration YAML overlays config/defaults.yml."""
+    import yaml
+
+    from trend_analysis.config.models import load_config
+    from trend_analysis.config_contract import resolve_portfolio_weighting_name
+
+    root = Path(__file__).resolve().parents[1]
+    readme_cfg = _extract_readme_configuration_yaml(root / "README.md")
+    defaults_cfg = yaml.safe_load((root / "config/defaults.yml").read_text(encoding="utf-8"))
+    assert isinstance(defaults_cfg, dict)
+
+    merged = _deep_merge_mappings(defaults_cfg, readme_cfg)
+    loaded = load_config(merged)
+
+    portfolio_overlay = readme_cfg["portfolio"]
+    assert isinstance(portfolio_overlay, dict)
+    rank_overlay = portfolio_overlay["rank"]
+    weighting_overlay = portfolio_overlay["weighting"]
+    assert isinstance(rank_overlay, dict) and isinstance(weighting_overlay, dict)
+
+    assert (
+        Path(str(loaded.data["csv_path"])).resolve() == (root / "demo/demo_returns.csv").resolve()
+    )
+    assert loaded.portfolio["rank"]["inclusion_approach"] == "top_n"
+    assert loaded.portfolio["rank"]["n"] == rank_overlay["n"]
+    assert resolve_portfolio_weighting_name(loaded.portfolio) == weighting_overlay["name"]
