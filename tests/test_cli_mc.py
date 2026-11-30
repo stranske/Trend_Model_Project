@@ -122,6 +122,36 @@ metrics:
     assert "metrics.rf_override_enbaled" in err
 
 
+def test_mc_validate_reports_unknown_curated_override_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shipped = Path("config/scenarios/monte_carlo/hf_equity_ls_10y.yml").read_text(encoding="utf-8")
+    broken_payload = shipped.replace("score_by: sharpe_ratio", "metric: Sharpe")
+    if "metric: Sharpe" not in broken_payload:
+        raise AssertionError("Expected shipped HF Equity scenario to contain canonical score_by")
+    scenario_path = tmp_path / "hf_equity_ls_10y_invalid.yml"
+    scenario_path.write_text(broken_payload, encoding="utf-8")
+
+    rc = cli.main(["mc", "validate", str(scenario_path)])
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "Rank_12_Equal_TightTurnover" in err
+    assert "portfolio.rank.metric" in err
+    assert "does not exist in base config" in err
+
+
+def test_mc_validate_accepts_shipped_hf_equity_scenario(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["mc", "validate", "config/scenarios/monte_carlo/hf_equity_ls_10y.yml"])
+
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "hf_equity_ls_10y" in out
+    assert "OK" in out
+
+
 def test_trend_mc_run_dispatches_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scenario_path = tmp_path / "scenario.yml"
     data_path = tmp_path / "prices.csv"

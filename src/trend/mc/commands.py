@@ -28,6 +28,7 @@ from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.costs import CostProcess
 from trend_analysis.monte_carlo.registry import load_scenario_from_path
 from trend_analysis.monte_carlo.results import MonteCarloResults, export_results
+from trend_analysis.monte_carlo.strategy import StrategyVariant
 from trend_analysis.util.hash import normalise_for_json
 
 
@@ -373,6 +374,20 @@ def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
                 result.model_copy(update={"errors": schema_errors}), include_warnings=False
             )
         )
+    strategy_set = scenario.strategy_set if isinstance(scenario.strategy_set, Mapping) else {}
+    curated = strategy_set.get("curated")
+    if isinstance(curated, list):
+        for item in curated:
+            if isinstance(item, StrategyVariant):
+                strategy = item
+            elif isinstance(item, str):
+                strategy = StrategyVariant(name=item, curated=True)
+            else:
+                continue
+            try:
+                strategy.apply_to(runner.base_config)
+            except (TypeError, ValueError) as exc:
+                errors.append(f"strategy_set.curated[{strategy.name}]: {exc}")
     return errors
 
 
