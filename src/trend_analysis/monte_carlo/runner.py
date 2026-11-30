@@ -693,9 +693,12 @@ class MonteCarloRunner:
         with use_metric_cache(context.metric_cache):
             run_result = run_simulation(config, context.returns)
         metrics, source = self._extract_portfolio_metrics(run_result)
-        has_failure_diagnostic = run_result.diagnostic is not None and bool(
+        raw_reason_code = (
             getattr(run_result.diagnostic, "reason_code", None)
+            if run_result.diagnostic is not None
+            else None
         )
+        has_failure_diagnostic = raw_reason_code is not None and bool(str(raw_reason_code).strip())
         cost_payload = self._maybe_sample_costs(run_result, context, strategy)
         gross_returns = self._resolve_nav_return_series(run_result, prefer_user=True)
         net_returns = None

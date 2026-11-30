@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from .results import RESULT_BASE_COLUMNS
+from .results import RESULT_BASE_COLUMNS, _failed_evaluation_mask
 
 __all__ = [
     "AGGREGATION_PATH_COLUMNS",
@@ -201,6 +201,9 @@ def build_path_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     frame = pd.DataFrame(data).reset_index(drop=True)
     if metric_cols:
         metrics_frame = results_frame[metric_cols].apply(pd.to_numeric, errors="coerce")
+        failed_mask = _failed_evaluation_mask(results_frame)
+        if failed_mask.any():
+            metrics_frame = metrics_frame.astype(float).mask(failed_mask)
         frame = pd.concat([frame, metrics_frame.reset_index(drop=True)], axis=1)
     schema = path_frame_schema(results_frame)
     if schema:

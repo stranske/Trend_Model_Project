@@ -975,3 +975,58 @@ def test_no_result_empty_multi_period_returns_diagnostic_and_skips_score_frame_f
         summary_frame=summary.reset_index(),
     )
     assert count_failed_evaluations(mc_results) == 1
+
+
+def test_no_result_runner_ignores_whitespace_only_reason_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend.diagnostics import DiagnosticPayload
+    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+
+    def _blank_reason_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
+        return RunResult(
+            metrics=pd.DataFrame(),
+            details={},
+            seed=0,
+            environment={},
+            diagnostic=DiagnosticPayload(
+                reason_code="   ",
+                message="Blank diagnostic reason code.",
+            ),
+        )
+
+    monkeypatch.setattr(runner_module, "run_simulation", _blank_reason_simulation)
+
+    scenario = _scenario("two_layer")
+    scenario.costs = None
+    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=_price_history())
+    context = _PathContext(
+        path_id=1,
+        prices=pd.DataFrame({"AssetA": [100.0, 101.0]}, index=_NAV_DATES[:2]),
+        returns=pd.DataFrame({"Date": _NAV_DATES[:2], "AssetA": [0.01, 0.02]}),
+        score_frame=pd.DataFrame({"cagr": [0.15]}, index=["AssetA"]),
+        path_hash="hash-blank-reason",
+        seed=7,
+    )
+
+    evaluated = runner._evaluate_strategy(StrategyVariant(name="BlankReason"), context)
+
+    assert evaluated.metric_source == "score_frame_mean"
+    assert evaluated.metrics["cagr"] == pytest.approx(0.15)
+
+    eval_frame = build_results_frame([evaluated])
+    assert pd.isna(eval_frame.loc[0, "reason_code"])
+
+    summary = build_summary_frame(eval_frame).set_index("strategy")
+    assert summary.loc["BlankReason", "paths"] == 1
+    assert summary.loc["BlankReason", "paths_usable"] == 1
+    assert summary.loc["BlankReason", "paths_failed"] == 0
+
+    mc_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[evaluated],
+        errors=[],
+        results_frame=eval_frame,
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(mc_results) == 0
