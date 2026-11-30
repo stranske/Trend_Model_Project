@@ -194,7 +194,7 @@ def test_path_frame_metrics_match_summary_metrics() -> None:
     path_frame = build_path_frame(results_frame)
     summary_frame = build_summary_frame(results_frame)
 
-    excluded = {"fold_id", "fold_label", "strategy", "paths"}
+    excluded = {"fold_id", "fold_label", "strategy", "paths", "paths_usable", "paths_failed"}
     summary_metrics = [col for col in summary_frame.columns if col not in excluded]
     path_metrics = [col for col in path_frame.columns if col not in PATH_COLUMNS]
 

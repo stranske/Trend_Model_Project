@@ -103,7 +103,14 @@ def test_build_summary_frame_empty_includes_fold_id_if_present() -> None:
 
     summary = build_summary_frame(frame)
 
-    assert list(summary.columns) == ["fold_id", "fold_label", "strategy", "paths"]
+    assert list(summary.columns) == [
+        "fold_id",
+        "fold_label",
+        "strategy",
+        "paths",
+        "paths_usable",
+        "paths_failed",
+    ]
     assert summary.empty
 
 
@@ -187,6 +194,8 @@ def test_build_pooled_summary_frame_empty_returns_columns() -> None:
         "fold_label",
         "strategy",
         "paths",
+        "paths_usable",
+        "paths_failed",
         "folds",
     ]
     assert pooled.empty
@@ -659,3 +668,116 @@ def test_export_results_round_trips_terminal_wealth_and_time_underwater(
     for frame in (loaded, summary):
         assert frame.loc[0, "time_underwater"] == 2
         assert frame.loc[0, "terminal_wealth"] == pytest.approx(1.1781)
+
+
+def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    from trend.diagnostics import DiagnosticPayload
+    from trend_analysis.monte_carlo.costs import CostProcess
+
+    failed_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="FailingStrategy",
+        metrics={"total_cost_drag": float("nan")},
+        metric_source=None,
+        path_hash="hash-fail",
+        seed=10,
+        diagnostic={"reason_code": "PIPELINE_NO_FUNDS_SELECTED"},
+    )
+    ok_eval = StrategyEvaluation(
+        fold_id=1,
+        fold_label="2024",
+        path_id=0,
+        strategy_name="UsableStrategy",
+        metrics={"cagr": 0.12, "total_cost_drag": 0.004},
+        metric_source="scenario_cost_net",
+        path_hash="hash-ok",
+        seed=10,
+        diagnostic=None,
+    )
+
+    frame = build_results_frame([failed_eval, ok_eval])
+    assert "reason_code" in RESULT_BASE_COLUMNS
+    assert list(frame.columns[: len(RESULT_BASE_COLUMNS)]) == list(RESULT_BASE_COLUMNS)
+    by_strategy = frame.set_index("strategy")
+    assert by_strategy.loc["FailingStrategy", "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+    assert pd.isna(by_strategy.loc["FailingStrategy", "total_cost_drag"])
+    assert pd.isna(by_strategy.loc["UsableStrategy", "reason_code"])
+    assert by_strategy.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.004)
+
+    summary = build_summary_frame(frame).set_index("strategy")
+    assert summary.loc["FailingStrategy", "paths"] == 1
+    assert summary.loc["FailingStrategy", "paths_usable"] == 0
+    assert summary.loc["FailingStrategy", "paths_failed"] == 1
+    assert pd.isna(summary.loc["FailingStrategy", "total_cost_drag"])
+    assert summary.loc["UsableStrategy", "paths"] == 1
+    assert summary.loc["UsableStrategy", "paths_usable"] == 1
+    assert summary.loc["UsableStrategy", "paths_failed"] == 0
+    assert summary.loc["UsableStrategy", "total_cost_drag"] == pytest.approx(0.004)
+
+    pooled = build_pooled_summary_frame(frame).set_index("strategy")
+    assert pooled.loc["FailingStrategy", "paths"] == 1
+    assert pooled.loc["FailingStrategy", "paths_usable"] == 0
+    assert pooled.loc["FailingStrategy", "paths_failed"] == 1
+    assert pd.isna(pooled.loc["FailingStrategy", "total_cost_drag"])
+    assert pooled.loc["UsableStrategy", "paths_usable"] == 1
+    assert pooled.loc["UsableStrategy", "paths_failed"] == 0
+
+    # Verify runner._evaluate_strategy emits null total_cost_drag (not 0.0) and
+    # skips score_frame_mean fallback when run_simulation returns a diagnostic failure.
+    scenario = _scenario("two_layer")
+    scenario.costs = {
+        "kind": "regime_stochastic",
+        "default_regime": "calm",
+        "calm": {"trade_cost_bps": {"kind": "fixed", "value": 10.0}, "slippage_multiplier": 1.0},
+    }
+    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=_price_history())
+
+    def _no_result_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
+        return RunResult(
+            metrics=pd.DataFrame(),
+            details={},
+            seed=0,
+            environment={},
+            diagnostic=DiagnosticPayload(
+                reason_code="PIPELINE_NO_FUNDS_SELECTED",
+                message="No investable funds satisfy the selection filters.",
+            ),
+        )
+
+    monkeypatch.setattr(runner_module, "run_simulation", _no_result_simulation)
+    context = _PathContext(
+        path_id=1,
+        prices=pd.DataFrame({"AssetA": [100.0, 101.0]}, index=_NAV_DATES[:2]),
+        returns=pd.DataFrame({"Date": _NAV_DATES[:2], "AssetA": [0.01, 0.02]}),
+        score_frame=pd.DataFrame({"cagr": [0.15]}, index=["AssetA"]),
+        path_hash="hash-no-result",
+        seed=7,
+    )
+    evaluated = runner._evaluate_strategy(StrategyVariant(name="NoFunds"), context)
+    assert evaluated.diagnostic is not None
+    assert evaluated.diagnostic["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+    assert evaluated.metric_source is None
+    assert "cagr" not in evaluated.metrics
+    assert pd.isna(evaluated.metrics["total_cost_drag"])
+    assert evaluated.diagnostic["costs"]["total_cost_drag"] is None
+
+    eval_frame = build_results_frame([evaluated])
+    assert eval_frame.loc[0, "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+    assert pd.isna(eval_frame.loc[0, "total_cost_drag"])
+
+    # CostProcess.sample on an empty index emits None, not 0.0.
+    process = CostProcess.from_config(scenario.costs)
+    assert process is not None
+    empty_sample = process.sample(
+        regimes=None,
+        turnover=None,
+        index=pd.DatetimeIndex([]),
+        rng=np.random.default_rng(0),
+    )
+    assert empty_sample.total_cost_drag is None

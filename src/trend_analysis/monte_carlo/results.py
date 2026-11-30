@@ -20,6 +20,7 @@ __all__ = [
     "build_pooled_summary_frame",
     "build_results_frame",
     "build_summary_frame",
+    "count_failed_evaluations",
     "export_results",
 ]
 
@@ -33,6 +34,7 @@ RESULT_BASE_COLUMNS = (
     "path_hash",
     "seed",
     "metric_source",
+    "reason_code",
 )
 
 DIAGNOSTIC_COLUMNS = (
@@ -99,6 +101,8 @@ def build_results_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.DataFra
 
     rows: list[dict[str, Any]] = []
     for evaluation in evaluations:
+        diagnostic = evaluation.diagnostic
+        reason_code = diagnostic.get("reason_code") if isinstance(diagnostic, Mapping) else None
         row: dict[str, Any] = {
             "fold_id": (int(evaluation.fold_id) if evaluation.fold_id is not None else None),
             "fold_label": evaluation.fold_label,
@@ -107,8 +111,11 @@ def build_results_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.DataFra
             "path_hash": evaluation.path_hash,
             "seed": evaluation.seed,
             "metric_source": evaluation.metric_source,
+            "reason_code": reason_code,
         }
-        row.update({str(k): float(v) for k, v in evaluation.metrics.items()})
+        row.update(
+            {str(k): (float(v) if v is not None else np.nan) for k, v in evaluation.metrics.items()}
+        )
         rows.append(row)
     if not rows:
         return pd.DataFrame(columns=list(RESULT_BASE_COLUMNS))
@@ -184,6 +191,34 @@ def build_diagnostics_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.Dat
     return frame[base_cols + other_cols]
 
 
+def _failed_evaluation_mask(frame: pd.DataFrame) -> pd.Series:
+    if frame.empty or "reason_code" not in frame.columns:
+        return pd.Series(False, index=frame.index, dtype=bool)
+    reason = frame["reason_code"]
+    non_null = reason.notna()
+    if not non_null.any():
+        return pd.Series(False, index=frame.index, dtype=bool)
+    mask = pd.Series(False, index=frame.index, dtype=bool)
+    mask.loc[non_null] = reason.loc[non_null].astype(str).str.strip().ne("")
+    return mask
+
+
+def count_failed_evaluations(results: MonteCarloResults) -> int:
+    """Count strategy evaluations that produced a non-empty diagnostic reason_code."""
+
+    frame = getattr(results, "results_frame", None)
+    if isinstance(frame, pd.DataFrame) and "reason_code" in frame.columns:
+        return int(_failed_evaluation_mask(frame).sum())
+    count = 0
+    for evaluation in getattr(results, "evaluations", ()) or ():
+        diagnostic = getattr(evaluation, "diagnostic", None)
+        if isinstance(diagnostic, Mapping):
+            reason = diagnostic.get("reason_code")
+            if reason is not None and str(reason).strip():
+                count += 1
+    return count
+
+
 def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     """Aggregate results per strategy."""
 
@@ -194,23 +229,31 @@ def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
             fold_group_cols.append("fold_label")
 
     if results_frame.empty:
-        base_cols = ["strategy", "paths"]
+        base_cols = ["strategy", "paths", "paths_usable", "paths_failed"]
         if fold_group_cols:
-            base_cols = [*fold_group_cols, "strategy", "paths"]
+            base_cols = [*fold_group_cols, *base_cols]
         return pd.DataFrame(columns=base_cols)
     metric_cols = _metric_columns(results_frame)
+    working = _coerce_metric_frame(results_frame, metric_cols)
+    if working is results_frame:
+        working = results_frame.copy()
+    working["__mc_failed__"] = _failed_evaluation_mask(results_frame).astype(int)
     if fold_group_cols:
-        grouped = _coerce_metric_frame(results_frame, metric_cols).groupby(
+        grouped = working.groupby(
             [*fold_group_cols, "strategy"],
             dropna=False,
         )
     else:
-        grouped = _coerce_metric_frame(results_frame, metric_cols).groupby(
+        grouped = working.groupby(
             "strategy",
             dropna=False,
         )
     summary = grouped[metric_cols].mean(numeric_only=True)
-    summary["paths"] = grouped.size()
+    total_paths = grouped.size().astype(int)
+    failed_paths = grouped["__mc_failed__"].sum().astype(int)
+    summary["paths"] = total_paths
+    summary["paths_usable"] = (total_paths - failed_paths).astype(int)
+    summary["paths_failed"] = failed_paths
     return summary.reset_index()
 
 
@@ -226,18 +269,28 @@ def build_pooled_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
                 "fold_label",
                 "strategy",
                 "paths",
+                "paths_usable",
+                "paths_failed",
                 "folds",
             ]
         )
 
     metric_cols = _metric_columns(results_frame)
+    working = _coerce_metric_frame(results_frame, metric_cols)
+    if working is results_frame:
+        working = results_frame.copy()
+    working["__mc_failed__"] = _failed_evaluation_mask(results_frame).astype(int)
 
-    grouped = _coerce_metric_frame(results_frame, metric_cols).groupby(
+    grouped = working.groupby(
         "strategy",
         dropna=False,
     )
     summary = grouped[metric_cols].mean(numeric_only=True)
-    summary["paths"] = grouped.size()
+    total_paths = grouped.size().astype(int)
+    failed_paths = grouped["__mc_failed__"].sum().astype(int)
+    summary["paths"] = total_paths
+    summary["paths_usable"] = (total_paths - failed_paths).astype(int)
+    summary["paths_failed"] = failed_paths
     if "fold_id" in results_frame.columns:
         summary["folds"] = grouped["fold_id"].nunique(dropna=False)
     pooled = summary.reset_index()
@@ -287,7 +340,7 @@ def _metric_columns(frame: pd.DataFrame, *, include_paths: bool = False) -> list
     excluded = set(RESULT_BASE_COLUMNS)
     excluded.add("folds")
     if not include_paths:
-        excluded.add("paths")
+        excluded.update({"paths", "paths_usable", "paths_failed"})
     metric_cols: list[str] = []
     for col in frame.columns:
         if col in excluded:

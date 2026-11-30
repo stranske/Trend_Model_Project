@@ -693,9 +693,13 @@ class MonteCarloRunner:
         with use_metric_cache(context.metric_cache):
             run_result = run_simulation(config, context.returns)
         metrics, source = self._extract_portfolio_metrics(run_result)
+        has_failure_diagnostic = run_result.diagnostic is not None and bool(
+            getattr(run_result.diagnostic, "reason_code", None)
+        )
         cost_payload = self._maybe_sample_costs(run_result, context, strategy)
         gross_returns = self._resolve_nav_return_series(run_result, prefer_user=True)
         net_returns = None
+        cost_drag_applicable = False
         if cost_payload is not None:
             if isinstance(gross_returns, pd.Series) and not gross_returns.empty:
                 # Multi-period costs are sparse rebalance debits. Preserve every
@@ -745,11 +749,24 @@ class MonteCarloRunner:
                 )["net"]
                 metrics = self._stats_to_metrics(net_stats)
                 source = "scenario_cost_net"
+                cost_drag_applicable = cost_payload.total_cost_drag is not None
             else:
                 metrics = dict(metrics)
-            metrics["total_cost_drag"] = float(cost_payload.total_cost_drag)
+                has_explicit_turnover = self._resolve_turnover_series(run_result, None) is not None
+                cost_drag_applicable = (
+                    not has_failure_diagnostic
+                    and bool(metrics)
+                    and has_explicit_turnover
+                    and cost_payload.total_cost_drag is not None
+                )
+            metrics["total_cost_drag"] = (
+                float(cost_payload.total_cost_drag)
+                if cost_drag_applicable and cost_payload.total_cost_drag is not None
+                else float("nan")
+            )
         if (
             not metrics
+            and not has_failure_diagnostic
             and isinstance(context.score_frame, pd.DataFrame)
             and not context.score_frame.empty
         ):
@@ -791,6 +808,8 @@ class MonteCarloRunner:
             if diagnostic is None:
                 diagnostic = {}
             diagnostic["costs"] = dict(self._cost_payload_dict(cost_payload))
+            if not cost_drag_applicable:
+                diagnostic["costs"]["total_cost_drag"] = None
             if net_returns is not None:
                 diagnostic["costs"]["gross_returns"] = gross_returns
                 diagnostic["costs"]["net_returns"] = net_returns

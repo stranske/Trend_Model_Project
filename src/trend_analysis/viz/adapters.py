@@ -418,7 +418,8 @@ def _normalize_summary_schema(summary: pd.DataFrame) -> pd.DataFrame:
     frame["strategy"] = frame["strategy"].astype("string")
     frame["paths"] = pd.to_numeric(frame["paths"], errors="coerce").fillna(0).astype("Int64")
 
-    metric_cols = [col for col in frame.columns if col not in SUMMARY_REQUIRED_COLUMNS]
+    excluded_cols = set(SUMMARY_REQUIRED_COLUMNS) | {"paths_usable", "paths_failed"}
+    metric_cols = [col for col in frame.columns if col not in excluded_cols]
     for col in metric_cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce").astype("float64")
 
