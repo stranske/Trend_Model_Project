@@ -858,3 +858,65 @@ def test_no_result_mixed_paths_exclude_failed_metrics_and_count_failed_evaluatio
         summary_frame=summary.reset_index(),
     )
     assert count_failed_evaluations(legacy_results) == 1
+
+
+def test_no_result_empty_multi_period_returns_diagnostic_and_skips_score_frame_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import trend_analysis.multi_period as multi_period
+    from trend_analysis.diagnostics import PipelineReasonCode
+    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+
+    mp_calls: list[bool] = []
+
+    def _empty_multi_period(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        mp_calls.append(True)
+        return []
+
+    monkeypatch.setattr(multi_period, "run", _empty_multi_period)
+
+    dates = pd.date_range("2024-01-31", periods=24, freq="ME")
+    base_config = _base_config()
+    base_config["multi_period"] = {
+        "frequency": "M",
+        "in_sample_len": 6,
+        "out_sample_len": 3,
+        "start": "2024-01",
+        "end": "2025-12",
+    }
+    scenario = _scenario("two_layer")
+    scenario.costs = None
+    runner = MonteCarloRunner(scenario, base_config=base_config, price_history=_price_history())
+    context = _PathContext(
+        path_id=1,
+        prices=pd.DataFrame({"AssetA": [100.0 + i for i in range(len(dates))]}, index=dates),
+        returns=pd.DataFrame({"Date": dates, "AssetA": [0.01] * len(dates)}),
+        score_frame=pd.DataFrame({"cagr": [0.25]}, index=["AssetA"]),
+        path_hash="hash-mp-empty",
+        seed=7,
+    )
+
+    evaluated = runner._evaluate_strategy(StrategyVariant(name="EmptyMultiPeriod"), context)
+
+    assert mp_calls == [True]
+    assert evaluated.diagnostic is not None
+    assert evaluated.diagnostic["reason_code"] == PipelineReasonCode.NO_FUNDS_SELECTED.value
+    assert evaluated.metric_source is None
+    assert "cagr" not in evaluated.metrics
+
+    eval_frame = build_results_frame([evaluated])
+    assert eval_frame.loc[0, "reason_code"] == PipelineReasonCode.NO_FUNDS_SELECTED.value
+
+    summary = build_summary_frame(eval_frame).set_index("strategy")
+    assert summary.loc["EmptyMultiPeriod", "paths"] == 1
+    assert summary.loc["EmptyMultiPeriod", "paths_usable"] == 0
+    assert summary.loc["EmptyMultiPeriod", "paths_failed"] == 1
+
+    mc_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[evaluated],
+        errors=[],
+        results_frame=eval_frame,
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(mc_results) == 1

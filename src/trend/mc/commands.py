@@ -201,9 +201,13 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         return 2
     failed_evaluations = count_failed_evaluations(results)
     if failed_evaluations > 0:
+        results_files = [
+            Path(path).name for key, path in exported.items() if key.startswith("results_")
+        ]
+        results_hint = ", ".join(results_files) if results_files else "exported results"
         print(
             f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
-            "(see reason_code in results.csv).",
+            f"(see reason_code in {results_hint}).",
             file=sys.stderr,
         )
     print(f"Monte Carlo run completed. Output: {output_dir}")

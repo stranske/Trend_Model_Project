@@ -5,6 +5,7 @@ import pandas as pd
 from trend_analysis.viz.adapters import (
     SUMMARY_REQUIRED_COLUMNS,
     SUMMARY_REQUIRED_DTYPES,
+    _normalize_summary_schema,
     make_summary,
 )
 
@@ -93,3 +94,88 @@ def test_make_summary_pooled_aggregates_across_folds() -> None:
     assert row_a["sharpe"] == 1.0666666666666667
     assert row_b["paths"] == 1
     assert row_b["sharpe"] == 0.5
+
+
+def test_make_summary_retains_paths_usable_and_paths_failed_as_nullable_int64() -> None:
+    results = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "fold_label": "Fold 1",
+                "path_id": 1,
+                "strategy": "A",
+                "reason_code": None,
+                "sharpe": 1.2,
+            },
+            {
+                "fold_id": 1,
+                "fold_label": "Fold 1",
+                "path_id": 2,
+                "strategy": "A",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 9.9,
+            },
+        ]
+    )
+
+    summary = make_summary(results)
+
+    assert list(summary.columns) == [
+        "fold_id",
+        "fold_label",
+        "strategy",
+        "paths",
+        "paths_usable",
+        "paths_failed",
+        "sharpe",
+    ]
+    assert summary.dtypes["paths"] == "Int64"
+    assert summary.dtypes["paths_usable"] == "Int64"
+    assert summary.dtypes["paths_failed"] == "Int64"
+    assert summary.dtypes["sharpe"] == "float64"
+    assert summary.loc[0, "paths"] == 2
+    assert summary.loc[0, "paths_usable"] == 1
+    assert summary.loc[0, "paths_failed"] == 1
+    assert summary.loc[0, "sharpe"] == 1.2
+
+
+def test_normalize_summary_schema_preserves_legacy_and_optional_count_columns() -> None:
+    legacy = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "fold_label": "Fold 1",
+                "strategy": "A",
+                "paths": 2,
+                "sharpe": "1.25",
+            }
+        ]
+    )
+    normalized_legacy = _normalize_summary_schema(legacy)
+    assert list(normalized_legacy.columns) == [*SUMMARY_REQUIRED_COLUMNS, "sharpe"]
+    assert normalized_legacy.dtypes["sharpe"] == "float64"
+
+    with_nullable_counts = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "fold_label": "Fold 1",
+                "strategy": "A",
+                "paths": 2,
+                "paths_usable": 1,
+                "paths_failed": None,
+                "sharpe": 1.0,
+            }
+        ]
+    )
+    normalized_counts = _normalize_summary_schema(with_nullable_counts)
+    assert list(normalized_counts.columns) == [
+        *SUMMARY_REQUIRED_COLUMNS,
+        "paths_usable",
+        "paths_failed",
+        "sharpe",
+    ]
+    assert normalized_counts.dtypes["paths_usable"] == "Int64"
+    assert normalized_counts.dtypes["paths_failed"] == "Int64"
+    assert normalized_counts.loc[0, "paths_usable"] == 1
+    assert pd.isna(normalized_counts.loc[0, "paths_failed"])

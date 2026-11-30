@@ -187,6 +187,10 @@ def _run_multi_period_simulation(
             details={},
             seed=seed,
             environment=env,
+            diagnostic=DiagnosticPayload(
+                reason_code=PipelineReasonCode.NO_FUNDS_SELECTED.value,
+                message="Multi-period simulation returned no results.",
+            ),
             timings=timings,
         )
 

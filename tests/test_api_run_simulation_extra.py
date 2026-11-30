@@ -344,3 +344,21 @@ def test_run_multi_period_simulation_uses_user_weight_key(
 
     assert "portfolio_user_weight_combined" in result.details
     assert "portfolio_equal_weight_combined" not in result.details
+
+
+def test_run_multi_period_simulation_empty_results_returns_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import trend_analysis.multi_period as multi_period
+    from trend_analysis.diagnostics import PipelineReasonCode
+
+    cfg = SimpleNamespace(multi_period={"periods": []})
+    returns = _make_returns()
+    monkeypatch.setattr(multi_period, "run", lambda *_args, **_kwargs: [])
+
+    result = api._run_multi_period_simulation(cfg, returns, {"python": "3.13"}, seed=1)
+
+    assert result.metrics.empty
+    assert result.details == {}
+    assert result.diagnostic is not None
+    assert result.diagnostic.reason_code == PipelineReasonCode.NO_FUNDS_SELECTED.value

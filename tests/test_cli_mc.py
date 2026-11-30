@@ -1385,3 +1385,80 @@ strategy_set:
     manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["results"]["failed_evaluations"] == 0
     assert manifest["results"]["errors"] == 0
+
+
+def test_mc_run_json_only_failed_evaluation_warning_does_not_cite_results_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    scenario_path = tmp_path / "json_no_result_scenario.yml"
+    _write_scenario(
+        scenario_path,
+        name="mc_json_no_result",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    output_dir = tmp_path / "bundle_json"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--formats",
+            "json",
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Warning:" in captured.err
+    assert "results.csv" not in captured.err
+    assert "results.json" in captured.err
+    assert (output_dir / "results.json").exists()
+    assert not (output_dir / "results.csv").exists()
+
+    results_df = pd.read_json(output_dir / "results.json")
+    failing_rows = results_df[results_df["strategy"] == "NoFundsStrategy"]
+    assert len(failing_rows) == 2
+    assert (failing_rows["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 2
+    assert manifest["results"]["errors"] == 0
