@@ -248,6 +248,7 @@ def build_quantiles_frame(
     schema = quantiles_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     numeric = path_frame[metric_cols].apply(pd.to_numeric, errors="coerce")
     finite_mask = np.isfinite(numeric.to_numpy(dtype=float))
@@ -309,6 +310,7 @@ def build_breach_frame(
     schema = breach_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     specs = _coerce_breach_specs(breach_spec, metric_cols)
     if not specs:
@@ -361,6 +363,7 @@ def build_expected_shortfall_frame(
     schema = expected_shortfall_frame_schema()
     if path_frame.empty or not metric_cols:
         return pd.DataFrame(columns=list(schema))
+    path_frame = _mask_failed_path_metrics(path_frame, metric_cols)
 
     specs = _coerce_shortfall_specs(expected_shortfall_spec, metric_cols)
     if not specs:
@@ -491,6 +494,22 @@ def _is_numeric_like(series: pd.Series) -> bool:
 def _numeric_values(series: pd.Series) -> NDArray[np.float64]:
     numeric = pd.to_numeric(series, errors="coerce")
     return np.asarray(numeric.to_numpy(dtype=float), dtype=np.float64)
+
+
+def _mask_failed_path_metrics(
+    path_frame: pd.DataFrame,
+    metric_cols: Sequence[str],
+) -> pd.DataFrame:
+    if not metric_cols or "reason_code" not in path_frame.columns:
+        return path_frame
+    failed_mask = _failed_evaluation_mask(path_frame)
+    if not failed_mask.any():
+        return path_frame
+    masked = path_frame.copy()
+    cols = list(metric_cols)
+    metrics_frame = masked[cols].apply(pd.to_numeric, errors="coerce")
+    masked[cols] = metrics_frame.astype(float).mask(failed_mask)
+    return masked
 
 
 def _ensure_path_columns(path_frame: pd.DataFrame) -> pd.DataFrame:

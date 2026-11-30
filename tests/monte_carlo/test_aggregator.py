@@ -2619,3 +2619,56 @@ def test_aggregate_masks_failed_evaluation_rows_with_reason_code() -> None:
     assert shortfall.loc["Mixed", "expected_shortfall"] == pytest.approx(1.0)
     assert shortfall.loc["AllFailed", "paths"] == 0
     assert pd.isna(shortfall.loc["AllFailed", "expected_shortfall"])
+
+
+def test_direct_aggregator_builders_mask_failed_evaluation_rows_with_reason_code() -> None:
+    results_frame = pd.DataFrame(
+        [
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "Mixed",
+                "reason_code": None,
+                "sharpe": 1.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 1,
+                "strategy": "Mixed",
+                "reason_code": "   ",
+                "sharpe": 3.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 2,
+                "strategy": "Mixed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 99.0,
+            },
+            {
+                "fold_id": 1,
+                "path_id": 0,
+                "strategy": "AllFailed",
+                "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                "sharpe": 50.0,
+            },
+        ]
+    )
+
+    quantiles = build_quantiles_frame(results_frame, quantiles=[0.5]).set_index("strategy")
+    assert quantiles.loc["Mixed", "paths"] == 2
+    assert quantiles.loc["Mixed", "value"] == pytest.approx(2.0)
+    assert quantiles.loc["AllFailed", "paths"] == 0
+    assert pd.isna(quantiles.loc["AllFailed", "value"])
+
+    breach = build_breach_frame(results_frame, {"sharpe": [2.0]}).set_index("strategy")
+    assert breach.loc["Mixed", "paths"] == 2
+    assert breach.loc["Mixed", "breach_probability"] == pytest.approx(0.5)
+    assert breach.loc["AllFailed", "paths"] == 0
+    assert pd.isna(breach.loc["AllFailed", "breach_probability"])
+
+    shortfall = build_expected_shortfall_frame(results_frame, {"sharpe": 0.5}).set_index("strategy")
+    assert shortfall.loc["Mixed", "paths"] == 2
+    assert shortfall.loc["Mixed", "expected_shortfall"] == pytest.approx(1.0)
+    assert shortfall.loc["AllFailed", "paths"] == 0
+    assert pd.isna(shortfall.loc["AllFailed", "expected_shortfall"])

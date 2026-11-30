@@ -78,6 +78,7 @@ from .results import (
     MonteCarloPathError,
     MonteCarloResults,
     StrategyEvaluation,
+    _normalize_reason_code,
     build_cross_fold_summary_frame,
     build_diagnostics_frame,
     build_pooled_distribution_frame,
@@ -698,7 +699,7 @@ class MonteCarloRunner:
             if run_result.diagnostic is not None
             else None
         )
-        has_failure_diagnostic = raw_reason_code is not None and bool(str(raw_reason_code).strip())
+        has_failure_diagnostic = _normalize_reason_code(raw_reason_code) is not None
         cost_payload = self._maybe_sample_costs(run_result, context, strategy)
         gross_returns = self._resolve_nav_return_series(run_result, prefer_user=True)
         net_returns = None

@@ -97,15 +97,26 @@ class MonteCarloResults:
     metadata: Mapping[str, Any] | None = None
 
 
+def _normalize_reason_code(value: Any) -> str | None:
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    if isinstance(value, (float, np.floating)) and np.isnan(value):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def build_results_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.DataFrame:
     """Return a flat results table for all strategy evaluations."""
 
     rows: list[dict[str, Any]] = []
     for evaluation in evaluations:
         diagnostic = evaluation.diagnostic
-        reason_code = diagnostic.get("reason_code") if isinstance(diagnostic, Mapping) else None
-        if isinstance(reason_code, str) and not reason_code.strip():
-            reason_code = None
+        raw_reason_code = diagnostic.get("reason_code") if isinstance(diagnostic, Mapping) else None
+        reason_code = _normalize_reason_code(raw_reason_code)
         row: dict[str, Any] = {
             "fold_id": (int(evaluation.fold_id) if evaluation.fold_id is not None else None),
             "fold_label": evaluation.fold_label,
@@ -233,8 +244,7 @@ def count_failed_evaluations(results: MonteCarloResults) -> int:
     for evaluation in getattr(results, "evaluations", ()) or ():
         diagnostic = getattr(evaluation, "diagnostic", None)
         if isinstance(diagnostic, Mapping):
-            reason = diagnostic.get("reason_code")
-            if reason is not None and str(reason).strip():
+            if _normalize_reason_code(diagnostic.get("reason_code")) is not None:
                 count += 1
     return count
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -1030,3 +1030,94 @@ def test_no_result_runner_ignores_whitespace_only_reason_code(
         summary_frame=summary.reset_index(),
     )
     assert count_failed_evaluations(mc_results) == 0
+
+
+def test_no_result_normalizes_nan_and_padded_reason_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend.diagnostics import DiagnosticPayload
+    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+
+    evaluations = [
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=0,
+            strategy_name="Alpha",
+            metrics={"cagr": 0.12},
+            metric_source="portfolio",
+            path_hash="h0",
+            seed=1,
+            diagnostic={"reason_code": float("nan")},
+        ),
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=1,
+            strategy_name="Alpha",
+            metrics={"cagr": 0.18},
+            metric_source="portfolio",
+            path_hash="h1",
+            seed=2,
+            diagnostic={"reason_code": pd.NA},
+        ),
+        StrategyEvaluation(
+            fold_id=1,
+            fold_label="2024",
+            path_id=2,
+            strategy_name="Alpha",
+            metrics={"cagr": 0.99},
+            metric_source=None,
+            path_hash="h2",
+            seed=3,
+            diagnostic={"reason_code": "  PIPELINE_NO_FUNDS_SELECTED  "},
+        ),
+    ]
+
+    frame = build_results_frame(evaluations)
+    assert pd.isna(frame.loc[0, "reason_code"])
+    assert pd.isna(frame.loc[1, "reason_code"])
+    assert frame.loc[2, "reason_code"] == "PIPELINE_NO_FUNDS_SELECTED"
+
+    summary = build_summary_frame(frame).set_index("strategy")
+    assert summary.loc["Alpha", "paths"] == 3
+    assert summary.loc["Alpha", "paths_usable"] == 2
+    assert summary.loc["Alpha", "paths_failed"] == 1
+    assert summary.loc["Alpha", "cagr"] == pytest.approx(0.15)
+
+    legacy_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=evaluations,
+        errors=[],
+        results_frame=frame.drop(columns=["reason_code"]),
+        summary_frame=summary.reset_index(),
+    )
+    assert count_failed_evaluations(legacy_results) == 1
+
+    def _nan_reason_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
+        return RunResult(
+            metrics=pd.DataFrame(),
+            details={},
+            seed=0,
+            environment={},
+            diagnostic=DiagnosticPayload(
+                reason_code=cast(Any, float("nan")),
+                message="NaN diagnostic reason code.",
+            ),
+        )
+
+    monkeypatch.setattr(runner_module, "run_simulation", _nan_reason_simulation)
+    scenario = _scenario("two_layer")
+    scenario.costs = None
+    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=_price_history())
+    context = _PathContext(
+        path_id=1,
+        prices=pd.DataFrame({"AssetA": [100.0, 101.0]}, index=_NAV_DATES[:2]),
+        returns=pd.DataFrame({"Date": _NAV_DATES[:2], "AssetA": [0.01, 0.02]}),
+        score_frame=pd.DataFrame({"cagr": [0.15]}, index=["AssetA"]),
+        path_hash="hash-nan-reason",
+        seed=7,
+    )
+    evaluated = runner._evaluate_strategy(StrategyVariant(name="NaNReason"), context)
+    assert evaluated.metric_source == "score_frame_mean"
+    assert evaluated.metrics["cagr"] == pytest.approx(0.15)
