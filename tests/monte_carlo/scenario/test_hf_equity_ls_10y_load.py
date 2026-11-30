@@ -22,6 +22,7 @@ def test_hf_equity_ls_10y_loads_with_canonical_costs_shape() -> None:
     assert scenario.costs is not None
     assert isinstance(scenario.costs, Mapping)
     assert scenario.costs.get("kind") == "regime_stochastic"
+    assert scenario.costs.get("default_regime") == "calm"
 
     calm = scenario.costs.get("calm")
     stress = scenario.costs.get("stress")
@@ -33,7 +34,12 @@ def test_hf_equity_ls_10y_loads_with_canonical_costs_shape() -> None:
     assert isinstance(calm_trade_cost, Mapping)
     assert isinstance(stress_trade_cost, Mapping)
     assert calm_trade_cost.get("kind") == "lognormal"
+    assert calm_trade_cost.get("mean") == 6
+    assert calm_trade_cost.get("sigma") == 0.25
     assert stress_trade_cost.get("kind") == "lognormal"
+    assert stress_trade_cost.get("mean") == 18
+    assert stress_trade_cost.get("sigma") == 0.35
+    assert stress.get("slippage_multiplier") == 1.5
 
 
 def test_hf_equity_ls_10y_bounded_run_succeeds_end_to_end() -> None:
