@@ -84,11 +84,11 @@ trend_analysis = ["preset_data/*.yml", "preset_data/monte_carlo/*.yml"]
 
 [project.optional-dependencies]
 app = [
-    "streamlit==1.58.0",
+    "streamlit==1.67.0",
     "streamlit-sortables==0.3.1",
     "fastapi==0.138.1",
     "uvicorn[standard]==0.55.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
 ]
 llm = [
     "langchain>=1.5,<1.6",

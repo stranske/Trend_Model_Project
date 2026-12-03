@@ -106,8 +106,8 @@ def test_validate_llm_deps_accepts_declared_lower_boundaries(monkeypatch) -> Non
     validator = _load_dependency_validator()
     versions = {
         "pydantic": "2.0.0",
-        "langchain": "1.3",
-        "langchain-core": "1.4",
+        "langchain": "1.5",
+        "langchain-core": "1.8",
         "langchain-community": "0.4",
     }
     monkeypatch.setattr(validator, "_find_first_installed", lambda _packages: "langchain")
@@ -131,8 +131,8 @@ def test_validate_llm_deps_rejects_upper_boundary_and_invalid_versions(
     validator = _load_dependency_validator()
     versions = {
         "pydantic": "2.0.0",
-        "langchain": "1.3",
-        "langchain-core": "1.4",
+        "langchain": "1.5",
+        "langchain-core": "1.8",
         "langchain-community": "0.4",
     }
     versions[distribution] = version
