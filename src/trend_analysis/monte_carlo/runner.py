@@ -2153,11 +2153,11 @@ class MonteCarloRunner:
         if not isinstance(parsed, Mapping):
             if out_index is None:
                 return parsed
-            return pd.Series(parsed, index=out_index, name="turnover_cap")
+            return pd.Series(parsed, index=out_index, name="turnover_cap", dtype=np.float64)
         if out_index is None:
             return None
         if regimes is None:
-            return pd.Series(np.nan, index=out_index, name="turnover_cap")
+            return pd.Series(np.nan, index=out_index, name="turnover_cap", dtype=np.float64)
         labels = regimes.reindex(out_index).astype("string")
 
         def _lookup_turnover_cap(label: str | None) -> float:
@@ -2171,7 +2171,9 @@ class MonteCarloRunner:
             return np.nan
 
         caps = labels.map(_lookup_turnover_cap)
-        return pd.Series(caps, index=out_index, name="turnover_cap")
+        return pd.Series(
+            caps.to_numpy(dtype=np.float64, na_value=np.nan), index=out_index, name="turnover_cap"
+        )
 
     def _resolve_turnover_cap_regimes(
         self,
