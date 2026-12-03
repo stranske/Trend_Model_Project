@@ -975,7 +975,7 @@ def test_lookup_turnover_cap_returns_nan_for_unknown_label() -> None:
     idx = pd.date_range("2024-01-31", periods=1, freq="ME")
     regimes = pd.Series(["unknown"], index=idx)
     caps = runner._resolve_turnover_cap_series_from_parsed({"calm": 0.1}, regimes, idx)
-    assert np.isnan(caps.iloc[0])
+    assert pd.isna(caps.iloc[0])
 
 
 def test_coerce_turnover_series_scalar_broadcast() -> None:

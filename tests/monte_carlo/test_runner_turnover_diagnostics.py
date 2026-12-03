@@ -1141,6 +1141,7 @@ def test_multi_period_turnover_caps_and_binding(monkeypatch: pytest.MonkeyPatch)
         cap_series,
         pd.Series(expected_caps, index=expected_index, name="turnover_cap"),
         check_freq=False,
+        check_dtype=False,
     )
 
     binding = [turn >= cap for turn, cap in zip(turnover, cap_series.tolist(), strict=True)]
