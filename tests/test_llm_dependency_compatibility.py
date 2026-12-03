@@ -119,8 +119,8 @@ def test_validate_llm_deps_accepts_declared_lower_boundaries(monkeypatch) -> Non
 @pytest.mark.parametrize(
     ("distribution", "version"),
     [
-        ("langchain", "1.4"),
-        ("langchain-core", "1.5"),
+        ("langchain", "1.6"),
+        ("langchain-core", "1.9"),
         ("langchain-community", "0.5"),
         ("langchain", "not-a-version"),
     ],

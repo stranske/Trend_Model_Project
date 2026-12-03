@@ -1134,6 +1134,7 @@ def test_multi_period_turnover_caps_and_binding(monkeypatch: pytest.MonkeyPatch)
     cap_series = diagnostic.get("turnover_cap")
     assert isinstance(cap_series, pd.Series)
     cap_series = cap_series.reindex(expected_index)
+    assert cap_series.dtype == np.float64
 
     caps_by_regime = {"riskon": 0.2, "riskoff": 0.8}
     expected_caps = [caps_by_regime[label] for label in cap_regime_list]
