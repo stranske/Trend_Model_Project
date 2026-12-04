@@ -778,12 +778,13 @@ def test_mc_validate_all_registered_scenarios(
     rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
 
     assert rc == 0
-    out = capsys.readouterr().out
-    assert "Scenario 'alpha': OK" in out
-    assert "Scenario 'beta': OK" in out
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha': OK" in captured.out
+    assert "Scenario 'beta': OK" in captured.out
+    assert "Scenario name is required" not in captured.err
 
 
-def test_mc_validate_registry_mixed_validity(
+def test_mc_validate_registry_mixed_validity_invalid_costs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     registry_path = tmp_path / "index.yml"
@@ -805,6 +806,44 @@ costs:
     assert "Scenario 'alpha': OK" in captured.out
     assert "Scenario 'beta' failed validation:" in captured.err
     assert "costs:" in captured.err
+
+
+def test_mc_validate_registry_mixed_validity_invalid_base_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+    bad_base = registry_path.parent / "bad_base.yml"
+    bad_base.write_text("unexpected_top_level_key: true\n", encoding="utf-8")
+    _write_scenario(
+        registry_path.parent / "beta.yml",
+        name="beta",
+        extra=f"base_config: {bad_base.name}",
+    )
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha': OK" in captured.out
+    assert "Scenario 'beta' failed validation:" in captured.err
+    assert "base_config:" in captured.err
+
+
+def test_mc_validate_shipped_registry_cost_tag_and_named_scenario(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry = "config/scenarios/monte_carlo/index.yml"
+
+    rc = cli.main(["mc", "validate", "cost_regime_example", "--registry", registry])
+    assert rc == 0
+    assert "Scenario 'cost_regime_example': OK" in capsys.readouterr().out
+
+    rc = cli.main(["mc", "validate", "--tags", "cost", "--registry", registry])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "Scenario 'cost_regime_example': OK" in captured.out
+    assert captured.out.count(": OK") == 1
 
 
 def test_mc_validate_registry_tags_filter(

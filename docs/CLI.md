@@ -159,7 +159,8 @@ trend mc validate
 
 Pass a scenario name or a config path to validate a single scenario. Use
 `--tags` to validate a subset of registered scenarios and `--registry PATH` to
-override the registry location.
+override the registry location. If `--tags` matches no registered scenarios,
+validate exits with a non-zero status and an error message.
 
 ```bash
 trend mc validate config/scenarios/monte_carlo/cost_regime_example.yml
