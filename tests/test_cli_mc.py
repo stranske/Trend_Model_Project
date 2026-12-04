@@ -815,6 +815,43 @@ def test_mc_validate_all_registered_scenarios(
     assert "Scenario name is required" not in captured.err
 
 
+def _scenario_names_from_validate_output(stdout: str) -> set[str]:
+    names: set[str] = set()
+    for line in stdout.splitlines():
+        if not (line.startswith("Scenario '") and line.endswith(": OK")):
+            continue
+        names.add(line.split("'")[1])
+    return names
+
+
+def test_mc_validate_registry_enumeration_matches_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+    registry = str(registry_path)
+
+    rc = cli.main(["mc", "list", "--registry", registry, "--format", "json"])
+    assert rc == 0
+    listed_all = {entry["name"] for entry in json.loads(capsys.readouterr().out)}
+
+    rc = cli.main(["mc", "validate", "--registry", registry])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert _scenario_names_from_validate_output(captured.out) == listed_all
+
+    rc = cli.main(
+        ["mc", "list", "--registry", registry, "--tags", "alpha,core", "--format", "json"]
+    )
+    assert rc == 0
+    listed_tagged = {entry["name"] for entry in json.loads(capsys.readouterr().out)}
+
+    rc = cli.main(["mc", "validate", "--registry", registry, "--tags", "alpha,core"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert _scenario_names_from_validate_output(captured.out) == listed_tagged
+
+
 def test_mc_validate_bare_skips_load_scenario_with_empty_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
