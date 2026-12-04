@@ -784,6 +784,33 @@ def test_mc_validate_all_registered_scenarios(
     assert "Scenario name is required" not in captured.err
 
 
+def test_mc_validate_bare_skips_load_scenario_with_empty_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from trend.mc import commands as mc_commands
+
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    original_load = mc_commands._load_scenario
+
+    def forbidden_empty(raw: str, registry: Path | None) -> MonteCarloScenario:
+        if not (raw or "").strip():
+            raise AssertionError("_load_scenario must not run for bare mc validate")
+        return original_load(raw, registry)
+
+    monkeypatch.setattr(mc_commands, "_load_scenario", forbidden_empty)
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha': OK" in captured.out
+    assert "Scenario 'beta': OK" in captured.out
+
+
 def test_mc_validate_registry_mixed_validity_invalid_costs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
