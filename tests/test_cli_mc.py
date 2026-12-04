@@ -869,6 +869,62 @@ def test_mc_validate_registry_tags_filter(
     assert "Scenario 'beta': OK" not in out
 
 
+def test_mc_validate_registry_tags_use_parse_tags_like_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    rc = cli.main(
+        [
+            "mc",
+            "validate",
+            "--registry",
+            str(registry_path),
+            "--tags",
+            "alpha,beta",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Scenario 'alpha': OK" in out
+    assert "Scenario 'beta': OK" in out
+
+    rc = cli.main(
+        [
+            "mc",
+            "validate",
+            "--registry",
+            str(registry_path),
+            "--tags",
+            "alpha",
+            "--tags",
+            "beta",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert {line for line in out.splitlines() if line.endswith(": OK")} == {
+        "Scenario 'alpha': OK",
+        "Scenario 'beta': OK",
+    }
+
+    rc = cli.main(
+        [
+            "mc",
+            "validate",
+            "--registry",
+            str(registry_path),
+            "--tags",
+            " Alpha , BETA ",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Scenario 'alpha': OK" in out
+    assert "Scenario 'beta': OK" in out
+
+
 def test_mc_validate_registry_no_matching_tags(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
