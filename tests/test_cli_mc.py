@@ -930,9 +930,10 @@ def test_mc_validate_registry_tags_filter(
     )
 
     assert rc == 0
-    out = capsys.readouterr().out
-    assert "Scenario 'alpha': OK" in out
-    assert "Scenario 'beta': OK" not in out
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha': OK" in captured.out
+    assert "Scenario 'beta': OK" not in captured.out
+    assert "Scenario name is required" not in captured.err
 
 
 def test_mc_validate_registry_tags_use_parse_tags_like_list(
@@ -1009,9 +1010,10 @@ def test_mc_validate_registry_no_matching_tags(
     )
 
     assert rc == 1
-    err = capsys.readouterr().err
-    assert "Scenario validate failed:" in err
-    assert "No matching scenarios found for tags [missing-tag]" in err
+    captured = capsys.readouterr()
+    assert "Scenario validate failed:" in captured.err
+    assert "No matching scenarios found for tags [missing-tag]" in captured.err
+    assert "Scenario name is required" not in captured.err
 
 
 def test_mc_list_table_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
