@@ -811,6 +811,25 @@ def test_mc_validate_bare_skips_load_scenario_with_empty_name(
     assert "Scenario 'beta': OK" in captured.out
 
 
+def test_mc_validate_named_scenario_uses_load_scenario_not_enumeration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    def forbidden_list(*_args: object, **_kwargs: object) -> list[object]:
+        raise AssertionError("list_scenarios must not run for named mc validate")
+
+    monkeypatch.setattr("trend.mc.commands.list_scenarios", forbidden_list)
+
+    rc = cli.main(["mc", "validate", "alpha", "--registry", str(registry_path)])
+
+    assert rc == 0
+    assert "Scenario 'alpha': OK" in capsys.readouterr().out
+
+
 def test_mc_validate_registry_mixed_validity_invalid_costs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
