@@ -433,6 +433,17 @@ def test_validate_success_stores_preflight_result(monkeypatch: pytest.MonkeyPatc
     assert "Validation entrypoint is not available" not in stub.info_messages
 
 
+def _mc_settings_snapshot(scenario: MonteCarloScenario) -> dict[str, int | float | str | None]:
+    settings = scenario.monte_carlo
+    assert isinstance(settings, MonteCarloSettings)
+    return {
+        "n_paths": settings.n_paths,
+        "horizon_years": settings.horizon_years,
+        "seed": settings.seed,
+        "jobs": settings.jobs,
+    }
+
+
 def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyPatch) -> None:
     from trend.mc import commands as mc_commands
 
@@ -452,25 +463,47 @@ def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyP
     )
     monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
 
-    observed: dict[str, int | None] = {"n_paths": None}
+    session_inputs: dict[str, object] = {"base_config": {"session": True}, "price_history": "ph"}
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+
+    validation_capture: dict[str, object] = {}
+    run_capture: dict[str, object] = {}
 
     original = mc_commands.validate_effective_mc_scenario
 
-    def _capture(
+    def _capture_validate(
         effective: MonteCarloScenario, **kwargs: object
     ) -> mc_commands.MonteCarloPreflightResult:
-        settings = effective.monte_carlo
-        if isinstance(settings, MonteCarloSettings):
-            observed["n_paths"] = settings.n_paths
+        validation_capture["scenario"] = _mc_settings_snapshot(effective)
+        validation_capture.update(kwargs)
         return original(effective, **kwargs)
 
-    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture)
+    class FakeRunner:
+        def __init__(self, effective: MonteCarloScenario, **kwargs: object) -> None:
+            run_capture["scenario"] = _mc_settings_snapshot(effective)
+            run_capture.update(kwargs)
+
+        def run(self, **_kwargs: object) -> DummyResults:
+            return _sample_results()
+
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture_validate)
+    monkeypatch.setattr(page, "MonteCarloRunner", FakeRunner)
     stub.slider_returns = [1200, 7, 3]
-    stub.button_responses = [False, True]
+    stub.button_responses = [True, True]
 
     page.render()
 
-    assert observed["n_paths"] == 1200
+    assert validation_capture["scenario"] == {
+        "n_paths": 1200,
+        "horizon_years": 7.0,
+        "seed": 42,
+        "jobs": 3,
+    }
+    assert run_capture["scenario"] == validation_capture["scenario"]
+    assert validation_capture["base_config"] == session_inputs["base_config"]
+    assert run_capture["base_config"] == session_inputs["base_config"]
+    assert validation_capture["price_history"] == session_inputs["price_history"]
+    assert run_capture["price_history"] == session_inputs["price_history"]
 
 
 def test_validate_invalid_costs_before_run(monkeypatch: pytest.MonkeyPatch) -> None:

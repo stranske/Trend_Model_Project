@@ -48,6 +48,7 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
                 "multi_period_frequency": "M",
                 "lookback_periods": 3,
                 "evaluation_periods": 1,
+                "max_weight": 0.5,
             },
             "analysis_fund_columns": ["FundA", "FundB", "Bench"],
             "selected_benchmark": "Bench",
@@ -70,13 +71,31 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
         captured["price_history"] = price_history
         return original(scenario, base_config=base_config, price_history=price_history)
 
+    run_captured: dict[str, Any] = {}
+
+    class FakeRunner:
+        def __init__(self, _scenario: MonteCarloScenario, **kwargs: object) -> None:
+            run_captured.update(kwargs)
+
+        def run(self, **_kwargs: object) -> object:
+            from tests.streamlit.test_mc_page import _sample_results
+
+            return _sample_results()
+
     monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture_validation)
-    stub.button_responses = [False, True]
+    monkeypatch.setattr(page, "MonteCarloRunner", FakeRunner)
+    stub.button_responses = [True, True]
 
     page.render()
 
     assert "base_config" in captured
     assert "price_history" in captured
+
+    validation = stub.session_state.get(page.MC_LAST_VALIDATION_KEY)
+    assert isinstance(validation, dict)
+    assert validation.get("ok") is True
+    assert validation.get("errors") == []
+    assert "Validation completed successfully." in stub.success_messages
 
     price_history = captured["price_history"]
     assert list(price_history.columns) == ["FundA", "FundB", "Bench"]
@@ -86,3 +105,5 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
     assert base_config.portfolio["rank"]["n"] == 2
     assert base_config.benchmarks == {"Bench": "Bench"}
     assert base_config.portfolio["indices_list"] == ["Bench"]
+    assert run_captured.get("base_config") == captured["base_config"]
+    pd.testing.assert_frame_equal(run_captured.get("price_history"), price_history)
