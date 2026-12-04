@@ -143,6 +143,29 @@ def test_run_mode_rejects_unknown_mode() -> None:
         )
 
 
+@pytest.mark.parametrize("model_kind", ["stationary_bootstrap", "regime_bootstrap"])
+def test_quarterly_five_year_request_builds_sixty_monthly_periods(model_kind: str) -> None:
+    runner = _runner(monte_carlo={"frequency": "Q", "horizon_years": 5})
+    runner.scenario.return_model = {"kind": model_kind}
+    assert runner.scenario.simulation_frequency() == "M"
+    model = runner._build_price_model()
+    path = model.sample_prices(n_periods=runner._compute_n_periods(), n_paths=1, seed=42)
+    assert len(path.prices) == 60
+    assert path.frequency == "M"
+    months = path.prices.index.to_period("M")
+    assert months[-1].ordinal - months[0].ordinal == 59
+    context = runner._generate_path_context(
+        model=model,
+        path_result=path,
+        path_id=0,
+        seed=42,
+        n_periods=60,
+        fold_id=None,
+        fold_label=None,
+    )
+    assert runner._path_aligned_base_config(context)["data"]["frequency"] == "M"
+
+
 def test_compute_n_periods_requires_frequency() -> None:
     runner = _runner()
     settings = runner._settings()
