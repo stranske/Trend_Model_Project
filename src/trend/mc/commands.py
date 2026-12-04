@@ -12,7 +12,9 @@ import numbers
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, cast
+from typing import Any, Callable, Mapping, Sequence, TypedDict, cast
+
+import pandas as pd
 
 from trend.mc.viz import TrendCLIError
 from trend_analysis.config import format_validation_messages, validate_config
@@ -362,7 +364,34 @@ def _apply_overrides(scenario: MonteCarloScenario, args: argparse.Namespace) -> 
     )
 
 
-def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
+class MonteCarloPreflightResult(TypedDict):
+    errors: list[str]
+    warnings: list[str]
+    ok: bool
+
+
+def validate_effective_mc_scenario(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> MonteCarloPreflightResult:
+    """Validate an effective scenario using the same preflight path as ``trend mc validate``."""
+
+    errors = validate_mc_scenario(
+        scenario,
+        base_config=base_config,
+        price_history=price_history,
+    )
+    return {"errors": errors, "warnings": [], "ok": not errors}
+
+
+def validate_mc_scenario(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> list[str]:
     errors: list[str] = []
     try:
         # Scenario normalization removes its construction-only missing sentinel.
@@ -370,7 +399,11 @@ def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
     except ValueError as exc:
         errors.append(f"costs: {exc}")
     try:
-        runner = MonteCarloRunner(scenario)
+        runner = MonteCarloRunner(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
     except Exception as exc:
         return [*errors, f"base_config: {exc}"]
     result = validate_config(

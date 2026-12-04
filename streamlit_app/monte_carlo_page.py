@@ -26,6 +26,7 @@ from trend_analysis.monte_carlo.registry import (
     list_scenarios,
     load_scenario,
 )
+from trend.mc.commands import validate_effective_mc_scenario
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
 from trend_analysis.viz.adapters import (
@@ -784,23 +785,36 @@ def render() -> None:
                 st.session_state[MC_CANCEL_KEY] = True
 
     if validate_clicked:
-        runner = MonteCarloRunner(scenario, **runner_kwargs)
-        if hasattr(runner, "validate") and callable(getattr(runner, "validate")):
-            try:
-                issues = runner.validate()
-                st.session_state[MC_LAST_VALIDATION_KEY] = issues
-                if issues:
-                    st.warning("Validation completed with issues.")
-                    for issue in issues:
-                        st.info(str(issue))
-                else:
-                    st.success("Validation completed successfully.")
-            except Exception as exc:
-                st.error("Validation failed.")
-                with st.expander("Details"):
-                    st.write(str(exc))
-        else:
-            st.info("Validation entrypoint is not available for this runner.")
+        try:
+            effective_scenario = _build_override_scenario(
+                scenario,
+                n_paths=n_paths,
+                horizon_years=horizon_years,
+                seed=seed,
+                jobs=jobs,
+            )
+            validation = validate_effective_mc_scenario(
+                effective_scenario,
+                base_config=runner_kwargs.get("base_config"),
+                price_history=runner_kwargs.get("price_history"),
+            )
+            st.session_state[MC_LAST_VALIDATION_KEY] = validation
+            validation_errors = validation.get("errors") or []
+            validation_warnings = validation.get("warnings") or []
+            if validation_errors:
+                st.warning("Validation completed with issues.")
+                for issue in validation_errors:
+                    st.info(str(issue))
+            elif validation_warnings:
+                st.warning("Validation completed with warnings.")
+                for issue in validation_warnings:
+                    st.info(str(issue))
+            else:
+                st.success("Validation completed successfully.")
+        except Exception as exc:
+            st.error("Validation failed.")
+            with st.expander("Details"):
+                st.write(str(exc))
 
     if run_clicked:
         st.session_state[MC_RUNNING_KEY] = True

@@ -54,29 +54,35 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
         }
     )
 
+    from trend.mc import commands as mc_commands
+
     captured: dict[str, Any] = {}
+    original = mc_commands.validate_effective_mc_scenario
 
-    class FakeRunner:
-        def __init__(self, scenario: MonteCarloScenario, **kwargs: Any) -> None:
-            captured["scenario"] = scenario
-            captured["kwargs"] = kwargs
+    def _capture_validation(
+        scenario: MonteCarloScenario,
+        *,
+        base_config: Any = None,
+        price_history: Any = None,
+    ) -> mc_commands.MonteCarloPreflightResult:
+        captured["scenario"] = scenario
+        captured["base_config"] = base_config
+        captured["price_history"] = price_history
+        return original(scenario, base_config=base_config, price_history=price_history)
 
-        def validate(self) -> list[str]:
-            return []
-
-    monkeypatch.setattr(page, "MonteCarloRunner", FakeRunner)
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture_validation)
     stub.button_responses = [False, True]
 
     page.render()
 
-    kwargs = captured["kwargs"]
-    assert "base_config" in kwargs
-    assert "price_history" in kwargs
+    assert "base_config" in captured
+    assert "price_history" in captured
 
-    price_history = kwargs["price_history"]
+    price_history = captured["price_history"]
     assert list(price_history.columns) == ["FundA", "FundB", "Bench"]
     assert price_history.loc[dates[0], "FundA"] == pytest.approx(101.0)
     assert price_history.loc[dates[1], "FundA"] == pytest.approx(103.02)
-    assert kwargs["base_config"].portfolio["rank"]["n"] == 2
-    assert kwargs["base_config"].benchmarks == {"Bench": "Bench"}
-    assert kwargs["base_config"].portfolio["indices_list"] == ["Bench"]
+    base_config = captured["base_config"]
+    assert base_config.portfolio["rank"]["n"] == 2
+    assert base_config.benchmarks == {"Bench": "Bench"}
+    assert base_config.portfolio["indices_list"] == ["Bench"]

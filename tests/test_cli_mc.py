@@ -6,6 +6,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
+from typing import Any, Mapping
 
 import pandas as pd
 import pytest
@@ -77,6 +78,49 @@ def test_mc_validate_success(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     assert rc == 0
     out = capsys.readouterr().out
     assert "mc_test" in out
+
+
+def test_validate_effective_mc_scenario_delegates_to_validate_mc_scenario(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend.mc import commands as mc_commands
+
+    scenario = MonteCarloScenario(
+        name="adapter_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=MonteCarloSettings(
+            mode="mixture",
+            n_paths=100,
+            horizon_years=10,
+            frequency="M",
+            seed=1,
+            jobs=1,
+        ),
+    )
+    calls: list[tuple[MonteCarloScenario, Mapping[str, Any] | None, pd.DataFrame | None]] = []
+
+    def _track(
+        passed: MonteCarloScenario,
+        *,
+        base_config: Mapping[str, Any] | None = None,
+        price_history: pd.DataFrame | None = None,
+    ) -> list[str]:
+        calls.append((passed, base_config, price_history))
+        return []
+
+    monkeypatch.setattr(mc_commands, "validate_mc_scenario", _track)
+
+    result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        base_config={"version": 1},
+        price_history=pd.DataFrame({"A": [1.0]}),
+    )
+
+    assert result == {"errors": [], "warnings": [], "ok": True}
+    assert len(calls) == 1
+    assert calls[0][0] is scenario
+    assert calls[0][1] == {"version": 1}
+    pd.testing.assert_frame_equal(calls[0][2], pd.DataFrame({"A": [1.0]}))
 
 
 def test_mc_validate_invalid(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

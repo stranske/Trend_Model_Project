@@ -397,27 +397,107 @@ def test_validate_button_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
 
-    class FakeRunner:
-        def __init__(self, scenario: MonteCarloScenario) -> None:
-            self.scenario = scenario
-            self.validate_called = False
-
-        def validate(self):
-            self.validate_called = True
-            return []
-
-    runner = FakeRunner(_make_scenario("macro"))
-
-    def fake_runner_factory(_scenario: MonteCarloScenario) -> FakeRunner:
-        return runner
-
-    monkeypatch.setattr(page, "MonteCarloRunner", fake_runner_factory)
-
     stub.button_responses = [False, True]
 
     page.render()
 
-    assert runner.validate_called
+    validation = stub.session_state.get(page.MC_LAST_VALIDATION_KEY)
+    assert isinstance(validation, dict)
+    assert validation.get("ok") is True
+    assert validation.get("errors") == []
+    assert stub.success_messages[-1] == "Validation completed successfully."
+
+
+def test_validate_success_stores_preflight_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, stub = _load_page(monkeypatch)
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert "Validation entrypoint is not available" not in stub.info_messages
+
+
+def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trend.mc import commands as mc_commands
+
+    page, stub = _load_page(monkeypatch)
+    scenario = _make_scenario("macro")
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+
+    observed: dict[str, int | None] = {"n_paths": None}
+
+    original = mc_commands.validate_effective_mc_scenario
+
+    def _capture(
+        effective: MonteCarloScenario, **kwargs: object
+    ) -> mc_commands.MonteCarloPreflightResult:
+        settings = effective.monte_carlo
+        if isinstance(settings, MonteCarloSettings):
+            observed["n_paths"] = settings.n_paths
+        return original(effective, **kwargs)
+
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture)
+    stub.slider_returns = [1200, 7, 3]
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    assert observed["n_paths"] == 1200
+
+
+def test_validate_invalid_costs_before_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, stub = _load_page(monkeypatch)
+    scenario = _make_scenario("macro")
+    scenario.costs = {"kind": "regime_stochastic", "regimes": {}}
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is False
+    assert any("costs:" in error for error in validation["errors"])
+    assert stub.warning_messages[-1] == "Validation completed with issues."
 
 
 def test_cancel_button_sets_flag(monkeypatch: pytest.MonkeyPatch) -> None:
