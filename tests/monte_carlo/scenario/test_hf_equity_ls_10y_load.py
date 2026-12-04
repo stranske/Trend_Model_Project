@@ -5,8 +5,6 @@ from typing import Mapping
 
 import numpy as np
 import pandas as pd
-import yaml
-
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.registry import load_scenario
 from trend_analysis.monte_carlo.results import RESULT_BASE_COLUMNS
@@ -58,15 +56,12 @@ def test_hf_equity_ls_10y_bounded_run_succeeds_end_to_end() -> None:
     )
 
     price_history = load_price_history(REPO_ROOT / "demo" / "demo_returns.csv")
-    base_config = yaml.safe_load(Path(scenario.base_config).read_text(encoding="utf-8"))
-    assert isinstance(base_config, dict)
-    base_config["data"]["risk_free_column"] = "RF"
 
     runner = MonteCarloRunner(
         scenario,
-        base_config=base_config,
         price_history=price_history,
     )
+    assert runner.base_config.get("data", {}).get("risk_free_column") == "RF"
     strategies = runner._resolve_strategies()
     results = runner.run(jobs=1)
 
