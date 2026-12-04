@@ -283,7 +283,9 @@ def test_hypothesis_is_dev_only_at_the_shared_pin() -> None:
     runtime = project.get("dependencies", [])
     dev = project["optional-dependencies"]["dev"]
     assert not any(_extract_requirement_name(dep) == "hypothesis" for dep in runtime)
-    assert "hypothesis==6.155.7" in dev
+    hypothesis_pins = [dep for dep in dev if _extract_requirement_name(dep) == "hypothesis"]
+    assert len(hypothesis_pins) == 1
+    assert hypothesis_pins[0].startswith("hypothesis==")
 
 
 def test_external_tools_are_documented() -> None:

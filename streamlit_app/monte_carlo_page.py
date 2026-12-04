@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit.errors import StreamlitPageNotFoundError
 
 from streamlit_app.components.data_cache import cache_key_for_frame
 from streamlit_app.components.guardrails import infer_frequency
@@ -75,7 +76,7 @@ def _link_to_page(path: str, *, label: str) -> None:
 
     try:
         st.page_link(path, label=label)
-    except KeyError:
+    except (KeyError, StreamlitPageNotFoundError):
         # AppTest smoke runs a single page file without multipage registration.
         st.markdown(f"[{label}]({path})")
 
