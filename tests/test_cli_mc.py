@@ -914,6 +914,34 @@ def test_mc_validate_registry_mixed_validity_invalid_base_config(
     assert "base_config:" in captured.err
 
 
+def test_mc_validate_cost_tag_filters_temp_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text(
+        """
+scenarios:
+  - name: cost_one
+    tags: [cost]
+    path: cost_one.yml
+  - name: other
+    tags: [core]
+    path: other.yml
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    _write_scenario(registry_path.parent / "cost_one.yml", name="cost_one")
+    _write_scenario(registry_path.parent / "other.yml", name="other")
+
+    rc = cli.main(["mc", "validate", "--tags", "cost", "--registry", str(registry_path)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "Scenario 'cost_one': OK" in captured.out
+    assert "Scenario 'other': OK" not in captured.out
+    assert captured.out.count(": OK") == 1
+    assert "Scenario name is required" not in captured.err
+
+
 def test_mc_validate_shipped_registry_cost_tag_and_named_scenario(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
