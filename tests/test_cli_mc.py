@@ -101,6 +101,25 @@ monte_carlo:
     assert "base_config" in err
 
 
+def test_mc_validate_path_yaml_skips_registry_enumeration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scenario_path = tmp_path / "scenario.yml"
+    _write_scenario(scenario_path)
+
+    def forbidden(*_args: object, **_kwargs: object) -> list[object]:
+        raise AssertionError("list_scenarios must not run for explicit config paths")
+
+    monkeypatch.setattr("trend.mc.commands.list_scenarios", forbidden)
+
+    rc = cli.main(["mc", "validate", str(scenario_path)])
+
+    assert rc == 0
+    assert "OK" in capsys.readouterr().out
+
+
 def test_mc_validate_reports_misspelled_rf_override_key(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -890,6 +909,7 @@ def test_mc_validate_shipped_registry_cost_tag_and_named_scenario(
     assert rc == 0
     assert "Scenario 'cost_regime_example': OK" in captured.out
     assert captured.out.count(": OK") == 1
+    assert "Scenario name is required" not in captured.err
 
 
 def test_mc_validate_registry_tags_filter(
@@ -992,25 +1012,6 @@ def test_mc_validate_registry_no_matching_tags(
     err = capsys.readouterr().err
     assert "Scenario validate failed:" in err
     assert "No matching scenarios found for tags [missing-tag]" in err
-
-
-def test_mc_validate_path_skips_registry_enumeration(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    scenario_path = tmp_path / "scenario.yml"
-    _write_scenario(scenario_path)
-
-    def forbidden(*_args: object, **_kwargs: object) -> list[object]:
-        raise AssertionError("list_scenarios must not run for explicit config paths")
-
-    monkeypatch.setattr("trend.mc.commands.list_scenarios", forbidden)
-
-    rc = cli.main(["mc", "validate", str(scenario_path)])
-
-    assert rc == 0
-    assert "OK" in capsys.readouterr().out
 
 
 def test_mc_list_table_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
