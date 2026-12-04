@@ -763,6 +763,115 @@ def test_mc_list_registry_and_tags(tmp_path: Path, capsys: pytest.CaptureFixture
     assert {entry["name"] for entry in payload} == {"alpha", "beta"}
 
 
+def _write_validatable_registry(registry_path: Path) -> None:
+    _write_registry(registry_path)
+    for scenario_name in ("alpha", "beta"):
+        _write_scenario(registry_path.parent / f"{scenario_name}.yml", name=scenario_name)
+
+
+def test_mc_validate_all_registered_scenarios(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Scenario 'alpha': OK" in out
+    assert "Scenario 'beta': OK" in out
+
+
+def test_mc_validate_registry_mixed_validity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+    _write_scenario(
+        registry_path.parent / "beta.yml",
+        name="beta",
+        extra="""
+costs:
+  enabled: true
+  model: invalid_model_name
+""".strip(),
+    )
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha': OK" in captured.out
+    assert "Scenario 'beta' failed validation:" in captured.err
+    assert "costs:" in captured.err
+
+
+def test_mc_validate_registry_tags_filter(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    rc = cli.main(
+        [
+            "mc",
+            "validate",
+            "--registry",
+            str(registry_path),
+            "--tags",
+            "alpha",
+        ]
+    )
+
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Scenario 'alpha': OK" in out
+    assert "Scenario 'beta': OK" not in out
+
+
+def test_mc_validate_registry_no_matching_tags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+
+    rc = cli.main(
+        [
+            "mc",
+            "validate",
+            "--registry",
+            str(registry_path),
+            "--tags",
+            "missing-tag",
+        ]
+    )
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "Scenario validate failed:" in err
+    assert "No matching scenarios found for tags [missing-tag]" in err
+
+
+def test_mc_validate_path_skips_registry_enumeration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scenario_path = tmp_path / "scenario.yml"
+    _write_scenario(scenario_path)
+
+    def forbidden(*_args: object, **_kwargs: object) -> list[object]:
+        raise AssertionError("list_scenarios must not run for explicit config paths")
+
+    monkeypatch.setattr("trend.mc.commands.list_scenarios", forbidden)
+
+    rc = cli.main(["mc", "validate", str(scenario_path)])
+
+    assert rc == 0
+    assert "OK" in capsys.readouterr().out
+
+
 def test_mc_list_table_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     registry_path = tmp_path / "index.yml"
     _write_registry(registry_path)
