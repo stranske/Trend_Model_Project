@@ -1063,6 +1063,103 @@ def test_mc_validate_registry_no_matching_tags(
     assert "Scenario name is required" not in captured.err
 
 
+def test_mc_validate_registry_excluded_missing_path_exits_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text(
+        """
+scenarios:
+  - name: healthy
+    tags: [cost]
+    path: healthy.yml
+  - name: missing
+    tags: [other]
+    path: does_not_exist.yml
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    _write_scenario(registry_path.parent / "healthy.yml", name="healthy")
+
+    rc = cli.main(["mc", "validate", "--tags", "cost", "--registry", str(registry_path)])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Scenario 'healthy': OK" in captured.out
+    assert "missing" not in captured.err
+
+
+def test_mc_validate_registry_selected_missing_path_continues(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text(
+        """
+scenarios:
+  - name: healthy
+    tags: [cost]
+    path: healthy.yml
+  - name: missing
+    tags: [cost]
+    path: does_not_exist.yml
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    _write_scenario(registry_path.parent / "healthy.yml", name="healthy")
+
+    rc = cli.main(["mc", "validate", "--tags", "cost", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'healthy': OK" in captured.out
+    assert "Scenario 'missing' failed to load:" in captured.err
+    assert "Could not locate" in captured.err
+
+
+def test_mc_validate_registry_name_mismatch_returns_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    _write_registry(registry_path)
+    _write_scenario(registry_path.parent / "alpha.yml", name="wrong_name")
+    _write_scenario(registry_path.parent / "beta.yml", name="beta")
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'alpha' failed to load:" in captured.err
+    assert "Scenario name mismatch" in captured.err
+    assert "Scenario 'beta': OK" in captured.out
+
+
+def test_mc_validate_registry_malformed_yaml_then_healthy_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text(
+        """
+scenarios:
+  - name: bad_yaml
+    path: bad.yml
+  - name: healthy
+    path: healthy.yml
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    (registry_path.parent / "bad.yml").write_text(
+        "scenario:\n  name: [unterminated\n", encoding="utf-8"
+    )
+    _write_scenario(registry_path.parent / "healthy.yml", name="healthy")
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'bad_yaml' failed to load:" in captured.err
+    assert "Scenario 'healthy': OK" in captured.out
+
+
 def test_mc_list_table_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     registry_path = tmp_path / "index.yml"
     _write_registry(registry_path)

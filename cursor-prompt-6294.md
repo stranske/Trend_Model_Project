@@ -60,7 +60,7 @@ A coverage task is NOT complete just because you added tests. It is complete ONL
 ---
 ## PR Tasks and Acceptance Criteria
 
-**Progress:** 26/26 tasks complete, 0 remaining
+**Progress:** Per-entry registry validation (metadata filter, missing paths, name mismatch, YAML errors) in progress; review-thread dispositions pending on updated head evidence.
 
 ### Scope
 `docs/CLI.md:152-168` documents **Validate Scenarios** (`trend mc validate`) as checking all registered scenarios, with `--tags` selecting a subset and `--registry` overriding the catalog location. The argparse surface already exposes an optional positional `scenario` and `--tags` on the validate subparser (`src/trend/mc/commands.py:48-53`), and `list_scenarios` with tag filtering works in the `list` branch (`src/trend/mc/commands.py:107-111`). The shared dispatch at `src/trend/mc/commands.py:136-140` still calls `_load_scenario(getattr(args, "scenario", "") or "", registry)`, and `_load_scenario` raises `Scenario name is required` when `raw` is empty (`src/trend/mc/commands.py:327-329`). Bare `trend mc validate` and `trend mc validate --tags cost` therefore exit `1` even though the docs promise registry-wide validation. Named-scenario validation remains the only exercised path in `tests/test_cli_mc.py:71`.
@@ -110,7 +110,7 @@ Avoid repeating these unless a task needs explicit follow-up:
 - `python -m pytest tests/test_cli_mc.py -k validate -q` passes, including new all-scenario and tag-filter cases.
 
 ### Suggested Next Task
-- None — all tasks and acceptance criteria are satisfied.
+- Finish metadata-first bulk `mc validate`, add CLI regressions, run acceptance tests, then disposition review threads with head evidence.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_
