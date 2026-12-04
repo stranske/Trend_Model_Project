@@ -397,27 +397,140 @@ def test_validate_button_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
 
-    class FakeRunner:
-        def __init__(self, scenario: MonteCarloScenario) -> None:
-            self.scenario = scenario
-            self.validate_called = False
-
-        def validate(self):
-            self.validate_called = True
-            return []
-
-    runner = FakeRunner(_make_scenario("macro"))
-
-    def fake_runner_factory(_scenario: MonteCarloScenario) -> FakeRunner:
-        return runner
-
-    monkeypatch.setattr(page, "MonteCarloRunner", fake_runner_factory)
-
     stub.button_responses = [False, True]
 
     page.render()
 
-    assert runner.validate_called
+    validation = stub.session_state.get(page.MC_LAST_VALIDATION_KEY)
+    assert isinstance(validation, dict)
+    assert validation.get("ok") is True
+    assert validation.get("errors") == []
+    assert stub.success_messages[-1] == "Validation completed successfully."
+
+
+def test_validate_success_stores_preflight_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, stub = _load_page(monkeypatch)
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert "Validation entrypoint is not available" not in stub.info_messages
+
+
+def _mc_settings_snapshot(scenario: MonteCarloScenario) -> dict[str, int | float | str | None]:
+    settings = scenario.monte_carlo
+    assert isinstance(settings, MonteCarloSettings)
+    return {
+        "n_paths": settings.n_paths,
+        "horizon_years": settings.horizon_years,
+        "seed": settings.seed,
+        "jobs": settings.jobs,
+    }
+
+
+def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trend.mc import commands as mc_commands
+
+    page, stub = _load_page(monkeypatch)
+    scenario = _make_scenario("macro")
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+
+    session_inputs: dict[str, object] = {"base_config": {"session": True}, "price_history": "ph"}
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+
+    validation_capture: dict[str, object] = {}
+    run_capture: dict[str, object] = {}
+
+    original = mc_commands.validate_effective_mc_scenario
+
+    def _capture_validate(
+        effective: MonteCarloScenario, **kwargs: object
+    ) -> mc_commands.MonteCarloPreflightResult:
+        validation_capture["scenario"] = _mc_settings_snapshot(effective)
+        validation_capture.update(kwargs)
+        return original(effective, **kwargs)
+
+    class FakeRunner:
+        def __init__(self, effective: MonteCarloScenario, **kwargs: object) -> None:
+            run_capture["scenario"] = _mc_settings_snapshot(effective)
+            run_capture.update(kwargs)
+
+        def run(self, **_kwargs: object) -> DummyResults:
+            return _sample_results()
+
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture_validate)
+    monkeypatch.setattr(page, "MonteCarloRunner", FakeRunner)
+    stub.slider_returns = [1200, 7, 3]
+    stub.button_responses = [True, True]
+
+    page.render()
+
+    assert validation_capture["scenario"] == {
+        "n_paths": 1200,
+        "horizon_years": 7.0,
+        "seed": 42,
+        "jobs": 3,
+    }
+    assert run_capture["scenario"] == validation_capture["scenario"]
+    assert validation_capture["base_config"] == session_inputs["base_config"]
+    assert run_capture["base_config"] == session_inputs["base_config"]
+    assert validation_capture["price_history"] == session_inputs["price_history"]
+    assert run_capture["price_history"] == session_inputs["price_history"]
+
+
+def test_validate_invalid_costs_before_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, stub = _load_page(monkeypatch)
+    scenario = _make_scenario("macro")
+    scenario.costs = {"kind": "regime_stochastic", "regimes": {}}
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is False
+    assert any("costs:" in error for error in validation["errors"])
+    assert stub.warning_messages[-1] == "Validation completed with issues."
 
 
 def test_cancel_button_sets_flag(monkeypatch: pytest.MonkeyPatch) -> None:

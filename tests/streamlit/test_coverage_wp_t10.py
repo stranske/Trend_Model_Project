@@ -434,18 +434,16 @@ def test_render_session_error_and_fold_select(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_render_validate_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trend.mc import commands as mc_commands
+
     # issues branch
     page, stub = _setup_render(monkeypatch)
     monkeypatch.setattr(page, "load_scenario", lambda _n: _scenario())
 
-    class RunnerIssues:
-        def __init__(self, *_a: Any, **_k: Any) -> None:
-            pass
+    def _issues(*_a: Any, **_k: Any) -> mc_commands.MonteCarloPreflightResult:
+        return {"errors": ["issue-one"], "warnings": [], "ok": False}
 
-        def validate(self) -> list[str]:
-            return ["issue-one"]
-
-    monkeypatch.setattr(page, "MonteCarloRunner", RunnerIssues)
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _issues)
     stub.button_responses = [False, True]
     page.render()
     assert stub.warning_messages[-1] == "Validation completed with issues."
@@ -454,30 +452,26 @@ def test_render_validate_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     page2, stub2 = _setup_render(monkeypatch)
     monkeypatch.setattr(page2, "load_scenario", lambda _n: _scenario())
 
-    class RunnerBoom:
-        def __init__(self, *_a: Any, **_k: Any) -> None:
-            pass
+    def _boom(*_a: Any, **_k: Any) -> mc_commands.MonteCarloPreflightResult:
+        raise RuntimeError("validate-boom")
 
-        def validate(self) -> list[str]:
-            raise RuntimeError("validate-boom")
-
-    monkeypatch.setattr(page2, "MonteCarloRunner", RunnerBoom)
+    monkeypatch.setattr(page2, "validate_effective_mc_scenario", _boom)
     stub2.button_responses = [False, True]
     page2.render()
     assert stub2.error_messages[-1] == "Validation failed."
     assert stub2.write_calls[-1] == "validate-boom"
-    # no validate entrypoint
+    # warnings-only branch
     page3, stub3 = _setup_render(monkeypatch)
     monkeypatch.setattr(page3, "load_scenario", lambda _n: _scenario())
 
-    class RunnerPlain:
-        def __init__(self, *_a: Any, **_k: Any) -> None:
-            pass
+    def _warn(*_a: Any, **_k: Any) -> mc_commands.MonteCarloPreflightResult:
+        return {"errors": [], "warnings": ["warn-one"], "ok": True}
 
-    monkeypatch.setattr(page3, "MonteCarloRunner", RunnerPlain)
+    monkeypatch.setattr(page3, "validate_effective_mc_scenario", _warn)
     stub3.button_responses = [False, True]
     page3.render()
-    assert stub3.info_messages[-1] == "Validation entrypoint is not available for this runner."
+    assert stub3.warning_messages[-1] == "Validation completed with warnings."
+    assert stub3.info_messages[-1] == "warn-one"
 
 
 def test_render_run_failure_and_provenance_fallback(monkeypatch: pytest.MonkeyPatch) -> None:

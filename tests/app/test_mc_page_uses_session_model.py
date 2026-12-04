@@ -48,35 +48,62 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
                 "multi_period_frequency": "M",
                 "lookback_periods": 3,
                 "evaluation_periods": 1,
+                "max_weight": 0.5,
             },
             "analysis_fund_columns": ["FundA", "FundB", "Bench"],
             "selected_benchmark": "Bench",
         }
     )
 
+    from trend.mc import commands as mc_commands
+
     captured: dict[str, Any] = {}
+    original = mc_commands.validate_effective_mc_scenario
+
+    def _capture_validation(
+        scenario: MonteCarloScenario,
+        *,
+        base_config: Any = None,
+        price_history: Any = None,
+    ) -> mc_commands.MonteCarloPreflightResult:
+        captured["scenario"] = scenario
+        captured["base_config"] = base_config
+        captured["price_history"] = price_history
+        return original(scenario, base_config=base_config, price_history=price_history)
+
+    run_captured: dict[str, Any] = {}
 
     class FakeRunner:
-        def __init__(self, scenario: MonteCarloScenario, **kwargs: Any) -> None:
-            captured["scenario"] = scenario
-            captured["kwargs"] = kwargs
+        def __init__(self, _scenario: MonteCarloScenario, **kwargs: object) -> None:
+            run_captured.update(kwargs)
 
-        def validate(self) -> list[str]:
-            return []
+        def run(self, **_kwargs: object) -> object:
+            from tests.streamlit.test_mc_page import _sample_results
 
+            return _sample_results()
+
+    monkeypatch.setattr(page, "validate_effective_mc_scenario", _capture_validation)
     monkeypatch.setattr(page, "MonteCarloRunner", FakeRunner)
-    stub.button_responses = [False, True]
+    stub.button_responses = [True, True]
 
     page.render()
 
-    kwargs = captured["kwargs"]
-    assert "base_config" in kwargs
-    assert "price_history" in kwargs
+    assert "base_config" in captured
+    assert "price_history" in captured
 
-    price_history = kwargs["price_history"]
+    validation = stub.session_state.get(page.MC_LAST_VALIDATION_KEY)
+    assert isinstance(validation, dict)
+    assert validation.get("ok") is True
+    assert validation.get("errors") == []
+    assert "Validation completed successfully." in stub.success_messages
+
+    price_history = captured["price_history"]
     assert list(price_history.columns) == ["FundA", "FundB", "Bench"]
     assert price_history.loc[dates[0], "FundA"] == pytest.approx(101.0)
     assert price_history.loc[dates[1], "FundA"] == pytest.approx(103.02)
-    assert kwargs["base_config"].portfolio["rank"]["n"] == 2
-    assert kwargs["base_config"].benchmarks == {"Bench": "Bench"}
-    assert kwargs["base_config"].portfolio["indices_list"] == ["Bench"]
+    base_config = captured["base_config"]
+    assert base_config.portfolio["rank"]["n"] == 2
+    assert base_config.benchmarks == {"Bench": "Bench"}
+    assert base_config.portfolio["indices_list"] == ["Bench"]
+    assert run_captured.get("base_config") == captured["base_config"]
+    pd.testing.assert_frame_equal(run_captured.get("price_history"), price_history)

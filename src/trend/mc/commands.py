@@ -12,7 +12,9 @@ import numbers
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, cast
+from typing import Any, Callable, Mapping, Sequence, TypedDict, cast
+
+import pandas as pd
 
 from trend.mc.viz import TrendCLIError
 from trend_analysis.config import format_validation_messages, validate_config
@@ -362,7 +364,39 @@ def _apply_overrides(scenario: MonteCarloScenario, args: argparse.Namespace) -> 
     )
 
 
-def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
+class MonteCarloPreflightResult(TypedDict):
+    errors: list[str]
+    warnings: list[str]
+    ok: bool
+
+
+def validate_effective_mc_scenario(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> MonteCarloPreflightResult:
+    """Validate an effective scenario using the same preflight path as ``trend mc validate``."""
+
+    errors = validate_mc_scenario(
+        scenario,
+        base_config=base_config,
+        price_history=price_history,
+    )
+    return {"errors": errors, "warnings": [], "ok": not errors}
+
+
+def _config_for_mc_preflight(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop optional sections left as ``null`` by the UI model dump."""
+    return {key: value for key, value in dict(config).items() if value is not None}
+
+
+def validate_mc_scenario(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> list[str]:
     errors: list[str] = []
     try:
         # Scenario normalization removes its construction-only missing sentinel.
@@ -370,22 +404,31 @@ def validate_mc_scenario(scenario: MonteCarloScenario) -> list[str]:
     except ValueError as exc:
         errors.append(f"costs: {exc}")
     try:
-        runner = MonteCarloRunner(scenario)
+        runner = MonteCarloRunner(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
     except Exception as exc:
         return [*errors, f"base_config: {exc}"]
     result = validate_config(
-        dict(runner.base_config),
+        _config_for_mc_preflight(runner.base_config),
         base_path=Path(str(scenario.base_config)).parent,
         skip_required_fields=True,
     )
-    schema_errors = [
-        issue for issue in result.errors if issue.message.startswith("Unexpected field")
-    ]
-    if schema_errors:
+    if base_config is None:
+        config_issues = [
+            issue for issue in result.errors if issue.message.startswith("Unexpected field")
+        ]
+    else:
+        config_issues = [
+            issue for issue in result.errors if not issue.message.startswith("Unexpected field")
+        ]
+    if config_issues:
         errors.extend(
             f"base_config: {message}"
             for message in format_validation_messages(
-                result.model_copy(update={"errors": schema_errors}), include_warnings=False
+                result.model_copy(update={"errors": config_issues}), include_warnings=False
             )
         )
     try:
