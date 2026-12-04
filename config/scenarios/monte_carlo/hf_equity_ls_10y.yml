@@ -5,6 +5,9 @@ scenario:
 
 base_config: config/defaults.yml
 
+data:
+  risk_free_column: RF
+
 monte_carlo:
   mode: two_layer
   n_paths: 200

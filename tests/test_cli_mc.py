@@ -1496,7 +1496,12 @@ strategy_set:
     assert manifest["results"]["errors"] == 0
 
 
-def _extract_first_documented_mc_run_command(doc_path: Path, scenario_name: str) -> str:
+def _extract_documented_mc_run_command(
+    doc_path: Path,
+    scenario_name: str,
+    *,
+    dry_run: bool | None = None,
+) -> str:
     import re
 
     blocks = re.findall(r"```bash\n(.*?)```", doc_path.read_text(encoding="utf-8"), re.DOTALL)
@@ -1506,11 +1511,24 @@ def _extract_first_documented_mc_run_command(doc_path: Path, scenario_name: str)
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
-            if line.startswith(f"trend mc run --scenario {scenario_name}"):
+            if not line.startswith(f"trend mc run --scenario {scenario_name}"):
+                continue
+            is_dry_run = "--dry-run" in line.split()
+            if dry_run is None or dry_run == is_dry_run:
                 return line
+    suffix = ""
+    if dry_run is True:
+        suffix = " with --dry-run"
+    elif dry_run is False:
+        suffix = " without --dry-run"
     raise AssertionError(
-        f"Could not find documented 'trend mc run --scenario {scenario_name}' command in {doc_path}"
+        f"Could not find documented 'trend mc run --scenario {scenario_name}'{suffix} "
+        f"command in {doc_path}"
     )
+
+
+def _extract_first_documented_mc_run_command(doc_path: Path, scenario_name: str) -> str:
+    return _extract_documented_mc_run_command(doc_path, scenario_name, dry_run=None)
 
 
 def test_documented_mc_run_command_executes(
@@ -1576,6 +1594,93 @@ def test_documented_mc_run_command_executes(
     assert {"calm", "stress"}.issubset(
         sampled_regimes
     ), f"Expected both calm and stress cost regimes in diagnostics, got {sampled_regimes}"
+
+
+def test_documented_hf_equity_mc_run_command_executes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """MonteCarlo.md:753 — non-dry-run HF equity run against demo returns."""
+    import shlex
+    import shutil
+
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    monte_carlo_doc = root / "docs" / "phase-3" / "MonteCarlo.md"
+    command_line = _extract_documented_mc_run_command(
+        monte_carlo_doc,
+        "hf_equity_ls_10y",
+        dry_run=False,
+    )
+
+    tokens = shlex.split(command_line)
+    assert tokens[:3] == ["trend", "mc", "run"]
+
+    demo_src = root / "demo" / "demo_returns.csv"
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(demo_src, demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    output_dir = tmp_path / "mc_hf_equity_bundle"
+    rc = cli.main([*tokens[1:], "--n-paths", "3", "--out", str(output_dir)])
+    captured = capsys.readouterr()
+
+    assert rc == 0, f"Documented command failed ({command_line!r}):\n{captured.err}"
+    assert (output_dir / "manifest.json").is_file()
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["scenario"] == "hf_equity_ls_10y"
+    assert manifest["results"]["failed_evaluations"] == 0
+    assert manifest["results"]["errors"] == 0
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    assert results_df["cagr"].notna().all()
+    assert np.isfinite(results_df["cagr"].to_numpy(dtype=float)).all()
+
+    nav_paths_path = output_dir / "nav_paths.parquet"
+    assert nav_paths_path.is_file()
+    nav_paths = pd.read_parquet(nav_paths_path)
+    assert not nav_paths.empty
+
+
+def test_documented_hf_equity_mc_dry_run_command_validates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """MonteCarlo.md:757 — dry-run HF equity validate-only command."""
+    import shlex
+    import shutil
+
+    root = Path(__file__).resolve().parents[1]
+    monte_carlo_doc = root / "docs" / "phase-3" / "MonteCarlo.md"
+    command_line = _extract_documented_mc_run_command(
+        monte_carlo_doc,
+        "hf_equity_ls_10y",
+        dry_run=True,
+    )
+
+    tokens = shlex.split(command_line)
+    assert tokens[:3] == ["trend", "mc", "run"]
+
+    demo_src = root / "demo" / "demo_returns.csv"
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(demo_src, demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    optional_out = tmp_path / "dry_run_out"
+    optional_out.mkdir()
+    rc = cli.main([*tokens[1:], "--out", str(optional_out)])
+    captured = capsys.readouterr()
+
+    assert rc == 0, f"Documented dry-run failed ({command_line!r}):\n{captured.err}"
+    assert "Scenario 'hf_equity_ls_10y' validated. Dry run complete." in captured.out
+    assert not (optional_out / "manifest.json").exists()
+    assert list(optional_out.iterdir()) == []
 
 
 def test_mc_run_without_data_or_csv_path_raises_value_error(
