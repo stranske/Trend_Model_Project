@@ -1107,6 +1107,27 @@ def test_mc_list_empty_registry_shows_message(
     assert "No Monte Carlo scenarios found." in out
 
 
+def test_mc_validate_empty_registry_exits_zero_without_load_scenario(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text("scenarios: []\n", encoding="utf-8")
+
+    def forbidden(*_args: object, **_kwargs: object) -> list[object]:
+        raise AssertionError("_load_scenario must not run for registry-wide validate")
+
+    monkeypatch.setattr("trend.mc.commands._load_scenario", forbidden)
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "No Monte Carlo scenarios found." in captured.out
+    assert "Scenario name is required" not in captured.err
+
+
 def test_mc_viz_requires_at_least_one_output_flag(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli.main(["mc", "viz", "--bundle", "bundle_dir", "--out", "export_dir"])
 

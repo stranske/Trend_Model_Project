@@ -105,12 +105,12 @@ The PR is complete when ALL of these are satisfied:
 ### Recently Attempted Tasks
 Avoid repeating these unless a task needs explicit follow-up:
 
-- Add `--tags` filter coverage in `tests/test_cli_mc.py` near the registry fixture at `tests/test_cli_mc.py:680`, plus a no-matching-tags case asserting exit status and stderr text.
 - Update `docs/CLI.md:152` only if behavior for empty tag matches needs a one-line clarification (no broader doc rewrite).
 - Add `tests/test_cli_mc.py:104` regression ensuring explicit `trend mc validate <path.yml>` still validates a single file without enumeration.
+- `python -m pytest tests/test_cli_mc.py -k validate -q` passes, including new all-scenario and tag-filter cases.
 
 ### Suggested Next Task
-- `python -m pytest tests/test_cli_mc.py -k validate -q` passes, including new all-scenario and tag-filter cases.
+- None — all tasks and acceptance criteria are satisfied.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_

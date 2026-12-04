@@ -1,15 +1,17 @@
-## Keepalive round — validate acceptance verification
+## Keepalive round — task reconciliation and empty-registry validate
 
 ### Completed
-- Marked remaining Additional PR tasks complete after verification.
-- Added `test_mc_validate_cost_tag_filters_temp_registry` for `--tags cost` on a temporary registry.
+- Reconciled **Additional PR tasks** (26/26) after verifying implementation on `cursor/issue-6290`.
+- Added `test_mc_validate_empty_registry_exits_zero_without_load_scenario` for bare validate on an empty registry.
 
 ### Commands run
 ```bash
-python -m pytest tests/test_cli_mc.py -k validate -q -m "not slow"   # 18 passed
+python -m pytest tests/test_cli_mc.py -k validate -q -m "not slow"
 black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' tests/test_cli_mc.py
 rg 'Scenario name is required' src/trend/mc/commands.py
+PYTHONPATH=src python -c "from trend.cli import main; import sys; sys.exit(main(['mc','validate','--tags','cost']))"
 ```
 
 ### Notes
-- Bare `mc validate` enumerates the registry; `_load_scenario` empty-name guard remains for explicit name/path loads only.
+- `GH_TOKEN` was unavailable in this runner; update the PR status block on GitHub when the keepalive poster runs.
+- Bare `mc validate` uses `_validate_registered_scenarios`; `_load_scenario` still raises on an empty name for explicit loads only.
