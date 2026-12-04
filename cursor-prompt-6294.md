@@ -60,7 +60,7 @@ A coverage task is NOT complete just because you added tests. It is complete ONL
 ---
 ## PR Tasks and Acceptance Criteria
 
-**Progress:** Per-entry registry validation (metadata filter, missing paths, name mismatch, YAML errors) in progress; review-thread dispositions pending on updated head evidence.
+**Progress:** 26/26 tasks complete, 0 remaining
 
 ### Scope
 `docs/CLI.md:152-168` documents **Validate Scenarios** (`trend mc validate`) as checking all registered scenarios, with `--tags` selecting a subset and `--registry` overriding the catalog location. The argparse surface already exposes an optional positional `scenario` and `--tags` on the validate subparser (`src/trend/mc/commands.py:48-53`), and `list_scenarios` with tag filtering works in the `list` branch (`src/trend/mc/commands.py:107-111`). The shared dispatch at `src/trend/mc/commands.py:136-140` still calls `_load_scenario(getattr(args, "scenario", "") or "", registry)`, and `_load_scenario` raises `Scenario name is required` when `raw` is empty (`src/trend/mc/commands.py:327-329`). Bare `trend mc validate` and `trend mc validate --tags cost` therefore exit `1` even though the docs promise registry-wide validation. Named-scenario validation remains the only exercised path in `tests/test_cli_mc.py:71`.
@@ -105,12 +105,12 @@ The PR is complete when ALL of these are satisfied:
 ### Recently Attempted Tasks
 Avoid repeating these unless a task needs explicit follow-up:
 
-- Update `docs/CLI.md:152` only if behavior for empty tag matches needs a one-line clarification (no broader doc rewrite).
-- Add `tests/test_cli_mc.py:104` regression ensuring explicit `trend mc validate <path.yml>` still validates a single file without enumeration.
 - `python -m pytest tests/test_cli_mc.py -k validate -q` passes, including new all-scenario and tag-filter cases.
+- Invoking `trend mc validate` (no positional) against the test registry validates every entry and exits `0` when all pass.
+- `trend mc validate --tags cost` validates only tagged entries; `trend mc validate cost_regime_example` still returns `0` and prints `OK` for a healthy scenario.
 
 ### Suggested Next Task
-- Finish metadata-first bulk `mc validate`, add CLI regressions, run acceptance tests, then disposition review threads with head evidence.
+- `rg 'Scenario name is required' src/trend/mc/commands.py` still exists in `_load_scenario` but is no longer the failure mode for bare `mc validate`.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_

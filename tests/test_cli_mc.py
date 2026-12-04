@@ -861,11 +861,20 @@ def test_mc_validate_named_scenario_uses_load_scenario_not_enumeration(
     assert "Scenario 'alpha': OK" in capsys.readouterr().out
 
 
-def test_mc_validate_load_scenario_still_requires_name() -> None:
+def test_mc_validate_load_scenario_still_requires_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     from trend.mc import commands as mc_commands
 
     with pytest.raises(ValueError, match="Scenario name is required"):
         mc_commands._load_scenario("", None)
+
+    registry_path = tmp_path / "index.yml"
+    _write_validatable_registry(registry_path)
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "Scenario name is required" not in captured.err
 
 
 def test_mc_validate_registry_mixed_validity_invalid_costs(
