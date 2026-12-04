@@ -106,6 +106,8 @@ def test_mc_validate_path_yaml_skips_registry_enumeration(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    from trend.mc import commands as mc_commands
+
     scenario_path = tmp_path / "scenario.yml"
     _write_scenario(scenario_path)
 
@@ -114,9 +116,19 @@ def test_mc_validate_path_yaml_skips_registry_enumeration(
 
     monkeypatch.setattr("trend.mc.commands.list_scenarios", forbidden)
 
+    load_calls: list[str] = []
+    original_load = mc_commands._load_scenario
+
+    def track_load(raw: str, registry: Path | None) -> MonteCarloScenario:
+        load_calls.append(raw)
+        return original_load(raw, registry)
+
+    monkeypatch.setattr(mc_commands, "_load_scenario", track_load)
+
     rc = cli.main(["mc", "validate", str(scenario_path)])
 
     assert rc == 0
+    assert load_calls == [str(scenario_path)]
     assert "OK" in capsys.readouterr().out
 
 
