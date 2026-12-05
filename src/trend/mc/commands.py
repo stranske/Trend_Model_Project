@@ -28,7 +28,14 @@ from trend_analysis.monte_carlo import (
 )
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.costs import CostProcess
-from trend_analysis.monte_carlo.registry import load_scenario_from_path
+import yaml
+
+from trend_analysis.monte_carlo.registry import (
+    load_scenario_for_registry_entry,
+    load_scenario_from_path,
+    list_registry_metadata,
+    no_matching_registry_tags_message,
+)
 from trend_analysis.monte_carlo.results import (
     MonteCarloResults,
     count_failed_evaluations,
@@ -132,6 +139,8 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         else:
             print(_render_table(entries))
         return 0
+    if command == "validate" and not (getattr(args, "scenario", None) or "").strip():
+        return _validate_registered_scenarios(registry, args)
     if command not in {"validate", "run"}:
         print("Unknown Monte Carlo command.", file=sys.stderr)
         return 2
@@ -218,6 +227,47 @@ def handle_mc_command(args: argparse.Namespace) -> int:
 
 def _parse_tags(raw: Sequence[str] | None) -> list[str]:
     return [tag.strip() for item in raw or [] for tag in str(item).split(",") if tag.strip()]
+
+
+def _validate_registered_scenarios(registry: Path | None, args: argparse.Namespace) -> int:
+    tags = _parse_tags(getattr(args, "tags", None))
+    try:
+        entries = list_registry_metadata(tags=tags, registry_path=registry)
+    except (ValueError, FileNotFoundError, IsADirectoryError) as exc:
+        print(f"Scenario validate failed: {exc}", file=sys.stderr)
+        return 1
+    if tags:
+        tag_set = {tag.strip().lower() for tag in tags if tag.strip()}
+        if tag_set and not entries:
+            print(
+                f"Scenario validate failed: {no_matching_registry_tags_message(tag_set, registry_path=registry)}",
+                file=sys.stderr,
+            )
+            return 1
+    if not entries:
+        print("No Monte Carlo scenarios found.")
+        return 0
+    exit_code = 0
+    for entry in entries:
+        try:
+            scenario = load_scenario_for_registry_entry(entry, registry_path=registry)
+        except yaml.YAMLError as exc:
+            print(f"Scenario '{entry.name}' failed to load: {exc}", file=sys.stderr)
+            exit_code = 1
+            continue
+        except (ValueError, OSError) as exc:
+            print(f"Scenario '{entry.name}' failed to load: {exc}", file=sys.stderr)
+            exit_code = 1
+            continue
+        errors = validate_mc_scenario(scenario)
+        if errors:
+            print(f"Scenario '{scenario.name}' failed validation:", file=sys.stderr)
+            for error in errors:
+                print(f"- {error}", file=sys.stderr)
+            exit_code = 1
+            continue
+        print(f"Scenario '{scenario.name}': OK")
+    return exit_code
 
 
 def _parse_formats(raw: Sequence[str] | None) -> list[str]:

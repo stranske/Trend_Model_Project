@@ -13,9 +13,12 @@ from trend_analysis.util.paths import proj_path, repo_root
 __all__ = [
     "MonteCarloScenario",
     "ScenarioRegistryEntry",
+    "ScenarioRegistryMetadata",
     "get_scenario_path",
+    "list_registry_metadata",
     "list_scenarios",
     "load_scenario",
+    "load_scenario_for_registry_entry",
     "load_scenario_from_path",
 ]
 
@@ -25,6 +28,14 @@ _PACKAGED_REGISTRY_PATH = Path(
 )
 _SUPPORTED_SUFFIXES = (".yml", ".yaml")
 _MISSING = object()
+
+
+@dataclass(frozen=True)
+class ScenarioRegistryMetadata:
+    name: str
+    path_spec: str
+    description: str | None
+    tags: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -179,7 +190,9 @@ def _optional_mapping(
     return _ensure_mapping(value, label=f"Scenario '{scenario_name}' config '{key}'")
 
 
-def _load_registry(registry_path: Path | None = None) -> list[ScenarioRegistryEntry]:
+def _load_registry_metadata(
+    registry_path: Path | None = None,
+) -> tuple[Path, list[ScenarioRegistryMetadata]]:
     path = _resolve_registry_path(registry_path)
     if not path.exists():
         registry_label = _registry_label(registry_path)
@@ -189,7 +202,7 @@ def _load_registry(registry_path: Path | None = None) -> list[ScenarioRegistryEn
     if not isinstance(entries, list):
         raise ValueError("Scenario registry must define 'scenarios' as a list")
 
-    scenarios: list[ScenarioRegistryEntry] = []
+    scenarios: list[ScenarioRegistryMetadata] = []
     seen_names: set[str] = set()
     for entry in entries:
         if not isinstance(entry, Mapping):
@@ -202,22 +215,84 @@ def _load_registry(registry_path: Path | None = None) -> list[ScenarioRegistryEn
         path_value = entry.get("path")
         if not path_value:
             raise ValueError(f"Scenario registry entry '{name}' missing 'path'")
-        resolved_path = _resolve_path(
-            str(path_value),
-            base_dir=path.parent,
-            search_dirs=[proj_path()],
-        )
         scenarios.append(
-            ScenarioRegistryEntry(
+            ScenarioRegistryMetadata(
                 name=name,
-                path=resolved_path,
+                path_spec=str(path_value),
                 description=str(entry.get("description") or "") or None,
                 tags=_coerce_tags(entry.get("tags")),
             )
         )
         seen_names.add(name)
 
+    return path, scenarios
+
+
+def _load_registry(registry_path: Path | None = None) -> list[ScenarioRegistryEntry]:
+    index_path, metadata = _load_registry_metadata(registry_path)
+    scenarios: list[ScenarioRegistryEntry] = []
+    for entry in metadata:
+        resolved_path = _resolve_path(
+            entry.path_spec,
+            base_dir=index_path.parent,
+            search_dirs=[proj_path()],
+        )
+        scenarios.append(
+            ScenarioRegistryEntry(
+                name=entry.name,
+                path=resolved_path,
+                description=entry.description,
+                tags=entry.tags,
+            )
+        )
     return scenarios
+
+
+def _filter_registry_metadata_by_tags(
+    metadata: Sequence[ScenarioRegistryMetadata],
+    tags: Iterable[str] | None,
+) -> list[ScenarioRegistryMetadata]:
+    if not tags:
+        return list(metadata)
+    tag_set = {str(tag).strip().lower() for tag in tags if str(tag).strip()}
+    if not tag_set:
+        return list(metadata)
+    filtered = [entry for entry in metadata if _matches_any_tag(entry.tags, tag_set)]
+    return sorted(filtered, key=lambda item: item.path_spec.casefold())
+
+
+def list_registry_metadata(
+    *, tags: Iterable[str] | None = None, registry_path: Path | None = None
+) -> list[ScenarioRegistryMetadata]:
+    """Return registry entries without resolving scenario file paths."""
+
+    _, metadata = _load_registry_metadata(registry_path)
+    return _filter_registry_metadata_by_tags(metadata, tags)
+
+
+def no_matching_registry_tags_message(
+    tag_set: set[str], *, registry_path: Path | None = None
+) -> str:
+    registry_label = _registry_label(registry_path)
+    tag_labels = ", ".join(sorted(tag_set))
+    return f"No matching scenarios found for tags [{tag_labels}] in registry '{registry_label}'"
+
+
+def load_scenario_for_registry_entry(
+    entry: ScenarioRegistryMetadata,
+    *,
+    registry_path: Path | None = None,
+) -> MonteCarloScenario:
+    """Resolve a registry entry path and validate using the registry name."""
+
+    index_path = _resolve_registry_path(registry_path)
+    resolved_path = _resolve_path(
+        entry.path_spec,
+        base_dir=index_path.parent,
+        search_dirs=[proj_path()],
+    )
+    raw = _load_yaml(resolved_path)
+    return _parse_scenario(entry.name, raw, source_path=resolved_path)
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -378,11 +453,7 @@ def get_scenario_path(
 
     scenarios = list_scenarios(tags=tag_set, registry_path=registry_path)
     if not scenarios:
-        registry_label = _registry_label(registry_path)
-        tag_labels = ", ".join(sorted(tag_set))
-        raise ValueError(
-            f"No matching scenarios found for tags [{tag_labels}] in registry '{registry_label}'"
-        )
+        raise ValueError(no_matching_registry_tags_message(tag_set, registry_path=registry_path))
     return [entry.path for entry in scenarios]
 
 
