@@ -1206,6 +1206,43 @@ scenarios:
     assert "Scenario 'healthy': OK" in captured.out
 
 
+def test_mc_validate_registry_unreadable_first_then_healthy_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry_path = tmp_path / "index.yml"
+    registry_path.write_text(
+        """
+scenarios:
+  - name: unreadable
+    path: unreadable.yml
+  - name: healthy
+    path: healthy.yml
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    unreadable_path = registry_path.parent / "unreadable.yml"
+    _write_scenario(unreadable_path, name="unreadable")
+    _write_scenario(registry_path.parent / "healthy.yml", name="healthy")
+
+    original_read_text = Path.read_text
+    blocked = unreadable_path.resolve()
+
+    def _read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self.resolve() == blocked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _read_text)
+
+    rc = cli.main(["mc", "validate", "--registry", str(registry_path)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Scenario 'unreadable' failed to load:" in captured.err
+    assert "Permission denied" in captured.err
+    assert "Scenario 'healthy': OK" in captured.out
+
+
 def test_mc_list_table_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     registry_path = tmp_path / "index.yml"
     _write_registry(registry_path)

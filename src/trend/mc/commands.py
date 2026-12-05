@@ -253,7 +253,7 @@ def _validate_registered_scenarios(registry: Path | None, args: argparse.Namespa
             print(f"Scenario '{entry.name}' failed to load: {exc}", file=sys.stderr)
             exit_code = 1
             continue
-        except (ValueError, FileNotFoundError, IsADirectoryError) as exc:
+        except (ValueError, OSError) as exc:
             print(f"Scenario '{entry.name}' failed to load: {exc}", file=sys.stderr)
             exit_code = 1
             continue
