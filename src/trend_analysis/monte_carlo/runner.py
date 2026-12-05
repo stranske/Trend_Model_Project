@@ -1311,13 +1311,8 @@ class MonteCarloRunner:
           portfolio (flat NAV, NaN Sharpe). Windows that already fit are
           untouched.
         """
-        if context is not None:
-            # Price-path cadence, not the historical input file's cadence,
-            # governs metric annualization and periodic risk-free conversion.
-            merged["data"] = {
-                **(merged.get("data") or {}),
-                "frequency": self.scenario.simulation_frequency(),
-            }
+        # Keep the evaluator's data frequency. It can aggregate the simulated
+        # path (for example, daily observations) to its configured cadence.
         ratio = 0.7
         existing = merged.get("sample_split")
         if isinstance(existing, Mapping) and str(existing.get("method", "")).lower() == "ratio":
