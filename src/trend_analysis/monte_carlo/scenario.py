@@ -446,22 +446,13 @@ class MonteCarloScenario:
             raise TypeError("monte_carlo settings are not resolved")
         if monte_carlo.frequency is None:
             raise ValueError("monte_carlo.frequency is required")
-        return_model = _coerce_optional_mapping(self.return_model, "return_model")
-
-        if _is_stationary_bootstrap(return_model):
+        # Both built-in bootstraps simulate quarterly requests at a monthly
+        # cadence. Do not count quarters and then generate that many months.
+        if monte_carlo.frequency == "Q":
             from trend_analysis.monte_carlo.models.base import normalize_frequency_code
 
             return normalize_frequency_code(monte_carlo.frequency)
         return monte_carlo.frequency
-
-
-def _is_stationary_bootstrap(return_model: Mapping[str, Any] | None) -> bool:
-    if not return_model:
-        return False
-    kind = return_model.get("kind")
-    if kind is None:
-        return False
-    return str(kind).lower() == "stationary_bootstrap"
 
 
 def _coerce_optional_mapping(

@@ -299,6 +299,9 @@ class MonteCarloRunner:
             "scenario": self.scenario.name,
             "mode": mode,
             "n_paths": settings.n_paths,
+            "simulation_periods": n_periods,
+            "simulation_frequency": self.scenario.simulation_frequency(),
+            "horizon_years": settings.horizon_years,
             "n_strategies": len(strategies),
             "seed": settings.seed,
         }
@@ -1065,7 +1068,7 @@ class MonteCarloRunner:
             raise ValueError("monte_carlo.frequency is required")
         if horizon_years is None:
             raise ValueError("monte_carlo.horizon_years is required")
-        periods_per_year = periods_per_year_from_code(frequency)
+        periods_per_year = periods_per_year_from_code(self.scenario.simulation_frequency())
         n_periods = int(math.ceil(float(horizon_years) * periods_per_year))
         return max(n_periods, 1)
 
@@ -1308,6 +1311,8 @@ class MonteCarloRunner:
           portfolio (flat NAV, NaN Sharpe). Windows that already fit are
           untouched.
         """
+        # Keep the evaluator's data frequency. It can aggregate the simulated
+        # path (for example, daily observations) to its configured cadence.
         ratio = 0.7
         existing = merged.get("sample_split")
         if isinstance(existing, Mapping) and str(existing.get("method", "")).lower() == "ratio":

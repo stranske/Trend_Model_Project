@@ -322,6 +322,7 @@ def _update_session_state(
         "lookback_periods": lookback,
         "min_history_periods": lookback,
         "evaluation_periods": 12,
+        "multi_period_frequency": "M",
         "selection_count": selection_count,
         "weighting_name": weighting_name,
         "metric_weights": (
