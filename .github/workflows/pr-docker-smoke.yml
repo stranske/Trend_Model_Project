@@ -28,6 +28,6 @@ permissions:
 jobs:
   docker-smoke:
     name: Build and probe Streamlit image
-    uses: stranske/Workflows/.github/workflows/reusable-12-ci-docker.yml@main
+    uses: stranske/Workflows/.github/workflows/reusable-12-ci-docker.yml@c96e0ab40b5b696561aaec3133b44d4472e3313f
     with:
       debug-build: ${{ github.event_name == 'workflow_dispatch' }}
