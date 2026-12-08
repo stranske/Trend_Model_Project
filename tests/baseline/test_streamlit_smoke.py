@@ -38,7 +38,12 @@ def _run_page(rel_path: str) -> AppTest:
     from tests.streamlit.conftest import evict_streamlit_app_modules
 
     evict_streamlit_app_modules()
-    at = AppTest.from_file(str(REPO_ROOT / rel_path), default_timeout=120)
+    if rel_path.startswith("streamlit_app/pages/"):
+        # Use the real app as the entrypoint so sibling page links resolve.
+        at = AppTest.from_file(str(REPO_ROOT / "streamlit_app/app.py"), default_timeout=120)
+        at.switch_page(rel_path.removeprefix("streamlit_app/"))
+    else:
+        at = AppTest.from_file(str(REPO_ROOT / rel_path), default_timeout=120)
     at.run()
     return at
 
