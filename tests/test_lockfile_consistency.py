@@ -16,22 +16,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-LOCK_COMPILE_COMMAND = [
+RENOVATE_LOCK_ARGS = [
     "uv",
     "pip",
     "compile",
     "pyproject.toml",
-    "--extra",
-    "app",
-    "--extra",
-    "dev",
-    "--extra",
-    "notebooks",
-    "--extra",
-    "llm",
-    "--python-platform",
-    "linux",
+    "--extra=app",
+    "--extra=dev",
+    "--extra=notebooks",
+    "--extra=llm",
+    "--python-version=3.14",
 ]
+LOCK_COMPILE_COMMAND = [*RENOVATE_LOCK_ARGS, "--python-platform=linux"]
 
 
 def _normalize_lockfile_content(content: str) -> str:
@@ -176,12 +172,17 @@ pkg==1.0.0
         )
 
 
-def test_lock_compile_command_matches_makefile() -> None:
-    """The forced check must resolve the same extras/platforms as generation."""
-    command = " ".join(LOCK_COMPILE_COMMAND) + " -o requirements.lock"
-    assert "\t" + command in Path("Makefile").read_text()
-    assert LOCK_COMPILE_COMMAND.count("--extra") == 4
-    assert LOCK_COMPILE_COMMAND[-2:] == ["--python-platform", "linux"]
+def test_lock_compile_command_matches_makefile_and_renovate_header() -> None:
+    """Renovate must parse all extras and pin the Docker Python version."""
+    command = " ".join([*RENOVATE_LOCK_ARGS, "--output-file=requirements.lock"])
+    makefile = Path("Makefile").read_text()
+    lock = Path("requirements.lock").read_text().splitlines()
+    assert f"LOCK_COMMAND := {command}" in makefile
+    assert f"#    {command}" in lock[:3]
+    assert (
+        '\t$(LOCK_COMMAND) --python-platform=linux --custom-compile-command "$(LOCK_COMMAND)"'
+        in makefile
+    )
 
 
 def test_deployment_lock_keeps_marker_free_consumer_format() -> None:
@@ -194,13 +195,8 @@ def test_deployment_lock_keeps_marker_free_consumer_format() -> None:
     assert all(";" not in requirement for requirement in requirements)
 
 
-def test_automated_lock_generation_matches_deployment_target() -> None:
-    """Both bot check and write paths must retain the same Linux lock scope."""
+def test_dependabot_uses_the_same_lock_generator() -> None:
+    """Do not let the legacy writer replace the Renovate-compatible header."""
     workflow = Path(".github/workflows/dependabot-auto-lock.yml").read_text()
-    commands = [
-        line.strip().split(" 2>&1", 1)[0]
-        for line in workflow.splitlines()
-        if line.strip().startswith("uv pip compile ")
-    ]
-    expected = " ".join(LOCK_COMPILE_COMMAND) + " --output-file "
-    assert commands == [expected + "requirements.check", expected + "requirements.lock"]
+    assert "          make lock\n" in workflow
+    assert "          uv pip compile " not in workflow

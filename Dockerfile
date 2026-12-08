@@ -33,7 +33,7 @@ RUN uv pip sync requirements.lock
 COPY . .
 
 # Install the package in editable mode without re-resolving dependencies
-RUN pip install --no-cache-dir --no-deps -e .[app]
+RUN pip install --no-cache-dir --no-deps -e .[app] && pip check
 
 FROM ${PYTHON_IMAGE} AS runtime
 
@@ -69,7 +69,24 @@ RUN set -eux && \
     cp requirements.lock /tmp/lock.raw && \
     python - <<'PY'
 import difflib
+from importlib.metadata import PackageNotFoundError, requires, version
 from pathlib import Path
+
+from packaging.requirements import Requirement
+
+# pip check validates base requirements but does not know which extras were
+# requested at install time. Check the app extra against the actual image too.
+for raw in requires("trend-model") or []:
+    requirement = Requirement(raw)
+    if requirement.marker and not requirement.marker.evaluate({"extra": "app"}):
+        continue
+    try:
+        installed = version(requirement.name)
+    except PackageNotFoundError:
+        raise SystemExit(f"trend-model[app] requires {raw}, but it is not installed")
+    if not requirement.specifier.contains(installed):
+        raise SystemExit(f"trend-model[app] requires {raw}, but {installed} is installed")
+
 
 def canonicalize(path: str) -> list[str]:
     rows: list[str] = []

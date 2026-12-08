@@ -30,31 +30,17 @@ jobs:
       - name: Install uv
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Check if lock file is out of sync
+      - name: Regenerate and check the Linux lock
         id: check_sync
         run: |
-          uv pip compile pyproject.toml --extra app --extra dev --extra notebooks --extra llm --python-platform linux --output-file requirements.check 2>&1 | tee compile.log || {
-            echo "❌ Lock file compilation failed"
-            cat compile.log
-            exit 1
-          }
-          
-          if diff -q requirements.lock requirements.check > /dev/null 2>&1; then
-            echo "sync=true" >> $GITHUB_OUTPUT
-            echo "✅ Lock file already in sync"
+          make lock
+          if git diff --quiet -- requirements.lock; then
+            echo "sync=true" >> "$GITHUB_OUTPUT"
           else
-            echo "sync=false" >> $GITHUB_OUTPUT
-            echo "⚠️  Lock file out of sync, will regenerate"
+            echo "sync=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Regenerate lock files
-        if: steps.check_sync.outputs.sync == 'false'
-        run: |
-          echo "Regenerating lock files..."
-          uv pip compile pyproject.toml --extra app --extra dev --extra notebooks --extra llm --python-platform linux --output-file requirements.lock
-          echo "✅ Lock files regenerated"
 
       - name: Commit lock files
         if: steps.check_sync.outputs.sync == 'false'
