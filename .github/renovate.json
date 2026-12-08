@@ -1,4 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>stranske/Workflows//renovate-presets/fleet"]
+  "extends": [
+    "github>stranske/Workflows//renovate-presets/fleet"
+  ],
+  "packageRules": [
+    {
+      "description": "Keep setup-python interpreter inputs on the supported CI versions; action revision updates remain enabled",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "actions/python-versions"
+      ],
+      "matchDepTypes": [
+        "uses-with"
+      ],
+      "enabled": false
+    }
+  ]
 }
