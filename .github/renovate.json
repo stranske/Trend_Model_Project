@@ -16,6 +16,67 @@
         "uses-with"
       ],
       "enabled": false
+    },
+    {
+      "description": "Review changes to the Docker Python minor version together with CI and lock targets; leave same-minor patches eligible",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchFileNames": [
+        "Dockerfile"
+      ],
+      "matchPackageNames": [
+        "python",
+        "library/python"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "groupName": "Python container runtime upgrade",
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "Review the coupled LLM stack together with the Trend compatibility tests and regenerated lock",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchPackageNames": [
+        "langchain",
+        "langchain-*",
+        "langsmith"
+      ],
+      "groupName": "LLM stack compatibility upgrade",
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "Isolate numerical stack upgrades for golden scenario and turnover review before merge",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchPackageNames": [
+        "numpy",
+        "pandas",
+        "pandera",
+        "scipy"
+      ],
+      "groupName": "Numerical stack compatibility upgrade",
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "Coordinate the Hypothesis pin with the shared property-test baseline",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchPackageNames": [
+        "hypothesis"
+      ],
+      "groupName": "Shared Hypothesis pin upgrade",
+      "dependencyDashboardApproval": true,
+      "automerge": false
     }
   ]
 }
