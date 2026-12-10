@@ -71,7 +71,17 @@ def test_interop_joins_declares_r1_returns_path() -> None:
     payload = json.loads(joins_path.read_text(encoding="utf-8"))
     joins = payload.get("joins")
     assert isinstance(joins, list)
-    assert [entry["id"] for entry in joins] == ["R1"]
+    assert joins == [
+        {
+            "id": "R1",
+            "stage": "fixtures",
+            "upstream": "stranske/Inv-Man-Intake",
+            "test": (
+                "tests/interop/test_join_inv_man_intake_returns.py::"
+                "test_reference_run_returns_give_same_annual_return_and_volatility"
+            ),
+        }
+    ]
 
 
 def test_pinned_upstream_files_match_pins() -> None:
