@@ -25,7 +25,7 @@ PINS = FIXTURES / "PINS.json"
 ENTITY = "fund:summit_arc_special_situations"
 
 
-def _period_return_values_from_facts(path: Path) -> list[float]:
+def _period_return_facts_from_json(path: Path) -> tuple[list[str], list[float]]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     facts = payload.get("facts")
     if not isinstance(facts, list):
@@ -42,7 +42,12 @@ def _period_return_values_from_facts(path: Path) -> list[float]:
         if not isinstance(period_end, str):
             raise AssertionError(f"{path}: period_end must be a string on return facts")
         values_by_period[period_end] = float(fact["value"])
-    return [values_by_period[key] for key in sorted(values_by_period)]
+    if len(values_by_period) != 24:
+        raise AssertionError(
+            f"{path}: expected 24 perf.period_return facts, got {len(values_by_period)}"
+        )
+    periods = sorted(values_by_period)
+    return periods, [values_by_period[key] for key in periods]
 
 
 def test_reference_run_returns_give_same_annual_return_and_volatility() -> None:
@@ -56,8 +61,10 @@ def test_reference_run_returns_give_same_annual_return_and_volatility() -> None:
     assert frame["Date"].min() == pd.Timestamp("2024-01-31")
     assert frame["Date"].max() == pd.Timestamp("2025-12-31")
 
-    values = _period_return_values_from_facts(FACTS)
-    assert len(values) == 24
+    period_ends, values = _period_return_facts_from_json(FACTS)
+    assert period_ends[0] == "2024-01-31"
+    assert period_ends[-1] == "2025-12-31"
+    assert frame["Date"].dt.strftime("%Y-%m-%d").tolist() == period_ends
     assert frame[ENTITY].tolist() == values
 
     ppy = periods_per_year("M")
