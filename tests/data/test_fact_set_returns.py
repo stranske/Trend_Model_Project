@@ -1,0 +1,253 @@
+"""Tests for fact-set return ingestion."""
+
+from __future__ import annotations
+
+import json
+import math
+import statistics
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from trend_analysis.data import validate_dataframe
+from trend_analysis.io.fact_set_returns import (
+    load_fact_set_returns,
+    load_fact_set_returns_with_frequency,
+    periods_per_year,
+)
+from trend_analysis.metrics import annual_return, volatility
+
+FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "fact_set" / "monthly_returns_facts.json"
+)
+ENTITY = "fund:summit_arc_special_situations"
+
+MONTHLY_RETURN_VALUES: list[tuple[str, float]] = [
+    ("2024-01-31", 0.0123),
+    ("2024-02-29", -0.0045),
+    ("2024-03-31", 0.0210),
+    ("2024-04-30", 0.0087),
+    ("2024-05-31", -0.0132),
+    ("2024-06-30", 0.0156),
+    ("2024-07-31", 0.0034),
+    ("2024-08-31", -0.0078),
+    ("2024-09-30", 0.0191),
+    ("2024-10-31", 0.0062),
+    ("2024-11-30", -0.0021),
+    ("2024-12-31", 0.0144),
+    ("2025-01-31", 0.0098),
+    ("2025-02-28", -0.0167),
+    ("2025-03-31", 0.0075),
+    ("2025-04-30", 0.0119),
+    ("2025-05-31", 0.0043),
+    ("2025-06-30", -0.0059),
+    ("2025-07-31", 0.0182),
+    ("2025-08-31", 0.0027),
+    ("2025-09-30", -0.0094),
+    ("2025-10-31", 0.0136),
+    ("2025-11-30", 0.0051),
+    ("2025-12-31", 0.0108),
+]
+
+
+def _base_fact_set(facts: list[dict]) -> dict:
+    return {
+        "schema_version": "fact-set/v1",
+        "producer": "test",
+        "dictionary_version": "1",
+        "facts": facts,
+    }
+
+
+def _return_fact(**overrides) -> dict:
+    fact = {
+        "schema_version": "tracked-variable/v1",
+        "variable_id": "var:" + "1" * 64,
+        "ontology_key": "perf.period_return",
+        "entity_ref": ENTITY,
+        "document_id": "document:" + "a" * 64,
+        "status": "asserted",
+        "value": 0.01,
+        "unit": "ratio_per_period",
+        "period_end": "2024-01-31",
+        "frequency": "M",
+        "return_basis": "net",
+        "currency": "USD",
+        "evidence": {
+            "schema_version": "evidence-object/v1",
+            "fact_ref": "var:" + "1" * 64,
+            "source_id": "a" * 64,
+            "locator": {"sheet": "returns", "row": 2},
+        },
+        "provenance": {"document": {"source_id": "a" * 64}, "mirror": {}},
+    }
+    fact.update(overrides)
+    return fact
+
+
+def _write_fact_set(path: Path, facts: list[dict]) -> None:
+    path.write_text(json.dumps(_base_fact_set(facts), indent=2), encoding="utf-8")
+
+
+def test_reads_monthly_return_facts_into_a_validated_frame() -> None:
+    frame, frequency = load_fact_set_returns_with_frequency(FIXTURE)
+    assert frequency == "M"
+    assert len(frame) == 24
+    assert list(frame.columns) == ["Date", ENTITY]
+    assert frame["Date"].is_monotonic_increasing
+    assert frame["Date"].min() == pd.Timestamp("2024-01-31")
+    assert frame["Date"].max() == pd.Timestamp("2025-12-31")
+    expected = [value for _date, value in MONTHLY_RETURN_VALUES]
+    assert frame[ENTITY].tolist() == expected
+
+    validated = validate_dataframe(frame, errors="raise")
+    assert validated is not None
+    assert len(validated) == 24
+
+
+def test_annualised_return_and_volatility_match_an_independent_calculation() -> None:
+    frame, _frequency = load_fact_set_returns_with_frequency(FIXTURE)
+    values = frame[ENTITY].tolist()
+    ppy = periods_per_year("M")
+
+    expected_return = math.prod(1 + r for r in values) ** (12 / 24) - 1
+    expected_vol = statistics.stdev(values) * math.sqrt(12)
+
+    assert annual_return(frame[ENTITY], periods_per_year=ppy) == pytest.approx(
+        expected_return, abs=1e-12
+    )
+    assert volatility(frame[ENTITY], periods_per_year=ppy) == pytest.approx(expected_vol, abs=1e-12)
+
+
+def test_rejects_bad_return_facts(tmp_path: Path) -> None:
+    cases = [
+        (
+            "bare JSON list",
+            lambda: json.dumps([{"schema_version": "fact-set/v1"}]),
+        ),
+        (
+            "wrong schema_version",
+            lambda: json.dumps(_base_fact_set([_return_fact()])).replace(
+                "fact-set/v1", "fact-set/v2"
+            ),
+        ),
+        (
+            "wrong unit",
+            lambda: json.dumps(_base_fact_set([_return_fact(unit="percent")])),
+        ),
+        (
+            "missing period_end",
+            lambda: json.dumps(
+                _base_fact_set([{k: v for k, v in _return_fact().items() if k != "period_end"}])
+            ),
+        ),
+        (
+            "non-calendar period_end",
+            lambda: json.dumps(_base_fact_set([_return_fact(period_end="2024-02-30")])),
+        ),
+        (
+            "mixed frequency",
+            lambda: json.dumps(
+                _base_fact_set(
+                    [
+                        _return_fact(period_end="2024-01-31", frequency="M"),
+                        _return_fact(
+                            variable_id="var:" + "2" * 64,
+                            period_end="2024-02-29",
+                            frequency="Q",
+                        ),
+                    ]
+                )
+            ),
+        ),
+        (
+            "duplicate entity_ref and period_end",
+            lambda: json.dumps(
+                _base_fact_set(
+                    [
+                        _return_fact(period_end="2024-01-31"),
+                        _return_fact(
+                            variable_id="var:" + "2" * 64,
+                            period_end="2024-01-31",
+                        ),
+                    ]
+                )
+            ),
+        ),
+        (
+            "non-finite value",
+            lambda: json.dumps(_base_fact_set([_return_fact(value=float("nan"))])),
+        ),
+        (
+            "infinite value",
+            lambda: json.dumps(_base_fact_set([_return_fact(value=float("inf"))])),
+        ),
+        (
+            "no perf.period_return facts",
+            lambda: json.dumps(
+                _base_fact_set(
+                    [
+                        {
+                            "schema_version": "tracked-variable/v1",
+                            "ontology_key": "fees.management_fee_rate",
+                            "entity_ref": ENTITY,
+                            "value": 0.01,
+                            "unit": "ratio_per_year",
+                            "as_of": "2024-01-01",
+                        }
+                    ]
+                )
+            ),
+        ),
+    ]
+
+    for label, builder in cases:
+        path = tmp_path / f"{label.replace(' ', '_')}.json"
+        path.write_text(builder(), encoding="utf-8")
+        with pytest.raises(ValueError, match="."):
+            load_fact_set_returns(path)
+
+    path = tmp_path / "blank_entity_ref.json"
+    for entity_ref in ("", " \t\n"):
+        path.write_text(
+            json.dumps(_base_fact_set([_return_fact(entity_ref=entity_ref)])),
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match=r"^facts\[0\] entity_ref must be a non-empty string$"):
+            load_fact_set_returns_with_frequency(path)
+
+
+def test_periods_per_year_maps_monthly_and_quarterly() -> None:
+    assert periods_per_year("M") == 12
+    assert periods_per_year("Q") == 4
+    with pytest.raises(ValueError):
+        periods_per_year("A")
+
+
+def test_entity_ref_filter(tmp_path: Path) -> None:
+    other = "fund:other_entity"
+    _write_fact_set(
+        tmp_path / "facts.json",
+        [
+            _return_fact(entity_ref=ENTITY, period_end="2024-01-31"),
+            _return_fact(
+                variable_id="var:" + "2" * 64,
+                entity_ref=other,
+                period_end="2024-01-31",
+                value=0.02,
+            ),
+        ],
+    )
+    frame = load_fact_set_returns(tmp_path / "facts.json", entity_ref=ENTITY)
+    assert list(frame.columns) == ["Date", ENTITY]
+    assert frame[ENTITY].iloc[0] == 0.01
+
+
+def test_io_package_exports_fact_set_returns_helpers() -> None:
+    from trend_analysis.io import load_fact_set_returns as load_returns, periods_per_year as ppy
+
+    frame = load_returns(FIXTURE)
+    assert len(frame) == 24
+    assert ppy("M") == 12
+    assert ppy("Q") == 4

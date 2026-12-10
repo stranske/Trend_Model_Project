@@ -1,0 +1,776 @@
+{
+  "schema_version": "fact-set/v1",
+  "producer": "stranske/Trend_Model_Project",
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000000",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0123,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0123,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-01-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000000",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 2
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000001",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0045,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0045,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-02-29",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000001",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 3
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000002",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.021,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.021,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-03-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000002",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 4
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000003",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0087,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0087,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-04-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000003",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 5
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000004",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0132,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0132,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-05-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000004",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 6
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000005",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0156,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0156,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-06-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000005",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 7
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000006",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0034,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0034,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-07-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000006",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 8
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000007",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0078,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0078,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-08-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000007",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 9
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000008",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0191,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0191,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-09-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000008",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 10
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000009",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0062,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0062,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-10-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000009",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 11
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000a",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0021,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0021,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-11-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000a",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 12
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000b",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0144,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0144,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2024-12-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000b",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 13
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000c",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0098,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0098,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-01-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000c",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 14
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000d",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0167,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0167,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-02-28",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000d",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 15
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000e",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0075,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0075,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-03-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000e",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 16
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:000000000000000000000000000000000000000000000000000000000000000f",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0119,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0119,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-04-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:000000000000000000000000000000000000000000000000000000000000000f",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 17
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000010",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0043,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0043,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-05-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000010",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 18
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000011",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0059,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0059,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-06-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000011",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 19
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000012",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0182,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0182,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-07-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000012",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 20
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000013",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0027,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0027,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-08-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000013",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 21
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000014",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": -0.0094,
+      "unit": "ratio_per_period",
+      "as_reported_value": -0.0094,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-09-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000014",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 22
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000015",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0136,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0136,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-10-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000015",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 23
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000016",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0051,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0051,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-11-30",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000016",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 24
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:0000000000000000000000000000000000000000000000000000000000000017",
+      "ontology_key": "perf.period_return",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0108,
+      "unit": "ratio_per_period",
+      "as_reported_value": 0.0108,
+      "as_reported_unit": "ratio_per_period",
+      "period_end": "2025-12-31",
+      "frequency": "M",
+      "return_basis": "net",
+      "currency": "USD",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:0000000000000000000000000000000000000000000000000000000000000017",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "sheet": "returns",
+          "row": 25
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "ontology_key": "fees.management_fee_rate",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "document_id": "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "asserted",
+      "value": 0.0175,
+      "unit": "ratio_per_year",
+      "as_of": "2024-01-01",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "fact_ref": "var:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "locator": {
+          "page": 0
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mirror": {}
+      }
+    }
+  ]
+}
