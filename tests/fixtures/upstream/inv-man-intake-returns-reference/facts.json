@@ -1,0 +1,1128 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_of": "2026-03-04",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.25,
+      "confidence": 0.82,
+      "document_id": "document:31b74f7a9b0643538362ccf886dddac2c160216a8a76b1fcdc411df9869477f4",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": 0.82,
+        "evidence_id": "evidence:sha256:3f8cdf0ebf07c717aeaea1a780d4a27611bd324d8770cde95fb119d50b5bfac7",
+        "excerpt": "Management Fee: 1.25%",
+        "fact_ref": "var:f889d05ea0b897adb95c8b4e55cc460c0822b5c15e450769567b5ee86682d98e",
+        "locator": {
+          "page": 2
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "31b74f7a9b0643538362ccf886dddac2c160216a8a76b1fcdc411df9869477f4"
+      },
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 2
+          },
+          "source_id": "31b74f7a9b0643538362ccf886dddac2c160216a8a76b1fcdc411df9869477f4"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_investment_update.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=3"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0125,
+      "value_text": "1.25%",
+      "variable_id": "var:f889d05ea0b897adb95c8b4e55cc460c0822b5c15e450769567b5ee86682d98e"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0123,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:4ab89f1ef80043dda0ce01f4d1d10553edb4482f58ce9796fcc9bc206910629a",
+        "excerpt": "2024-01-31 0.0123",
+        "fact_ref": "var:6c4ea9ded91e49b832bd009877dc2d5071924a1e99951d9803628d55980a8418",
+        "locator": {
+          "row": 2,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-01-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 2,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0123,
+      "value_text": "0.0123",
+      "variable_id": "var:6c4ea9ded91e49b832bd009877dc2d5071924a1e99951d9803628d55980a8418"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0045,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:2e71543e2b021a380d770d515445927be0fcce4185bc75d76caf88e1cb24ea68",
+        "excerpt": "2024-02-29 -0.0045",
+        "fact_ref": "var:30c5925e6e4b8cb16c658c698ae7a43ce33554993a99749dc4b0301f5f991300",
+        "locator": {
+          "row": 3,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-02-29",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 3,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0045,
+      "value_text": "-0.0045",
+      "variable_id": "var:30c5925e6e4b8cb16c658c698ae7a43ce33554993a99749dc4b0301f5f991300"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.021,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:26b81aaea384b8e2475745d259076534599f674d3f136152c2921eae8a2acf7b",
+        "excerpt": "2024-03-31 0.021",
+        "fact_ref": "var:e61a3051602c1b8c324b23202be14297d34646b39d4d08d048577a7f50722774",
+        "locator": {
+          "row": 4,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-03-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 4,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.021,
+      "value_text": "0.021",
+      "variable_id": "var:e61a3051602c1b8c324b23202be14297d34646b39d4d08d048577a7f50722774"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0087,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:a85f26d77ed775b123f3f5f1e4d04ac86c5eb166fdc4547d0fc4a5c31d64c78e",
+        "excerpt": "2024-04-30 0.0087",
+        "fact_ref": "var:b74b76ac702848891ff644602a83dd1fa64e2b194ff65e024998c26478620470",
+        "locator": {
+          "row": 5,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-04-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 5,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0087,
+      "value_text": "0.0087",
+      "variable_id": "var:b74b76ac702848891ff644602a83dd1fa64e2b194ff65e024998c26478620470"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0132,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:9192b617e5f5c18bc0402e321307135dce23bbca6c1fd2863f3fbb76e745fa99",
+        "excerpt": "2024-05-31 -0.0132",
+        "fact_ref": "var:dc564de1afda833ee6463c6aab1e4dc188e808c69a52c970e37d6f116771700e",
+        "locator": {
+          "row": 6,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-05-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 6,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0132,
+      "value_text": "-0.0132",
+      "variable_id": "var:dc564de1afda833ee6463c6aab1e4dc188e808c69a52c970e37d6f116771700e"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0156,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:bf6c8ae7f8d5b2f275cc05639388cd1defe514ee7f355023b08fe67630628ced",
+        "excerpt": "2024-06-30 0.0156",
+        "fact_ref": "var:7e423415787e62f7b024e790fa2949b1b02c49529141921bf8de9ce2c01bf0e1",
+        "locator": {
+          "row": 7,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-06-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 7,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0156,
+      "value_text": "0.0156",
+      "variable_id": "var:7e423415787e62f7b024e790fa2949b1b02c49529141921bf8de9ce2c01bf0e1"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0034,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:e9d4a678b70a970b1b31a3ed92be3e5879c8b9bfdd1cba342999785762a64eb0",
+        "excerpt": "2024-07-31 0.0034",
+        "fact_ref": "var:ddb5bb4b359e3f334ad853c3dd5805a9d99c8040da01b97e72cec071c5df7b3d",
+        "locator": {
+          "row": 8,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-07-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 8,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0034,
+      "value_text": "0.0034",
+      "variable_id": "var:ddb5bb4b359e3f334ad853c3dd5805a9d99c8040da01b97e72cec071c5df7b3d"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0078,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:f6c76e88375d02ba5ca9ebe09ccf15f9733405eeab1586151882c11feb19a01d",
+        "excerpt": "2024-08-31 -0.0078",
+        "fact_ref": "var:6b97977160056e3c04e0a206e4426344eb7c8901302de61a4b77159f8c2b4069",
+        "locator": {
+          "row": 9,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-08-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 9,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0078,
+      "value_text": "-0.0078",
+      "variable_id": "var:6b97977160056e3c04e0a206e4426344eb7c8901302de61a4b77159f8c2b4069"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0191,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:9c100181ca3630e9b1ba266b280e7525bbf87a8ac0b13d48c7d1d853ec1a56ff",
+        "excerpt": "2024-09-30 0.0191",
+        "fact_ref": "var:b9b15f1e273b1bcefb443b8fcb87bd22ccb94de54cb46d09f653b1eb5a6c33cd",
+        "locator": {
+          "row": 10,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-09-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 10,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0191,
+      "value_text": "0.0191",
+      "variable_id": "var:b9b15f1e273b1bcefb443b8fcb87bd22ccb94de54cb46d09f653b1eb5a6c33cd"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0062,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:da8091035f5c77e784669f08fcd84310eac514ff036cff5550f7ba1d584dd571",
+        "excerpt": "2024-10-31 0.0062",
+        "fact_ref": "var:d993183b3cdfd9b841d2ab055250661e1f1c83bb303544d61e24fab685daee0b",
+        "locator": {
+          "row": 11,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-10-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 11,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0062,
+      "value_text": "0.0062",
+      "variable_id": "var:d993183b3cdfd9b841d2ab055250661e1f1c83bb303544d61e24fab685daee0b"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0021,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:b065c32d7fe31e15b848e519530d809e7a6ec688265c8778815a81e57588d89b",
+        "excerpt": "2024-11-30 -0.0021",
+        "fact_ref": "var:dbc0409fdc4db9744b6baf18a38ef50646f6fa72c41b3bb611f635fce8e2318a",
+        "locator": {
+          "row": 12,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-11-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 12,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0021,
+      "value_text": "-0.0021",
+      "variable_id": "var:dbc0409fdc4db9744b6baf18a38ef50646f6fa72c41b3bb611f635fce8e2318a"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0144,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:3b7f57546693409c0a7e4b11492534cae4adf5250e7684253e398a8b736110fc",
+        "excerpt": "2024-12-31 0.0144",
+        "fact_ref": "var:ef3ce32237b18df771bfcc65c64ce1a9bbab6b37045441d93e9348cd4f62088f",
+        "locator": {
+          "row": 13,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 13,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0144,
+      "value_text": "0.0144",
+      "variable_id": "var:ef3ce32237b18df771bfcc65c64ce1a9bbab6b37045441d93e9348cd4f62088f"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0098,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:4ed1ddc1ef55533d26826badbf4421cb245f5d7275fd7c5de2f4b45145dd3652",
+        "excerpt": "2025-01-31 0.0098",
+        "fact_ref": "var:27dd031d3ac03cad854589d6496e443529a388d2c106113546135fbfae84b962",
+        "locator": {
+          "row": 14,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-01-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 14,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0098,
+      "value_text": "0.0098",
+      "variable_id": "var:27dd031d3ac03cad854589d6496e443529a388d2c106113546135fbfae84b962"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0167,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:ade72e12d942185e571c91ed393ea330e374f2115d2fe9d53a4718a8752eb214",
+        "excerpt": "2025-02-28 -0.0167",
+        "fact_ref": "var:def2674c2f314efeaac11608cfbcf124cfd2f7b6b93acb6d6c7abdecd8dc9f56",
+        "locator": {
+          "row": 15,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-02-28",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 15,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0167,
+      "value_text": "-0.0167",
+      "variable_id": "var:def2674c2f314efeaac11608cfbcf124cfd2f7b6b93acb6d6c7abdecd8dc9f56"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0075,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:207ad8d0762839b47c9e9b199c2b2f8f3b4f14c6f9274e4803c9e87deb95da31",
+        "excerpt": "2025-03-31 0.0075",
+        "fact_ref": "var:e36a6006e9580c4d8409afc299bcad5ef761c96ff171a668fe40d3cefc84670d",
+        "locator": {
+          "row": 16,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-03-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 16,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0075,
+      "value_text": "0.0075",
+      "variable_id": "var:e36a6006e9580c4d8409afc299bcad5ef761c96ff171a668fe40d3cefc84670d"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0119,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:829c94d6523048c5b4925934b163dbfa9bc167fa625522adf75941b12c462766",
+        "excerpt": "2025-04-30 0.0119",
+        "fact_ref": "var:d14b5666fffe835df9651862a17f24d15577347fb4a1b9d0f764dd7630984416",
+        "locator": {
+          "row": 17,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-04-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 17,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0119,
+      "value_text": "0.0119",
+      "variable_id": "var:d14b5666fffe835df9651862a17f24d15577347fb4a1b9d0f764dd7630984416"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0043,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:e8884f70d3a374164d0e272bf65137996e76647521904ea9ca95fe8458710bf7",
+        "excerpt": "2025-05-31 0.0043",
+        "fact_ref": "var:2da8b3a2481a87e72d32de74d5b64d771c3ee3f2b2593b6f08089c5c8cfb59db",
+        "locator": {
+          "row": 18,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-05-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 18,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0043,
+      "value_text": "0.0043",
+      "variable_id": "var:2da8b3a2481a87e72d32de74d5b64d771c3ee3f2b2593b6f08089c5c8cfb59db"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0059,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:43091032d5d4ae4f82da3678d03dae117675a174ce9b85bed376a9b228833555",
+        "excerpt": "2025-06-30 -0.0059",
+        "fact_ref": "var:6b6731bc67ca4aab129cda53594f7955dca03167f9ed67bcabb49cbaa617f531",
+        "locator": {
+          "row": 19,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-06-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 19,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0059,
+      "value_text": "-0.0059",
+      "variable_id": "var:6b6731bc67ca4aab129cda53594f7955dca03167f9ed67bcabb49cbaa617f531"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0182,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:8b09c9a82afcafb9c54ea99e9124aae819eb11574f822548f5007bdda5d656ef",
+        "excerpt": "2025-07-31 0.0182",
+        "fact_ref": "var:53832f20e0495de17cabe03636fcba9ae94974fd24b78bea4730981b90dc339e",
+        "locator": {
+          "row": 20,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-07-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 20,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0182,
+      "value_text": "0.0182",
+      "variable_id": "var:53832f20e0495de17cabe03636fcba9ae94974fd24b78bea4730981b90dc339e"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0027,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:2dbcebc958ae3dc0ec2d89b80ceff7b841e1e08cb187a4eeedaf685f969bbc98",
+        "excerpt": "2025-08-31 0.0027",
+        "fact_ref": "var:d9ca43cfcd723a1be16bdc07f96ae6750b939f2fe060a77295f25a7bc9422e2f",
+        "locator": {
+          "row": 21,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-08-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 21,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0027,
+      "value_text": "0.0027",
+      "variable_id": "var:d9ca43cfcd723a1be16bdc07f96ae6750b939f2fe060a77295f25a7bc9422e2f"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": -0.0094,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:60dc4c94a24550dea989047cc7536a65c8d363460d1b1258e87a08a020fcbdea",
+        "excerpt": "2025-09-30 -0.0094",
+        "fact_ref": "var:74f6ad8891100cc13907896ff06e57bfc220f602b755aa2db0be929eac6588dc",
+        "locator": {
+          "row": 22,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-09-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 22,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0094,
+      "value_text": "-0.0094",
+      "variable_id": "var:74f6ad8891100cc13907896ff06e57bfc220f602b755aa2db0be929eac6588dc"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0136,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:201b5862c285643cae099267d633905e32fcc447cbb86c36063cd29abdcfba6c",
+        "excerpt": "2025-10-31 0.0136",
+        "fact_ref": "var:ae0fe9737772cb0ffbce60b1b0b02bb0c06707dd70518a0aa60ef0e7ad68b949",
+        "locator": {
+          "row": 23,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-10-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 23,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0136,
+      "value_text": "0.0136",
+      "variable_id": "var:ae0fe9737772cb0ffbce60b1b0b02bb0c06707dd70518a0aa60ef0e7ad68b949"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0051,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:1b29b63198317aeb9558b97cbe888941f0e9679be9bee6ad82e58e974fd63d73",
+        "excerpt": "2025-11-30 0.0051",
+        "fact_ref": "var:3634fd00522179cd5e4e08084c793e6f9dd20a09dc52541c0dcbd9beac2af137",
+        "locator": {
+          "row": 24,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-11-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 24,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0051,
+      "value_text": "0.0051",
+      "variable_id": "var:3634fd00522179cd5e4e08084c793e6f9dd20a09dc52541c0dcbd9beac2af137"
+    },
+    {
+      "as_reported_unit": "ratio_per_period",
+      "as_reported_value": 0.0108,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:a0dafe5dcb00ef6d0bdda070f90c8a28fbbb71645b2a014f130f6ee62d0e2dd8",
+        "excerpt": "2025-12-31 0.0108",
+        "fact_ref": "var:5cc372a2c2245934db23d55cf9a2455241efd9ce9439eeb85aab5e48791bdf4c",
+        "locator": {
+          "row": 25,
+          "sheet": "returns"
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "row": 25,
+            "sheet": "returns"
+          },
+          "source_id": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+        },
+        "mirror": {
+          "blob_path": "source/summit_arc_track_record_returns.xlsx",
+          "mirror_root": "."
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0108,
+      "value_text": "0.0108",
+      "variable_id": "var:5cc372a2c2245934db23d55cf9a2455241efd9ce9439eeb85aab5e48791bdf4c"
+    }
+  ],
+  "producer": "stranske/Inv-Man-Intake",
+  "schema_version": "fact-set/v1"
+}

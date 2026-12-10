@@ -1,0 +1,14 @@
+{
+  "pins": [
+    {
+      "name": "inv-man-intake-returns-reference",
+      "producer": "stranske/Inv-Man-Intake",
+      "commit": "d823084d4984a182332ae20c99d49a156f489f13",
+      "command": "bash scripts/emit_returns_reference_run.sh <dir>",
+      "files": {
+        "facts.json": "394f603791048218a2dfbb5d2e2b98da4ee5983f997fce1a87c9c8fb06fbf928",
+        "source/summit_arc_track_record_returns.xlsx": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
+      }
+    }
+  ]
+}

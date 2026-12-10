@@ -85,6 +85,9 @@ results/
 !src/trend_analysis/export/run_envelope_schema.json
 !tests/fixtures/config_patch_structured.json
 !tests/fixtures/fact_set/*.json
+!tests/fixtures/upstream/**/*.json
+!tests/fixtures/upstream/**/*.xlsx
+!interop/joins.json
 !tests/fixtures/keepalive/*.json
 !tests/fixtures/keepalive_post_work/*.json
 !tests/fixtures/agents_pr_meta/*.json
