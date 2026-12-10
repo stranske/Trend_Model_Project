@@ -66,6 +66,14 @@ def test_reference_run_returns_give_same_annual_return_and_volatility() -> None:
     assert volatility(frame[ENTITY], periods_per_year=ppy) == pytest.approx(expected_vol, abs=1e-12)
 
 
+def test_interop_joins_declares_r1_returns_path() -> None:
+    joins_path = ROOT / "interop" / "joins.json"
+    payload = json.loads(joins_path.read_text(encoding="utf-8"))
+    joins = payload.get("joins")
+    assert isinstance(joins, list)
+    assert [entry["id"] for entry in joins] == ["R1"]
+
+
 def test_pinned_upstream_files_match_pins() -> None:
     pins = json.loads(PINS.read_text(encoding="utf-8"))
     pin = next(
