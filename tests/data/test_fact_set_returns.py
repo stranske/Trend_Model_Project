@@ -200,13 +200,31 @@ def test_rejects_bad_return_facts(tmp_path: Path) -> None:
                 )
             ),
         ),
+        (
+            "invalid frequency",
+            lambda: json.dumps(_base_fact_set([_return_fact(frequency="garbage")])),
+        ),
+        (
+            "whitespace frequency",
+            lambda: json.dumps(_base_fact_set([_return_fact(frequency=" ")])),
+        ),
+        (
+            "Date entity_ref",
+            lambda: json.dumps(_base_fact_set([_return_fact(entity_ref="Date")])),
+        ),
     ]
 
     for label, builder in cases:
         path = tmp_path / f"{label.replace(' ', '_')}.json"
         path.write_text(builder(), encoding="utf-8")
-        with pytest.raises(ValueError, match="."):
+        with pytest.raises(ValueError, match=".") as exc_info:
             load_fact_set_returns(path)
+        if label in {"invalid frequency", "whitespace frequency"}:
+            message = str(exc_info.value)
+            for code in ("D", "W", "M", "Q", "A"):
+                assert code in message
+        elif label == "Date entity_ref":
+            assert "Date" in str(exc_info.value)
 
     path = tmp_path / "blank_entity_ref.json"
     for entity_ref in ("", " \t\n"):
@@ -242,6 +260,62 @@ def test_entity_ref_filter(tmp_path: Path) -> None:
     frame = load_fact_set_returns(tmp_path / "facts.json", entity_ref=ENTITY)
     assert list(frame.columns) == ["Date", ENTITY]
     assert frame[ENTITY].iloc[0] == 0.01
+
+
+def test_unfiltered_two_entity_quarterly_facts_sort_by_date(tmp_path: Path) -> None:
+    expected_dates = ["2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31"]
+    expected: dict[str, dict[str, float]] = {
+        "fund:a": {
+            "2024-03-31": 0.015,
+            "2024-06-30": -0.008,
+            "2024-09-30": 0.024,
+            "2024-12-31": 0.011,
+        },
+        "fund:b": {
+            "2024-03-31": -0.005,
+            "2024-06-30": 0.019,
+            "2024-09-30": 0.007,
+            "2024-12-31": -0.012,
+        },
+    }
+    shuffled_entries = [
+        ("fund:b", "2024-09-30"),
+        ("fund:a", "2024-12-31"),
+        ("fund:b", "2024-03-31"),
+        ("fund:a", "2024-06-30"),
+        ("fund:a", "2024-03-31"),
+        ("fund:b", "2024-12-31"),
+        ("fund:b", "2024-06-30"),
+        ("fund:a", "2024-09-30"),
+    ]
+    facts = [
+        _return_fact(
+            variable_id=f"var:{idx:064d}",
+            entity_ref=entity,
+            period_end=period_end,
+            frequency="Q",
+            value=expected[entity][period_end],
+        )
+        for idx, (entity, period_end) in enumerate(shuffled_entries, start=1)
+    ]
+
+    path = tmp_path / "quarterly_two_entities.json"
+    _write_fact_set(path, facts)
+
+    frame, frequency = load_fact_set_returns_with_frequency(path)
+    assert frequency == "Q"
+    assert list(frame.columns) == ["Date", "fund:a", "fund:b"]
+
+    dates = frame["Date"].tolist()
+    assert dates == [pd.Timestamp(dt) for dt in expected_dates]
+    assert all(earlier < later for earlier, later in zip(dates, dates[1:]))
+
+    for entity, expected_by_date in expected.items():
+        actual = {
+            dt.strftime("%Y-%m-%d"): val
+            for dt, val in zip(frame["Date"], frame[entity], strict=True)
+        }
+        assert actual == expected_by_date
 
 
 def test_io_package_exports_fact_set_returns_helpers() -> None:
