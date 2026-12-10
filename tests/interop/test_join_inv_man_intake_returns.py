@@ -48,7 +48,7 @@ def _period_return_values_from_facts(path: Path) -> list[float]:
 def test_reference_run_returns_give_same_annual_return_and_volatility() -> None:
     frame, frequency = load_fact_set_returns_with_frequency(FACTS)
     assert frequency == "M"
-    assert len(frame) == 24
+    assert frame.shape == (24, 2)
     assert list(frame.columns) == ["Date", ENTITY]
     assert set(frame.columns) - {"Date"} == {ENTITY}
     entity_columns = [column for column in frame.columns if column != "Date"]
