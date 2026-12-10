@@ -14,6 +14,8 @@ import pandas as pd
 FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 RETURN_ONTOLOGY_KEY = "perf.period_return"
 RETURN_UNIT = "ratio_per_period"
+_ALLOWED_FREQUENCIES = ("D", "W", "M", "Q", "A")
+_DATE_COLUMN = "Date"
 _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
@@ -55,13 +57,19 @@ def load_fact_set_returns_with_frequency(
         fact_entity = fact.get("entity_ref")
         if not isinstance(fact_entity, str) or not fact_entity.strip():
             raise ValueError(f"{prefix}entity_ref must be a non-empty string")
+        if fact_entity == _DATE_COLUMN:
+            raise ValueError(
+                f"{prefix}entity_ref cannot be {_DATE_COLUMN!r}, "
+                "which is reserved for the date column"
+            )
 
         if entity_ref is not None and fact_entity != entity_ref:
             continue
 
         fact_frequency = fact.get("frequency")
-        if not isinstance(fact_frequency, str) or not fact_frequency:
-            raise ValueError(f"{prefix}frequency must be a non-empty string")
+        if not isinstance(fact_frequency, str) or fact_frequency not in _ALLOWED_FREQUENCIES:
+            allowed = ", ".join(_ALLOWED_FREQUENCIES)
+            raise ValueError(f"{prefix}frequency must be one of {allowed}, got {fact_frequency!r}")
         if frequency is None:
             frequency = fact_frequency
         elif fact_frequency != frequency:
@@ -153,7 +161,7 @@ def _rows_to_frame(rows: list[tuple[date, str, float]]) -> pd.DataFrame:
             dates.append(period_end)
         by_entity[entity][period_end] = value
 
-    frame = pd.DataFrame({"Date": pd.to_datetime(dates)})
+    frame = pd.DataFrame({_DATE_COLUMN: pd.to_datetime(dates)})
     for entity in entities:
         frame[entity] = [by_entity[entity].get(dt, float("nan")) for dt in dates]
     return frame
