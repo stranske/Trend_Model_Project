@@ -53,7 +53,7 @@ def load_fact_set_returns_with_frequency(
         period_end = _calendar_period_end(fact.get("period_end"), prefix)
 
         fact_entity = fact.get("entity_ref")
-        if not isinstance(fact_entity, str):
+        if not isinstance(fact_entity, str) or not fact_entity.strip():
             raise ValueError(f"{prefix}entity_ref must be a non-empty string")
 
         if entity_ref is not None and fact_entity != entity_ref:

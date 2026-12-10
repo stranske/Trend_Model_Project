@@ -208,6 +208,15 @@ def test_rejects_bad_return_facts(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="."):
             load_fact_set_returns(path)
 
+    path = tmp_path / "blank_entity_ref.json"
+    for entity_ref in ("", " \t\n"):
+        path.write_text(
+            json.dumps(_base_fact_set([_return_fact(entity_ref=entity_ref)])),
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match=r"^facts\[0\] entity_ref must be a non-empty string$"):
+            load_fact_set_returns_with_frequency(path)
+
 
 def test_periods_per_year_maps_monthly_and_quarterly() -> None:
     assert periods_per_year("M") == 12
