@@ -11,6 +11,7 @@ from .market_data import (
     classify_frequency,
     validate_market_data,
 )
+from .fact_set_returns import load_fact_set_returns, periods_per_year
 from .utils import cleanup_bundle_file, export_bundle
 
 __all__ = [
@@ -24,4 +25,6 @@ __all__ = [
     "validate_market_data",
     "export_bundle",
     "cleanup_bundle_file",
+    "load_fact_set_returns",
+    "periods_per_year",
 ]
