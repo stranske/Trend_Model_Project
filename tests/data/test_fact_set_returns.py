@@ -180,6 +180,10 @@ def test_rejects_bad_return_facts(tmp_path: Path) -> None:
             lambda: json.dumps(_base_fact_set([_return_fact(value=float("nan"))])),
         ),
         (
+            "infinite value",
+            lambda: json.dumps(_base_fact_set([_return_fact(value=float("inf"))])),
+        ),
+        (
             "no perf.period_return facts",
             lambda: json.dumps(
                 _base_fact_set(
