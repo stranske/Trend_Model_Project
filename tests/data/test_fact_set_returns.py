@@ -229,3 +229,12 @@ def test_entity_ref_filter(tmp_path: Path) -> None:
     frame = load_fact_set_returns(tmp_path / "facts.json", entity_ref=ENTITY)
     assert list(frame.columns) == ["Date", ENTITY]
     assert frame[ENTITY].iloc[0] == 0.01
+
+
+def test_io_package_exports_fact_set_returns_helpers() -> None:
+    from trend_analysis.io import load_fact_set_returns as load_returns, periods_per_year as ppy
+
+    frame = load_returns(FIXTURE)
+    assert len(frame) == 24
+    assert ppy("M") == 12
+    assert ppy("Q") == 4
