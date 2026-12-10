@@ -56,6 +56,7 @@ def test_reference_run_returns_give_same_annual_return_and_volatility() -> None:
     assert frame["Date"].max() == pd.Timestamp("2025-12-31")
 
     values = _period_return_values_from_facts(FACTS)
+    assert len(values) == 24
     assert frame[ENTITY].tolist() == values
 
     ppy = periods_per_year("M")
