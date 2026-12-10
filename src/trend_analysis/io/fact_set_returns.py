@@ -7,7 +7,7 @@ import math
 import re
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import pandas as pd
 
@@ -70,9 +70,10 @@ def load_fact_set_returns_with_frequency(
                 f"{frequency!r} and {fact_frequency!r}"
             )
 
-        value = fact.get("value")
-        if not _is_finite_number(value):
+        raw_value = fact.get("value")
+        if raw_value is None or not _is_finite_number(raw_value):
             raise ValueError(f"{prefix}value must be a finite number")
+        value = float(raw_value)
 
         period_key = period_end.isoformat()
         dedupe_key = (fact_entity, period_key)
@@ -82,7 +83,7 @@ def load_fact_set_returns_with_frequency(
                 f"entity_ref {fact_entity!r} and period_end {period_key!r}"
             )
         seen_keys.add(dedupe_key)
-        rows.append((period_end, fact_entity, float(value)))
+        rows.append((period_end, fact_entity, value))
 
     if frequency is None:
         raise ValueError("no perf.period_return facts found")
@@ -134,7 +135,7 @@ def _calendar_period_end(raw: Any, prefix: str) -> date:
     return parsed
 
 
-def _is_finite_number(value: Any) -> bool:
+def _is_finite_number(value: Any) -> TypeGuard[int | float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return math.isfinite(float(value))

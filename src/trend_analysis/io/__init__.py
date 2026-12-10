@@ -2,6 +2,7 @@
 
 from trend_analysis.util.missing import apply_missing_policy
 
+from .fact_set_returns import load_fact_set_returns, periods_per_year
 from .market_data import (
     MarketDataMetadata,
     MarketDataMode,
@@ -11,7 +12,6 @@ from .market_data import (
     classify_frequency,
     validate_market_data,
 )
-from .fact_set_returns import load_fact_set_returns, periods_per_year
 from .utils import cleanup_bundle_file, export_bundle
 
 __all__ = [

@@ -139,9 +139,7 @@ def test_rejects_bad_return_facts(tmp_path: Path) -> None:
         (
             "missing period_end",
             lambda: json.dumps(
-                _base_fact_set(
-                    [{k: v for k, v in _return_fact().items() if k != "period_end"}]
-                )
+                _base_fact_set([{k: v for k, v in _return_fact().items() if k != "period_end"}])
             ),
         ),
         (
