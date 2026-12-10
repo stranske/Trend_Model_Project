@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -222,9 +223,11 @@ def test_rejects_bad_return_facts(tmp_path: Path) -> None:
         if label in {"invalid frequency", "whitespace frequency"}:
             message = str(exc_info.value)
             for code in ("D", "W", "M", "Q", "A"):
-                assert code in message
+                assert re.search(rf"\b{code}\b", message) is not None
         elif label == "Date entity_ref":
-            assert "Date" in str(exc_info.value)
+            message = str(exc_info.value)
+            assert "entity_ref" in message
+            assert "Date" in message
 
     path = tmp_path / "blank_entity_ref.json"
     for entity_ref in ("", " \t\n"):
