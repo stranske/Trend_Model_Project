@@ -989,6 +989,65 @@ def test_analysis_frame_respects_explicit_fund_selection(
     assert fund_cols == ["Mgr_01", "Mgr_02"]
 
 
+def _unequal_fold_results_frame() -> pd.DataFrame:
+    """Fixture where averaged fold medians differ from pooled path quantiles."""
+
+    return pd.DataFrame(
+        {
+            "strategy": ["A", "A", "A", "A"],
+            "fold_id": [1, 1, 2, 2],
+            "path_id": [1, 2, 1, 2],
+            "sharpe": [0.0, 2.0, 0.5, 0.5],
+            "max_drawdown": [-0.40, -0.10, -0.20, -0.15],
+            "terminal_wealth": [100.0, 130.0, 115.0, 117.0],
+        }
+    )
+
+
+def test_weekly_review_show_valid_monte_carlo_quantiles_in_the_dashboard_and_csv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pooled summaries must use path-level quantiles, not means of fold quantiles."""
+    page, _stub = _load_page(monkeypatch)
+    frame = _unequal_fold_results_frame()
+    tables = importlib.import_module("streamlit_app.components.mc_tables")
+
+    pooled_sharpe_median = frame.groupby("strategy", dropna=False)["sharpe"].quantile(0.5)["A"]
+    averaged_fold_sharpe_median = (
+        frame.groupby(["strategy", "fold_id"], dropna=False)["sharpe"]
+        .median()
+        .groupby("strategy")
+        .mean()["A"]
+    )
+    assert not pd.isna(pooled_sharpe_median)
+    assert pooled_sharpe_median != averaged_fold_sharpe_median
+
+    all_folds_table = tables.build_summary_table(frame)
+    row = all_folds_table.loc[all_folds_table["Strategy"] == "A"].iloc[0]
+    assert row["Distribution scope"] == "pooled"
+    assert pd.isna(row["fold_id"])
+    assert row["Sharpe (median)"] == pytest.approx(float(pooled_sharpe_median))
+    assert row["Sharpe (median)"] != pytest.approx(float(averaged_fold_sharpe_median))
+    assert row["Sharpe (5th)"] == pytest.approx(
+        float(frame.groupby("strategy", dropna=False)["sharpe"].quantile(0.05)["A"])
+    )
+
+    fold_one = frame[frame["fold_id"] == 1]
+    fold_table = tables.build_summary_table(fold_one)
+    fold_row = fold_table.loc[fold_table["Strategy"] == "A"].iloc[0]
+    assert fold_row["Distribution scope"] == "fold"
+    assert fold_row["fold_id"] == 1
+    assert fold_row["Sharpe (median)"] == pytest.approx(1.0)
+
+    payloads = page._build_download_payloads(all_folds_table, frame)
+    summary_csv = next(item for item in payloads if item["mime"] == "text/csv")["data"]
+    exported = pd.read_csv(BytesIO(summary_csv.encode("utf-8")))
+    csv_row = exported.loc[exported["Strategy"] == "A"].iloc[0]
+    assert csv_row["Distribution scope"] == "pooled"
+    assert pd.isna(csv_row["fold_id"]) or csv_row["fold_id"] == ""
+    assert csv_row["Sharpe (median)"] == pytest.approx(float(pooled_sharpe_median))
+
+
 def test_result_download_urls_remain_stable_on_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
     page, stub = _load_page(monkeypatch)
     result = _sample_results()
