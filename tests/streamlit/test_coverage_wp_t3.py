@@ -190,7 +190,7 @@ def test_chain_cache_signature_from_inputs_normalizes_before_hashing(
         "  anthropic ", "claude-3", " https://llm.example ", "org-1", 0.25
     ) == ("511487fc2eb12449edc2b4e02bf111dfbd97a2a96f2f132c4dc164ed1cf60545")
     assert page._chain_cache_signature_from_inputs("openai", "   ", None, "  ", 0.123456) == (
-        "47ba8325330ea2c93bc9512edb18930c1ea14789cc621c1fd4498c3e77159e2c"
+        "cdab361381067e7427a0579bc1eee95e3e01e292e882a2f7ddff5233b9411c72"
     )
 
 
