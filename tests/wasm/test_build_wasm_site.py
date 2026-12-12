@@ -22,6 +22,7 @@ def test_assemble_site_copies_runtime_manifest_and_declared_sources(tmp_path: Pa
     _write(repo / "demo/wasm/vendor/stlite.js")
     _write(repo / "streamlit_app/app.py", "print('demo')")
     _write(repo / "demo/demo_returns.csv", "date,value\n2026-01-01,1\n")
+    _write(repo / "config.schema.json", '{"type": "object"}\n')
     _write(repo / "config.schema.compact.json", '{"type": "object"}\n')
 
     manifest = assemble_site(repo_root=repo, output_dir=output)
@@ -30,6 +31,10 @@ def test_assemble_site_copies_runtime_manifest_and_declared_sources(tmp_path: Pa
     assert (output / "vendor/stlite.js").is_file()
     assert (output / "app/streamlit_app/app.py").is_file()
     assert (output / "app/demo/demo_returns.csv").is_file()
+    assert "config.schema.json" in manifest["files"]
+    assert (output / "app/config.schema.json").read_bytes() == (
+        repo / "config.schema.json"
+    ).read_bytes()
     assert (output / "app/config.schema.compact.json").is_file()
     assert json.loads((output / "manifest.json").read_text(encoding="utf-8")) == manifest
 

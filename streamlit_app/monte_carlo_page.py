@@ -447,6 +447,11 @@ def _render_results(
     summary = _cached_make_summary(results_frame, adapter_fold_selection)
 
     st.subheader("Summary")
+    metadata = getattr(results, "metadata", None)
+    if isinstance(metadata, Mapping) and (periods := metadata.get("simulation_periods")):
+        frequency = metadata.get("simulation_frequency")
+        unit = {"D": "daily", "M": "monthly"}.get(frequency, str(frequency))
+        st.caption(f"Simulation: {metadata['horizon_years']:g} years, {periods} {unit} periods.")
     summary_table = mc_tables.render_summary_table(filtered_results)
 
     fold_id = None
@@ -463,6 +468,12 @@ def _render_results(
     with tabs[0]:
         if nav_paths.empty:
             st.warning("No NAV paths available for the selected fold.")
+        else:
+            dates = pd.DatetimeIndex(nav_paths.index)
+            st.caption(
+                f"Fan chart: out-of-sample evaluation, {dates.min():%b %Y} to "
+                f"{dates.max():%b %Y}. This is not the full simulated path."
+            )
         chart_bundle_inputs["Sharpe Histogram"] = mc_plots.render_sharpe_histogram(filtered_results)
         chart_bundle_inputs["Fan Chart"] = mc_plots.render_fan_chart(nav_paths)
         chart_bundle_inputs["Path Distribution"] = mc_plots.render_path_distribution_chart(
@@ -475,17 +486,28 @@ def _render_results(
         chart_bundle_inputs.update(_render_diagnostic_charts(summary, canonical_paths))
 
     st.subheader("Downloads")
-    payloads = _build_download_payloads(
-        summary_table,
-        filtered_results,
-        provenance=provenance,
-    )
-    chart_bundle_payload, chart_bundle_warnings = _build_chart_bundle_payload(
-        chart_bundle_inputs,
-        provenance=provenance,
-    )
-    if chart_bundle_payload is not None:
-        payloads.append(chart_bundle_payload)
+    # Streamlit reruns on a download click. Reuse the same bytes and filenames
+    # for the current result/fold so stlite doesn't retire an in-flight URL.
+    download_key = "_mc_download_snapshot"
+    snapshot = st.session_state.get(download_key)
+    if (
+        snapshot is None
+        or snapshot[0] is not results
+        or snapshot[1] != fold_selection
+        or snapshot[2] != provenance
+    ):
+        payloads = _build_download_payloads(summary_table, filtered_results, provenance=provenance)
+        chart_payload, chart_bundle_warnings = _build_chart_bundle_payload(
+            chart_bundle_inputs, provenance=provenance
+        )
+        if chart_payload is not None:
+            payloads.append(chart_payload)
+        for payload in payloads:
+            if isinstance(payload["data"], BytesIO):
+                payload["data"] = payload["data"].getvalue()
+        snapshot = (results, fold_selection, provenance, payloads, chart_bundle_warnings)
+        st.session_state[download_key] = snapshot
+    _, _, _, payloads, chart_bundle_warnings = snapshot
     warning_text = _png_export_warning_message(chart_bundle_warnings)
     if warning_text:
         st.warning(warning_text)

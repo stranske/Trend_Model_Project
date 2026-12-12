@@ -92,6 +92,45 @@ def _base_config() -> dict[str, Any]:
     }
 
 
+@pytest.mark.parametrize("override_enabled", [False, True])
+def test_daily_generator_preserves_monthly_evaluation_risk_free_rate(
+    monkeypatch: pytest.MonkeyPatch, override_enabled: bool
+) -> None:
+    from trend_analysis import api
+
+    scenario = _scenario("two_layer")
+    scenario.monte_carlo.frequency = "D"
+    scenario.monte_carlo.n_paths = 1
+    base = _base_config()
+    base["metrics"].update(rf_rate_annual=0.05, rf_override_enabled=override_enabled)
+    runner = MonteCarloRunner(scenario, base_config=base, price_history=_daily_price_history())
+
+    original = api._run_analysis_with_diagnostics
+    evaluated_rates = []
+
+    def track_rates(returns, *args, **kwargs):
+        # Check real daily generator data and the rates reaching the monthly
+        # analysis pipeline, while still running that pipeline unmodified.
+        assert pd.to_datetime(returns["Date"]).diff().median() == pd.Timedelta(days=1)
+        evaluated_rates.append((kwargs["stats_cfg"].risk_free, kwargs["risk_free_override"]))
+        return original(returns, *args, **kwargs)
+
+    monkeypatch.setattr(api, "_run_analysis_with_diagnostics", track_rates)
+    result = runner.run(jobs=1)
+
+    assert result.metadata["simulation_frequency"] == "D"
+    assert result.metadata["simulation_periods"] == 252
+    assert not result.errors
+    assert evaluated_rates
+    monthly_rate = 1.05 ** (1 / 12) - 1
+    for ranking_rate, portfolio_override in evaluated_rates:
+        assert ranking_rate == pytest.approx(monthly_rate)
+        if override_enabled:
+            assert portfolio_override == pytest.approx(monthly_rate)
+        else:
+            assert portfolio_override is None
+
+
 def _scenario(mode: str) -> MonteCarloScenario:
     strategies = [
         StrategyVariant(name="StrategyA"),

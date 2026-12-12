@@ -657,9 +657,8 @@ def test_download_link_generation(monkeypatch: pytest.MonkeyPatch) -> None:
         entry for entry in stub.downloads if entry.get("mime") == "application/x-parquet"
     )
     parquet_data = parquet_entry.get("data")
-    assert hasattr(parquet_data, "getvalue")
-    parquet_bytes = parquet_data.getvalue()
-    assert parquet_bytes[:4] == b"PAR1"
+    assert isinstance(parquet_data, bytes)
+    assert parquet_data[:4] == b"PAR1"
 
     zip_entry = next(
         entry
@@ -668,10 +667,8 @@ def test_download_link_generation(monkeypatch: pytest.MonkeyPatch) -> None:
         and str(entry.get("label")) == "Download ZIP bundle"
     )
     zip_data = zip_entry.get("data")
-    assert hasattr(zip_data, "getvalue")
-    if hasattr(zip_data, "seek"):
-        zip_data.seek(0)
-    with zipfile.ZipFile(zip_data) as bundle:
+    assert isinstance(zip_data, bytes)
+    with zipfile.ZipFile(BytesIO(zip_data)) as bundle:
         assert set(bundle.namelist()) == {
             "README.txt",
             "summary.csv",
@@ -688,10 +685,8 @@ def test_download_link_generation(monkeypatch: pytest.MonkeyPatch) -> None:
         and str(entry.get("label")) == "Download charts bundle"
     )
     charts_zip_data = charts_zip_entry.get("data")
-    assert hasattr(charts_zip_data, "getvalue")
-    if hasattr(charts_zip_data, "seek"):
-        charts_zip_data.seek(0)
-    with zipfile.ZipFile(charts_zip_data) as charts_bundle:
+    assert isinstance(charts_zip_data, bytes)
+    with zipfile.ZipFile(BytesIO(charts_zip_data)) as charts_bundle:
         assert "README.txt" in charts_bundle.namelist()
         assert "standalone registry scenario" in charts_bundle.read("README.txt").decode()
 
@@ -992,3 +987,24 @@ def test_analysis_frame_respects_explicit_fund_selection(
 
     fund_cols = [c for c in frame.columns if c.startswith("Mgr_")]
     assert fund_cols == ["Mgr_01", "Mgr_02"]
+
+
+def test_result_download_urls_remain_stable_on_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, stub = _load_page(monkeypatch)
+    result = _sample_results()
+    original = page._build_download_payloads
+    built = []
+
+    def build(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        built.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(page, "_build_download_payloads", build)
+    page._render_results(result, fold_selection=None)
+    first_downloads = stub.downloads.copy()
+    stub.downloads.clear()
+    page._render_results(result, fold_selection=None)
+    assert stub.downloads == first_downloads
+    assert len(built) == 1
+    page._render_results(_sample_results(), fold_selection=None)
+    assert len(built) == 2
