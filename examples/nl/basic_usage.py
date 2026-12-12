@@ -29,7 +29,7 @@ def main() -> None:
 
     config = LLMProviderConfig(
         provider=provider,
-        model=os.environ.get("TREND_LLM_MODEL", "gpt-4o-mini"),
+        model=os.environ.get("TREND_LLM_MODEL", "gpt-5.4-mini"),
         api_key=_resolve_api_key(provider),
         base_url=os.environ.get("TREND_LLM_BASE_URL"),
         organization=os.environ.get("TREND_LLM_ORG"),
