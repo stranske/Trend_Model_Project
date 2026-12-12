@@ -8,7 +8,10 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from trend_analysis.monte_carlo.aggregator import aggregate_monte_carlo_results
+from trend_analysis.monte_carlo.aggregator import (
+    aggregate_monte_carlo_results,
+    build_quantiles_frame,
+)
 
 DEFAULT_QUANTILES: tuple[float, float] = (0.05, 0.5)
 
@@ -51,6 +54,29 @@ def _extract_results_frame(results: Any) -> pd.DataFrame:
     return pd.DataFrame()
 
 
+def _summary_quantiles_frame(
+    path_frame: pd.DataFrame,
+    quantiles_frame: pd.DataFrame,
+    *,
+    quantiles: Sequence[float],
+) -> tuple[pd.DataFrame, str, int | None]:
+    """Select per-fold or pooled quantiles for the dashboard summary."""
+
+    if path_frame.empty or quantiles_frame.empty:
+        return quantiles_frame, "fold", None
+
+    fold_ids = path_frame["fold_id"].dropna().unique().tolist() if "fold_id" in path_frame else []
+    if len(fold_ids) > 1:
+        pooled_path = path_frame.copy()
+        pooled_path["fold_id"] = pd.NA
+        pooled_quantiles = build_quantiles_frame(pooled_path, quantiles)
+        return pooled_quantiles, "pooled", None
+
+    scope = "fold" if fold_ids else "all"
+    fold_id = int(fold_ids[0]) if len(fold_ids) == 1 else None
+    return quantiles_frame, scope, fold_id
+
+
 def build_summary_table(
     results: Any,
     *,
@@ -58,7 +84,7 @@ def build_summary_table(
 ) -> pd.DataFrame:
     """Build a summary table with median and lower-tail metrics per strategy."""
 
-    columns = [
+    base_columns = [
         "Strategy",
         "Sharpe (median)",
         "Sharpe (5th)",
@@ -67,11 +93,19 @@ def build_summary_table(
         "Terminal Wealth",
     ]
     results_frame = _extract_results_frame(results)
+    track_folds = "fold_id" in results_frame.columns and results_frame["fold_id"].notna().any()
+    columns = (
+        [*base_columns, "Distribution scope", "fold_id"] if track_folds else list(base_columns)
+    )
     if results_frame.empty:
         return pd.DataFrame(columns=columns)
 
     aggregation = aggregate_monte_carlo_results(results_frame, quantiles=list(quantiles))
-    quantiles_frame = aggregation.quantiles_frame
+    quantiles_frame, distribution_scope, summary_fold_id = _summary_quantiles_frame(
+        aggregation.path_frame,
+        aggregation.quantiles_frame,
+        quantiles=quantiles,
+    )
     if quantiles_frame.empty:
         return pd.DataFrame(columns=columns)
 
@@ -90,11 +124,8 @@ def build_summary_table(
     max_dd_metric = _resolve_metric(metric_names, _MAX_DD_ALIASES)
     terminal_metric = _resolve_metric(metric_names, _TERMINAL_ALIASES)
 
-    grouped = (
-        frame.groupby(["strategy", "metric", "quantile"], dropna=False)["value"]
-        .mean()
-        .reset_index()
-    )
+    grouped = frame.groupby(["strategy", "metric", "quantile"], dropna=False)["value"].first()
+    grouped = grouped.reset_index()
 
     quantile_set = sorted(set(float(q) for q in quantiles))
     q05 = 0.05 if 0.05 in quantile_set else (quantile_set[0] if quantile_set else None)
@@ -115,16 +146,18 @@ def build_summary_table(
     strategies = sorted(set(grouped["strategy"].dropna().astype(str)))
     rows = []
     for strategy in strategies:
-        rows.append(
-            {
-                "Strategy": strategy,
-                "Sharpe (median)": sharpe_median.get(strategy),
-                "Sharpe (5th)": sharpe_5th.get(strategy),
-                "Max DD (median)": max_dd_median.get(strategy),
-                "Max DD (5th)": max_dd_5th.get(strategy),
-                "Terminal Wealth": terminal_median.get(strategy),
-            }
-        )
+        row = {
+            "Strategy": strategy,
+            "Sharpe (median)": sharpe_median.get(strategy),
+            "Sharpe (5th)": sharpe_5th.get(strategy),
+            "Max DD (median)": max_dd_median.get(strategy),
+            "Max DD (5th)": max_dd_5th.get(strategy),
+            "Terminal Wealth": terminal_median.get(strategy),
+        }
+        if track_folds:
+            row["Distribution scope"] = distribution_scope
+            row["fold_id"] = summary_fold_id
+        rows.append(row)
     return pd.DataFrame(rows, columns=columns)
 
 
