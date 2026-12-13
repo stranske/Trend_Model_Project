@@ -271,7 +271,7 @@ def test_resolve_llm_defaults_openai(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_llm_env(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-open")
     cfg = _resolve_llm_provider_config()
-    assert (cfg.provider, cfg.api_key, cfg.model) == ("openai", "sk-open", "gpt-4o-mini")
+    assert (cfg.provider, cfg.api_key, cfg.model) == ("openai", "sk-open", "gpt-5.4-mini")
 
 
 def test_resolve_llm_anthropic_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

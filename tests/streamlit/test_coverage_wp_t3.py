@@ -190,7 +190,7 @@ def test_chain_cache_signature_from_inputs_normalizes_before_hashing(
         "  anthropic ", "claude-3", " https://llm.example ", "org-1", 0.25
     ) == ("511487fc2eb12449edc2b4e02bf111dfbd97a2a96f2f132c4dc164ed1cf60545")
     assert page._chain_cache_signature_from_inputs("openai", "   ", None, "  ", 0.123456) == (
-        "47ba8325330ea2c93bc9512edb18930c1ea14789cc621c1fd4498c3e77159e2c"
+        "cdab361381067e7427a0579bc1eee95e3e01e292e882a2f7ddff5233b9411c72"
     )
 
 
@@ -948,7 +948,7 @@ def test_fallback_llm_provider_config_reads_the_environment_and_defaults(
 ) -> None:
     page, st = model_page
     assert page._fallback_llm_provider_config() == LLMProviderConfig(
-        provider="openai", model="gpt-4o-mini"
+        provider="openai", model="gpt-5.4-mini"
     )
 
     monkeypatch.setenv("TREND_LLM_PROVIDER", "OLLAMA")
@@ -981,7 +981,7 @@ def test_current_chain_settings_snapshot_falls_back_only_when_allowed(
 
     assert page._current_chain_settings_snapshot(temperature=0.3, allow_missing_api_key=True) == {
         "provider": "openai",
-        "model": "gpt-4o-mini",
+        "model": "gpt-5.4-mini",
         "base_url": None,
         "organization": None,
         "temperature": 0.3,
@@ -1075,7 +1075,7 @@ def test_llm_status_panel_in_browser_runtime_reports_endpoint_and_session_key(
 
     page._render_llm_status_panel()
 
-    assert st.info_messages == ["Active provider: OpenAI", "Active model: gpt-4o-mini"]
+    assert st.info_messages == ["Active provider: OpenAI", "Active model: gpt-5.4-mini"]
     assert st.captions == ["Browser endpoint: configured", "Session API key: present"]
     assert st.warning_messages == []
     assert st.write_calls == []
@@ -1093,7 +1093,7 @@ def test_llm_status_panel_warns_about_an_unknown_provider(model_page: ModelPage)
 
     page._render_llm_status_panel()
 
-    assert st.info_messages == ["Active provider: mystery", "Active model: gpt-4o-mini"]
+    assert st.info_messages == ["Active provider: mystery", "Active model: gpt-5.4-mini"]
     assert st.warning_messages == ["Unknown provider: mystery. Update your LLM settings."]
     assert st.write_calls == []
 
@@ -1120,7 +1120,7 @@ def test_sync_llm_selection_prefers_overrides_then_env_then_defaults(
         page._sync_llm_selection_from_overrides()
         return st.session_state["selected_provider"], st.session_state["selected_model"]
 
-    assert selection() == ("openai", "gpt-4o-mini")
+    assert selection() == ("openai", "gpt-5.4-mini")
 
     monkeypatch.setenv("TREND_LLM_PROVIDER", " OLLAMA ")
     monkeypatch.setenv("TREND_LLM_MODEL", " llama3 ")
@@ -2264,13 +2264,13 @@ def test_config_chat_contents_shows_the_last_preview_summary_and_cache_key(
     page._render_config_chat_contents({"lookback_periods": 6})
     assert st.captions[0] == intro
     assert len(st.captions) == 2
-    assert st.captions[1].startswith("Current cache key: openai:gpt-4o-mini@0.000 | Sig: ")
+    assert st.captions[1].startswith("Current cache key: openai:gpt-5.4-mini@0.000 | Sig: ")
 
     st.captions.clear()
     st.session_state["config_chat_last_preview_summary"] = summary
     page._render_config_chat_contents({"lookback_periods": 6})
     assert st.captions[:2] == [intro, summary]
-    assert st.captions[2].startswith("Current cache key: openai:gpt-4o-mini@0.000 | Sig: ")
+    assert st.captions[2].startswith("Current cache key: openai:gpt-5.4-mini@0.000 | Sig: ")
 
 
 def test_config_chat_contents_reports_an_unavailable_cache_key(

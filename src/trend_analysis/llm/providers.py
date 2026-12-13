@@ -16,7 +16,7 @@ class LLMProviderConfig:
     """Configuration for selecting and instantiating an LLM provider."""
 
     provider: Literal["openai", "anthropic", "ollama"]
-    model: str = "gpt-4o-mini"
+    model: str = "gpt-5.4-mini"
     api_key: str | None = field(default=None, repr=False)
     base_url: str | None = None
     organization: str | None = None

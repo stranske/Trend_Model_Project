@@ -122,7 +122,7 @@ def _create_llm_from_env(
     base_url: str | None = None,
 ) -> Any:
     provider_name = _normalize_provider(provider or os.environ.get("TREND_LLM_PROVIDER"))
-    model_name = model or entry.model_name or os.environ.get("TREND_LLM_MODEL", "gpt-4o-mini")
+    model_name = model or entry.model_name or os.environ.get("TREND_LLM_MODEL", "gpt-5.4-mini")
     config = LLMProviderConfig(
         provider=provider_name,
         model=model_name,

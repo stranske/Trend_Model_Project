@@ -26,7 +26,7 @@ def build_provider_configs() -> list[LLMProviderConfig]:
     return [
         LLMProviderConfig(
             provider="openai",
-            model=os.environ.get("TREND_OPENAI_MODEL", "gpt-4o-mini"),
+            model=os.environ.get("TREND_OPENAI_MODEL", "gpt-5.4-mini"),
             api_key=os.environ.get("OPENAI_API_KEY"),
         ),
         LLMProviderConfig(
@@ -90,7 +90,7 @@ def demo_patch_retry_workflow(logger: logging.Logger) -> None:
 
     scenarios = [
         (
-            LLMProviderConfig(provider="openai", model="gpt-4o-mini"),
+            LLMProviderConfig(provider="openai", model="gpt-5.4-mini"),
             [
                 json.dumps(
                     {
