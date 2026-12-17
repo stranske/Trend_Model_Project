@@ -82,7 +82,7 @@ execnet==2.1.2
     # via pytest-xdist
 executing==2.2.1
     # via stack-data
-fastapi==0.165.2
+fastapi==0.168.0
     # via trend-model (pyproject.toml)
 fastjsonschema==2.21.2
     # via nbformat
@@ -233,7 +233,7 @@ markupsafe==3.0.3
     # via jinja2
 marshmallow==3.26.2
     # via dataclasses-json
-matplotlib==3.11.0
+matplotlib==3.11.2
     # via trend-model (pyproject.toml)
 matplotlib-inline==0.2.1
     # via ipython
@@ -536,7 +536,7 @@ uuid-utils==0.14.1
     # via
     #   langchain-core
     #   langsmith
-uvicorn==0.55.0
+uvicorn==0.57.0
     # via
     #   trend-model (pyproject.toml)
     #   streamlit
@@ -558,7 +558,7 @@ websockets==15.0.1
     #   uvicorn
 widgetsnbextension==4.0.16
     # via ipywidgets
-xlsxwriter==3.3.5
+xlsxwriter==3.3.6
     # via trend-model (pyproject.toml)
 xxhash==3.6.0
     # via
