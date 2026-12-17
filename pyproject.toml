@@ -41,7 +41,7 @@ dependencies = [
     "ipywidgets==8.1.9",
     "joblib==1.6.0",
     "jsonschema>=4.26.0,<4.27.0",
-    "matplotlib==3.11.0",
+    "matplotlib==3.11.2",
     "numpy==2.5.0",
     "openpyxl==3.1.5",
     "pandas==3.0.3",
@@ -52,7 +52,7 @@ dependencies = [
     "pydantic==2.14.4",
     "requests==2.34.2",
     "scipy==1.18.0",
-    "xlsxwriter==3.3.5",
+    "xlsxwriter==3.3.6",
 ]
 
 [project.urls]
@@ -86,8 +86,8 @@ trend_analysis = ["preset_data/*.yml", "preset_data/monte_carlo/*.yml"]
 app = [
     "streamlit==1.68.0",
     "streamlit-sortables==0.3.1",
-    "fastapi==0.165.2",
-    "uvicorn[standard]==0.55.0",
+    "fastapi==0.168.0",
+    "uvicorn[standard]==0.57.0",
     "httpx==0.29.0",
 ]
 llm = [
@@ -123,7 +123,7 @@ dev = [
     "pytest-xdist==3.8.0",
     "packaging==26.4",
     "streamlit==1.68.0",
-    "fastapi==0.165.2",
+    "fastapi==0.168.0",
     "types-PyYAML==6.0.12.20261206",
     "types-requests==2.33.0.20261030",
     "httpx==0.29.0",
