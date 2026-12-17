@@ -11,9 +11,11 @@ import json
 import os
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 from tests import _xdist_loadgroup_compat
 
@@ -22,6 +24,15 @@ pytest.importorskip("xdist")
 ROOT = Path(__file__).resolve().parents[1]
 
 _PYTEST_MINOR = pytest.version_tuple[:2]
+_XDIST_VERSION = Version(metadata.version("pytest-xdist")).release[:2]
+
+# pytest-xdist < 3.9 implements loadgroup by rewriting ``item._nodeid``; pytest >= 9.2 ignores
+# that, so the shim in ``tests/_xdist_loadgroup_compat.py`` must restore the ``@group`` suffix.
+_LEGACY_XDIST_NODEID = _XDIST_VERSION < (3, 9)
+_PYTEST92_NODEID_BUG = _PYTEST_MINOR >= (9, 2) and _LEGACY_XDIST_NODEID
+# pytest-xdist >= 3.9 sends group names separately and leaves pytest's node ids untouched, so
+# grouping works without the shim and ids never carry an ``@group`` suffix.
+_NATIVE_XDIST_GROUPS = not _LEGACY_XDIST_NODEID
 
 _GROUPED_TESTS = """
 import os
@@ -131,11 +142,14 @@ def _assert_serial_probe_one_worker_and_optional_suffix(probe_dir: Path) -> None
     payloads = [json.loads(p.read_text(encoding="utf-8")) for p in records]
     workers = {d["worker"] for d in payloads}
     assert len(workers) == 1, f"serial tests split across workers: {sorted(workers)}"
-    # pytest 9.2+ structured ids make the loadgroup ``@group`` suffix easy to assert; 9.1 may differ.
-    if _PYTEST_MINOR >= (9, 2):
-        for d in payloads:
-            nid = d["nodeid"]
+    # The ``@group`` suffix only exists where xdist rewrites node ids (xdist < 3.9) and pytest 9.2+
+    # needs the shim to honour it; pytest 9.1 may differ, and xdist >= 3.9 never adds a suffix.
+    for d in payloads:
+        nid = d["nodeid"]
+        if _PYTEST92_NODEID_BUG:
             assert "@serial" in nid, f"missing @serial suffix in nodeid: {nid!r}"
+        elif _NATIVE_XDIST_GROUPS:
+            assert "@serial" not in nid, f"unexpected @serial suffix in nodeid: {nid!r}"
 
 
 def test_repo_conftest_serial_mark_loadgroup_one_worker(tmp_path: Path) -> None:
@@ -171,11 +185,8 @@ def test_repo_conftest_serial_mark_loadgroup_one_worker(tmp_path: Path) -> None:
     _assert_serial_probe_one_worker_and_optional_suffix(probe_dir)
 
 
-@pytest.mark.skipif(
-    _PYTEST_MINOR < (9, 2), reason="late ordering regression is specific to pytest >= 9.2"
-)
-def test_late_serial_group_assignment_splits_workers(tmp_path: Path) -> None:
-    """If ``xdist_group`` is applied only at trylast, loadgroup can split serial tests on pytest 9.2+."""
+def _late_serial_workers(tmp_path: Path) -> set[str]:
+    """Run serial tests whose ``xdist_group`` is applied only at trylast; return their workers."""
 
     project = tmp_path / "iso"
     project.mkdir()
@@ -217,7 +228,17 @@ def test_late_serial_group_assignment_splits_workers(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     records = sorted(probe_dir.glob("*.json"))
     assert len(records) == 2
-    workers = {json.loads(p.read_text(encoding="utf-8"))["worker"] for p in records}
+    return {json.loads(p.read_text(encoding="utf-8"))["worker"] for p in records}
+
+
+@pytest.mark.skipif(
+    not _PYTEST92_NODEID_BUG,
+    reason="late ordering regression needs pytest >= 9.2 with pytest-xdist < 3.9",
+)
+def test_late_serial_group_assignment_splits_workers(tmp_path: Path) -> None:
+    """If ``xdist_group`` is applied only at trylast, xdist < 3.9 splits serial tests on pytest 9.2+."""
+
+    workers = _late_serial_workers(tmp_path)
     assert len(workers) == 2, (
         "expected late serial-group assignment to split serial tests across workers on pytest 9.2+; "
         f"got workers={sorted(workers)}"
@@ -225,10 +246,19 @@ def test_late_serial_group_assignment_splits_workers(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    _PYTEST_MINOR < (9, 2), reason="restoration regression is specific to pytest >= 9.2"
+    not _NATIVE_XDIST_GROUPS, reason="native group names ship with pytest-xdist >= 3.9"
 )
-def test_restore_group_suffixes_required_under_pytest92_without_compat(tmp_path: Path) -> None:
-    """Without restoration, grouped nodeids lack ``@serial`` and serial tests can split."""
+def test_late_serial_group_assignment_keeps_one_worker_on_native_xdist(tmp_path: Path) -> None:
+    """xdist >= 3.9 reads ``xdist_group`` after collection, so late assignment still groups."""
+
+    workers = _late_serial_workers(tmp_path)
+    assert (
+        len(workers) == 1
+    ), f"serial tests split across workers on native xdist: {sorted(workers)}"
+
+
+def _serial_probe_workers_without_compat(tmp_path: Path) -> set[str]:
+    """Run the repo serial probe with the compat shim disabled; return the workers used."""
 
     probe_dir = tmp_path / "serial_probe"
     env = dict(os.environ)
@@ -260,11 +290,33 @@ def test_restore_group_suffixes_required_under_pytest92_without_compat(tmp_path:
     assert result.returncode == 0, result.stdout + result.stderr
     records = sorted(probe_dir.glob("*.json"))
     assert len(records) == 2
-    workers = {json.loads(p.read_text(encoding="utf-8"))["worker"] for p in records}
+    return {json.loads(p.read_text(encoding="utf-8"))["worker"] for p in records}
+
+
+@pytest.mark.skipif(
+    not _PYTEST92_NODEID_BUG,
+    reason="restoration regression needs pytest >= 9.2 with pytest-xdist < 3.9",
+)
+def test_restore_group_suffixes_required_under_pytest92_without_compat(tmp_path: Path) -> None:
+    """Without restoration, grouped nodeids lack ``@serial`` and serial tests can split."""
+
+    workers = _serial_probe_workers_without_compat(tmp_path)
     assert len(workers) == 2, (
         "expected serial group to be ineffective without restoration on pytest 9.2+; "
         f"got single worker: {workers}"
     )
+
+
+@pytest.mark.skipif(
+    not _NATIVE_XDIST_GROUPS, reason="native group names ship with pytest-xdist >= 3.9"
+)
+def test_serial_group_needs_no_restoration_on_native_xdist(tmp_path: Path) -> None:
+    """xdist >= 3.9 groups serial tests itself, so the shim is a no-op when disabled."""
+
+    workers = _serial_probe_workers_without_compat(tmp_path)
+    assert (
+        len(workers) == 1
+    ), f"serial tests split across workers on native xdist: {sorted(workers)}"
 
 
 def test_collect_serial_probe_lists_serial_marker() -> None:

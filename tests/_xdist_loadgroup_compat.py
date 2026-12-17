@@ -10,7 +10,8 @@ test) are spread across workers.  Tests that share repository state, such as
 This hook runs after xdist's and copies the stranded suffix into ``_id``.  It
 is a no-op wherever ``nodeid`` already reflects ``_nodeid`` (pytest <= 9.1, or
 a future xdist that sets the id itself), so it can be deleted once xdist
-supports the structured node id.
+supports the structured node id.  pytest-xdist 3.9.0 does exactly that (it sends
+group names separately and never rewrites ``_nodeid``), so the shim is inert there.
 """
 
 from __future__ import annotations
