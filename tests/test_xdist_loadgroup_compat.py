@@ -142,14 +142,16 @@ def _assert_serial_probe_one_worker_and_optional_suffix(probe_dir: Path) -> None
     payloads = [json.loads(p.read_text(encoding="utf-8")) for p in records]
     workers = {d["worker"] for d in payloads}
     assert len(workers) == 1, f"serial tests split across workers: {sorted(workers)}"
+    assert workers <= {"gw0", "gw1"}, f"serial probes did not run on an xdist worker: {workers}"
     # The ``@group`` suffix only exists where xdist rewrites node ids (xdist < 3.9) and pytest 9.2+
     # needs the shim to honour it; pytest 9.1 may differ, and xdist >= 3.9 never adds a suffix.
-    for d in payloads:
-        nid = d["nodeid"]
+    for record, payload in zip(records, payloads, strict=True):
+        nid = payload["nodeid"]
         if _PYTEST92_NODEID_BUG:
             assert "@serial" in nid, f"missing @serial suffix in nodeid: {nid!r}"
         elif _NATIVE_XDIST_GROUPS:
-            assert "@serial" not in nid, f"unexpected @serial suffix in nodeid: {nid!r}"
+            expected = f"tests/serial_xdist_probe.py::{record.stem}"
+            assert nid == expected, f"native xdist changed nodeid: {nid!r} != {expected!r}"
 
 
 def test_repo_conftest_serial_mark_loadgroup_one_worker(tmp_path: Path) -> None:
