@@ -112,3 +112,15 @@ def build_manifest(
         priority_params=list(catalog.get("priority_params", []) or []),
         read_keys=set(read_keys or set()),
     )
+
+
+def scenario_dispositions(catalog: Mapping[str, Any]) -> list[str]:
+    """Per-scenario enforcement disposition lines for the coverage report."""
+    lines = ["", "## Scenario dispositions", ""]
+    for scen in catalog.get("scenarios", []) or []:
+        mode = scen.get("evaluation") or "default (config-selected)"
+        status = "enforced" if scen.get("enforce") else "report-only"
+        lines.append(
+            f"- `{scen['id']}`: {status}, direction={scen.get('direction')}, evaluation={mode}"
+        )
+    return lines

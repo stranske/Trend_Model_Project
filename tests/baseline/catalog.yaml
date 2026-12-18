@@ -113,12 +113,19 @@ scenarios:
     tier: 1
     param: portfolio.max_turnover
     description: A tighter turnover cap should reduce realized turnover.
+    # Single-period evaluation with explicit prior holdings: without prior
+    # holdings the single-period cap in risk._enforce_turnover_cap is inert
+    # (turnover is just sum|target|), and demo.yml's multi_period block would
+    # otherwise route to the multi-period engine. Prior holding Mgr_01=1.0 is
+    # disjoint from the selected equal-weight target, so unconstrained
+    # turnover is ~1.0 and the 0.10 cap binds (measured 1.0 -> 0.10).
+    evaluation: single_period
     base: {}
     control: {portfolio.max_turnover: 1.0}
     vary: {portfolio.max_turnover: 0.10}
     metric: max_turnover
-    direction: decrease_or_equal
-    enforce: false
+    direction: decrease
+    enforce: true
 
 toggles:
   - id: vol_adjust_toggle

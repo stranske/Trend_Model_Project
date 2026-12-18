@@ -174,11 +174,18 @@ def _selected_fund_count(
 # --------------------------------------------------------------------------- #
 # Run
 # --------------------------------------------------------------------------- #
+# Prior-holdings fixture for the single-period turnover-cap scenario: a
+# concentrated prior position disjoint from the demo target weights, so the
+# unconstrained single-period turnover (~1.0) exceeds the tight cap (0.10).
+TURNOVER_PRIOR_HOLDINGS: dict[str, float] = {"Mgr_01": 1.0}
+
+
 def run_scenario(
     config_path: str | Path = "config/demo.yml",
     patch: Mapping[str, Any] | None = None,
     *,
     track_reads: bool = True,
+    evaluation: str | None = None,
 ) -> ScenarioOutput:
     """Load a config, apply a patch, run the pipeline, and normalize the output.
 
@@ -193,6 +200,14 @@ def run_scenario(
     cfg_path = (REPO_ROOT / config_path).resolve()
     cfg = load(str(cfg_path))
     apply_patch(cfg, patch)
+    if evaluation == "single_period":
+        # Force api.run_simulation's single-period path (it delegates to the
+        # multi-period engine whenever config.multi_period is a dict), and
+        # supply the prior-holdings fixture the turnover cap needs to bind.
+        cfg.multi_period = None
+        portfolio = cfg.portfolio if isinstance(cfg.portfolio, dict) else {}
+        portfolio.setdefault("previous_weights", dict(TURNOVER_PRIOR_HOLDINGS))
+        cfg.portfolio = portfolio
 
     csv_path = _resolve_csv_path(cfg, cfg_path)
     df = load_csv(str(csv_path), errors="raise")

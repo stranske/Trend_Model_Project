@@ -21,7 +21,7 @@ _SCEN_IDS = [s["id"] for s in _SCENARIOS]
 
 
 def _metric(scen, patch):
-    out = run_scenario("config/demo.yml", patch)
+    out = run_scenario("config/demo.yml", patch, evaluation=scen.get("evaluation"))
     if (
         scen.get("metric") == "num_selected"
         and scen.get("param") == "portfolio.rank.n"
