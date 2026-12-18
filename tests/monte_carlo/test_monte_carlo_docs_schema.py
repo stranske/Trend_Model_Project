@@ -313,3 +313,34 @@ def test_complete_published_scenario_reaches_actual_model_strategy_and_cost_cons
     assert scenario.folds == payload["scenario"]["folds"]
     assert runner._resolve_folds(history) == []
     assert scenario.outputs == payload["outputs"]
+
+
+def test_published_example_scenario_runs_all_three_folds_on_demo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    import numpy as np
+
+    from trend_analysis.monte_carlo.history import load_price_history
+    from trend_analysis.monte_carlo.registry import load_scenario_from_path
+    from trend_analysis.monte_carlo.results import count_failed_evaluations
+    from trend_analysis.monte_carlo.runner import MonteCarloRunner
+    from trend_analysis.monte_carlo.scenario import MonteCarloSettings
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    root = Path(__file__).resolve().parents[2]
+    scenario = load_scenario_from_path(root / "config/scenarios/example_scenario.yml")
+    assert scenario.base_config == root / "config/defaults.yml"
+    assert isinstance(scenario.monte_carlo, MonteCarloSettings)
+    scenario.monte_carlo = replace(scenario.monte_carlo, n_paths=1, jobs=1)
+    history = load_price_history(root / "demo/demo_returns.csv")
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    runner = MonteCarloRunner(scenario, price_history=history)
+    results = runner.run()
+
+    assert runner.base_config["data"]["risk_free_column"] == "RF"
+    assert not results.errors
+    assert count_failed_evaluations(results) == 0
+    assert sorted(results.results_frame["fold_id"]) == [1, 2, 3]
+    assert np.isfinite(results.results_frame["cagr"]).all()
