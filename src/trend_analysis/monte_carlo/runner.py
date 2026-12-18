@@ -1842,6 +1842,11 @@ class MonteCarloRunner:
                 turnover_value = scalar_turnover
             risk_diag = details.get("risk_diagnostics")
             if isinstance(risk_diag, Mapping):
+                diag_turnover = risk_diag.get("turnover")
+                if isinstance(diag_turnover, pd.Series) and len(diag_turnover) > 0:
+                    if out_index is None:
+                        return diag_turnover
+                    return diag_turnover.reindex(out_index).fillna(0.0)
                 diag_value = _finite_scalar_turnover(risk_diag.get("turnover_value"))
                 if diag_value is not None:
                     turnover_value = diag_value
