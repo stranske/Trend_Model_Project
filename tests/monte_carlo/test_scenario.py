@@ -12,6 +12,7 @@ from trend_analysis.monte_carlo import (
     MonteCarloSettings,
     load_scenario,
 )
+from trend_analysis.monte_carlo.registry import load_scenario_from_path
 from trend_analysis.monte_carlo.strategy import StrategyVariant
 
 
@@ -19,11 +20,7 @@ def _load_example_payload() -> dict:
     root = Path(__file__).resolve().parents[2]
     scenario_path = root / "config" / "scenarios" / "example_scenario.yml"
 
-    payload = yaml.safe_load(scenario_path.read_text())
-    if "scenario" in payload:
-        scenario_meta = payload.pop("scenario")
-        payload = {**scenario_meta, **payload}
-    return payload
+    return yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
 
 
 def _extract_complete_schema_payload() -> dict:
@@ -407,20 +404,26 @@ def test_example_scenario_file_loads_and_validates() -> None:
     assert isinstance(scenario.outputs.get("directory"), str)
 
 
-def test_example_scenario_file_invalid_monte_carlo_raises_clear_error() -> None:
+def test_example_scenario_file_invalid_monte_carlo_raises_clear_error(tmp_path: Path) -> None:
     payload = _load_example_payload()
     payload["monte_carlo"]["n_paths"] = 0
+    pack = payload["strategy_set"]["curated_pack"]
+    payload["strategy_set"]["curated_pack"] = f"config/scenarios/{pack}"
+    scenario_path = tmp_path / "example_scenario.yml"
+    scenario_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="monte_carlo.n_paths must be >= 1"):
-        MonteCarloScenario(**payload)
+    with pytest.raises(ValueError, match=r"monte_carlo\.n_paths must be >= 1"):
+        load_scenario_from_path(scenario_path)
 
 
-def test_example_scenario_file_missing_base_config_raises_clear_error() -> None:
+def test_example_scenario_file_missing_base_config_raises_clear_error(tmp_path: Path) -> None:
     payload = _load_example_payload()
-    payload.pop("base_config", None)
+    del payload["base_config"]
+    scenario_path = tmp_path / "example_scenario.yml"
+    scenario_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="base_config is required"):
-        MonteCarloScenario(**payload)
+    with pytest.raises(ValueError, match="Scenario config must define base_config"):
+        load_scenario_from_path(scenario_path)
 
 
 def test_monte_carlo_settings_missing_required_fields_raise_clear_errors() -> None:

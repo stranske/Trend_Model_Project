@@ -80,7 +80,11 @@ include = [
 exclude = ["Old*", "retired*", "**/Old*", "**/retired*"]
 
 [tool.setuptools.package-data]
-trend_analysis = ["preset_data/*.yml", "preset_data/monte_carlo/*.yml"]
+trend_analysis = [
+    "preset_data/*.yml",
+    "preset_data/monte_carlo/*.yml",
+    "preset_data/monte_carlo/strategies/hf_macro_curated.yml",
+]
 
 [project.optional-dependencies]
 app = [

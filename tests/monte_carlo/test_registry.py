@@ -463,6 +463,19 @@ def test_load_scenario_credit_liquidity_projection() -> None:
     assert scenario.outputs["directory"] == "outputs/monte_carlo/hf_credit_liquidity_7y"
 
 
+@pytest.mark.parametrize("name", ["hf_macro_20y", "hf_credit_liquidity_7y", "credit_stress_15y"])
+def test_scenario_demo_risk_free_source_and_package_parity(name: str) -> None:
+    source_index = proj_path("config", "scenarios", "monte_carlo", "index.yml")
+    package_index = proj_path("src", "trend_analysis", "preset_data", "monte_carlo", "index.yml")
+    source = load_scenario(name, registry_path=source_index)
+    packaged = load_scenario(name, registry_path=package_index)
+
+    assert source.raw is not None
+    assert source.raw["data"]["risk_free_column"] == "RF"
+    assert packaged.raw == source.raw
+    assert packaged.strategy_set == source.strategy_set
+
+
 def test_load_scenario_includes_optional_sections() -> None:
     scenario = load_scenario("example_scenario")
     assert scenario.return_model is not None

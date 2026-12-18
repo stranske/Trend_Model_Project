@@ -17,6 +17,7 @@ from trend.mc.commands import is_valid_tqdm_instance, write_mc_manifest
 from trend_analysis.api import RunResult
 from trend_analysis.monte_carlo.results import MonteCarloResults
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
+from trend_analysis.perf.rolling_cache import get_cache
 
 
 def _write_scenario(path: Path, *, name: str = "mc_test", extra: str = "") -> None:
@@ -2264,6 +2265,82 @@ def test_documented_hf_equity_mc_dry_run_command_validates(
     assert "Scenario 'hf_equity_ls_10y' validated. Dry run complete." in captured.out
     assert not (optional_out / "manifest.json").exists()
     assert list(optional_out.iterdir()) == []
+
+
+def _run_bounded_mc_demo(scenario_path: Path, data_path: Path, output_dir: Path) -> int:
+    return cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "preset_dir",
+    [
+        pytest.param("config/scenarios/monte_carlo", id="source"),
+        pytest.param("src/trend_analysis/preset_data/monte_carlo", id="packaged"),
+    ],
+)
+@pytest.mark.parametrize("name", ["hf_macro_20y", "hf_credit_liquidity_7y", "credit_stress_15y"])
+def test_mc_preset_demo_risk_free_readiness(
+    name: str,
+    preset_dir: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    scenario_path = root / preset_dir / f"{name}.yml"
+    output_dir = tmp_path / "bundle"
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    rc = _run_bounded_mc_demo(scenario_path, root / "demo/demo_returns.csv", output_dir)
+    captured = capsys.readouterr()
+    assert rc == 0, captured.err
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["scenario"] == name
+    assert manifest["results"]["errors"] == 0, captured.err
+    assert manifest["results"]["failed_evaluations"] == 0, captured.err
+    results = pd.read_csv(output_dir / "results.csv")
+    assert not results.empty
+    assert np.isfinite(results["cagr"]).all()
+    assert not pd.read_parquet(output_dir / "nav_paths.parquet").empty
+    assert manifest["effective_config_sections"]["data"]["risk_free_column"] == "RF"
+
+
+def test_mc_demo_reports_missing_configured_risk_free_column(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    demo_without_rf = tmp_path / "demo_without_rf.csv"
+    demo = pd.read_csv(root / "demo/demo_returns.csv")
+    demo.drop(columns="RF").to_csv(demo_without_rf, index=False)
+    scenario_path = root / "config/scenarios/monte_carlo/hf_macro_20y.yml"
+    output_dir = tmp_path / "bundle"
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+
+    _run_bounded_mc_demo(scenario_path, demo_without_rf, output_dir)
+
+    assert "Configured risk-free column 'RF' was not found in the dataset" in caplog.text
+    assert "1 strategy evaluation(s) produced no result" in capsys.readouterr().err
 
 
 def test_mc_run_without_data_or_csv_path_raises_value_error(
