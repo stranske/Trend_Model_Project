@@ -63,6 +63,24 @@ def test_build_results_frame_empty_has_base_columns() -> None:
     assert frame.empty
 
 
+def test_build_results_frame_metric_columns_ignore_evaluation_order() -> None:
+    shared = {
+        "path_id": 0,
+        "strategy_name": "StrategyA",
+        "metric_source": "unit_test",
+        "path_hash": "hash-order",
+        "seed": 1,
+    }
+    first = StrategyEvaluation(fold_id=None, metrics={"alpha": 1.0, "zeta": 3.0}, **shared)
+    second = StrategyEvaluation(fold_id=None, metrics={"beta": 2.0}, **shared)
+
+    forward = build_results_frame([first, second])
+    reversed_order = build_results_frame([second, first])
+
+    assert list(forward.columns) == list(reversed_order.columns)
+    assert list(forward.columns[: len(RESULT_BASE_COLUMNS)]) == list(RESULT_BASE_COLUMNS)
+
+
 def test_build_results_frame_missing_fold_id_keeps_column() -> None:
     evaluation = StrategyEvaluation(
         fold_id=None,

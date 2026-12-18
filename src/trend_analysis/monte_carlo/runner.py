@@ -130,6 +130,17 @@ def _coerce_turnover_guard(value: Any) -> float:
         ) from exc
 
 
+def _finite_scalar_turnover(value: Any) -> float | None:
+    """Return a finite turnover scalar or None when unavailable or non-finite."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        coerced = float(value)
+        if np.isfinite(coerced):
+            return coerced
+    return None
+
+
 def _is_distribution_mapping(value: Mapping[str, Any]) -> bool:
     dist = value.get("dist")
     return isinstance(dist, str) and bool(dist.strip())
@@ -1818,7 +1829,7 @@ class MonteCarloRunner:
             if out_index is None:
                 return turnover_attr
             return turnover_attr.reindex(out_index).fillna(0.0)
-        turnover_value = turnover_attr if isinstance(turnover_attr, (float, int)) else None
+        turnover_value = _finite_scalar_turnover(turnover_attr)
         details = getattr(run_result, "details", None)
         if isinstance(details, Mapping):
             turnover = details.get("turnover")
@@ -1826,24 +1837,28 @@ class MonteCarloRunner:
                 if out_index is None:
                     return turnover
                 return turnover.reindex(out_index).fillna(0.0)
-            if isinstance(turnover, (float, int)):
-                turnover_value = float(turnover)
+            scalar_turnover = _finite_scalar_turnover(turnover)
+            if scalar_turnover is not None:
+                turnover_value = scalar_turnover
             risk_diag = details.get("risk_diagnostics")
             if isinstance(risk_diag, Mapping):
-                diag_value = risk_diag.get("turnover_value")
-                if isinstance(diag_value, (float, int)):
-                    turnover_value = float(diag_value)
-        if isinstance(turnover_value, (float, int)):
+                diag_value = _finite_scalar_turnover(risk_diag.get("turnover_value"))
+                if diag_value is not None:
+                    turnover_value = diag_value
+        if turnover_value is not None:
             if out_index is None:
-                return float(turnover_value)
-            return self._sparse_opening_turnover(float(turnover_value), out_index)
+                return turnover_value
+            return self._sparse_opening_turnover(turnover_value, out_index)
         return None
 
     @staticmethod
     def _sparse_opening_turnover(value: float, out_index: pd.Index) -> pd.Series:
+        if isinstance(value, bool) or not np.isfinite(float(value)):
+            raise ValueError("turnover scalar must be a finite numeric value")
+        coerced = float(value)
         series = pd.Series(0.0, index=out_index, name="turnover")
         if len(out_index) > 0:
-            series.iloc[0] = float(value)
+            series.iloc[0] = coerced
         return series
 
     def _resolve_nav_return_series(
@@ -2129,8 +2144,10 @@ class MonteCarloRunner:
             return turnover.reindex(out_index).fillna(0.0)
         if out_index is None:
             return None
-        value = cast(SupportsFloat, turnover)
-        return MonteCarloRunner._sparse_opening_turnover(float(value), out_index)
+        scalar = _finite_scalar_turnover(turnover)
+        if scalar is None:
+            return None
+        return MonteCarloRunner._sparse_opening_turnover(scalar, out_index)
 
     def _parse_turnover_cap_config(
         self,
