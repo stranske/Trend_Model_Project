@@ -90,6 +90,14 @@ The PR is complete when ALL of these are satisfied:
 - [x] The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
 - [x] Temporarily re-bill the opening turnover on subsequent observations and capture the named regression failure. Restore the one-debit behavior and rerun.
 
+### Recently Attempted Tasks
+Avoid repeating these unless a task needs explicit follow-up:
+
+- _(none — all PR tasks verified this round.)_
+
+### Suggested Next Task
+- _(PR tasks complete; ready for review/merge.)_
+
 ### Source Context
 _For additional background, check these linked issues/PRs:_
 
