@@ -985,6 +985,31 @@ def test_resolve_turnover_series_aligns_sparse_opening_turnover() -> None:
     assert out.tolist() == pytest.approx([0.2, 0.0, 0.0])
 
 
+def test_resolve_turnover_series_aligns_portfolio_dated_turnover() -> None:
+    """Single-period portfolio exports turnover on the first return date only."""
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=3, freq="ME")
+    first_date = idx[0]
+    dated = pd.Series(
+        [0.35],
+        index=pd.Index([first_date], name="rebalance"),
+        name="turnover",
+    )
+    run_result = SimpleNamespace(
+        turnover=None,
+        details={
+            "turnover": dated,
+            "risk_diagnostics": {
+                "turnover": dated,
+                "turnover_value": 0.35,
+            },
+        },
+    )
+    out = runner._resolve_turnover_series(run_result, idx)
+    assert isinstance(out, pd.Series)
+    assert out.tolist() == pytest.approx([0.35, 0.0, 0.0])
+
+
 def test_resolve_turnover_cap_series_delegates() -> None:
     runner = _runner()
     idx = pd.date_range("2024-01-31", periods=2, freq="ME")
