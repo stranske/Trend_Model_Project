@@ -2376,6 +2376,15 @@ def test_single_period_scenario_costs_preserve_gross_and_debit_opening_once() ->
     assert debits.iloc[0] > 0.0
     pdt.assert_series_equal(net, gross - debits)
     pdt.assert_series_equal(net[debits == 0.0], gross[debits == 0.0])
+    assert evaluation.turnover is not None
+    pdt.assert_series_equal(
+        evaluation.turnover.reindex(turnover.index).astype(float),
+        turnover,
+        check_freq=False,
+    )
+    expected_nav = (1.0 + net).cumprod()
+    expected_nav = expected_nav / expected_nav.iloc[0]
+    pdt.assert_series_equal(evaluation.nav_series, expected_nav.rename("NAV"), check_freq=False)
 
 
 def test_build_diagnostics_frame_uses_evaluation_turnover_with_scalar_binding() -> None:

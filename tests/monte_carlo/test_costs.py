@@ -1158,6 +1158,32 @@ def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
         assert debits.sum() == pytest.approx(evaluation.metrics["total_cost_drag"])
 
 
+def test_single_period_opening_turnover_named_regression_fails_when_rebilled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: rebilling opening turnover on every OOS date must fail."""
+
+    original_resolve = MonteCarloRunner._resolve_turnover_series
+
+    def _rebilling_turnover(self, run_result: Any, out_index: pd.Index | None):
+        turnover = original_resolve(self, run_result, out_index)
+        if isinstance(turnover, pd.Series) and out_index is not None and len(out_index) > 1:
+            opening = float(turnover.fillna(0.0).max())
+            if opening > 0.0:
+                return pd.Series(opening, index=out_index, name="turnover")
+        return turnover
+
+    monkeypatch.setattr(MonteCarloRunner, "_resolve_turnover_series", _rebilling_turnover)
+    result = _real_net_cost_run(100.0, custom_weights=True)
+    with pytest.raises(AssertionError):
+        for evaluation in result.evaluations:
+            costs = evaluation.diagnostic["costs"]
+            turnover = costs["turnover"].astype(float)
+            assert (turnover.iloc[1:] == 0.0).all()
+            debits = costs["transaction_costs"].astype(float)
+            assert (debits.iloc[1:] == 0.0).all()
+
+
 @pytest.mark.parametrize("multi_period", [False, True])
 def test_net_nav_preserves_actual_weighted_returns_between_rebalances(monkeypatch, multi_period):
     actual_runs = []
