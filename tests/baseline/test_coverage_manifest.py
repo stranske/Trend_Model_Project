@@ -34,9 +34,28 @@ def test_priority_params_are_covered():
     )
 
 
+def test_scenario_dispositions():
+    """Turnover cap is enforced via single-period evaluation; the scenarios
+    without a sensitive fixture (vol target, long-only) stay report-only."""
+    catalog = load_catalog()
+    by_id = {s["id"]: s for s in catalog["scenarios"]}
+    turnover = by_id["turnover_cap_down"]
+    assert turnover["enforce"] is True
+    assert turnover["direction"] == "decrease"
+    assert turnover["evaluation"] == "single_period"
+    from .harness import TURNOVER_PRIOR_HOLDINGS
+
+    assert TURNOVER_PRIOR_HOLDINGS  # concentrated prior holding fixture
+    assert by_id["vol_target_up"]["enforce"] is False
+    assert by_id["long_only_off"]["enforce"] is False
+
+
 def test_emit_coverage_report(baseline_output):
     """Write the coverage manifest, folding in runtime read-coverage."""
-    m = manifest.build_manifest(load_catalog(), read_keys=baseline_output.config_keys_read)
+    catalog = load_catalog()
+    m = manifest.build_manifest(catalog, read_keys=baseline_output.config_keys_read)
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(m.to_markdown())
+    lines = m.to_markdown().rstrip().splitlines()
+    lines += manifest.scenario_dispositions(catalog)
+    REPORT_PATH.write_text("\n".join(lines) + "\n")
     assert REPORT_PATH.exists()

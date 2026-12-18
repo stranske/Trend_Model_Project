@@ -17,3 +17,14 @@
 - [x] `regime.enabled`
 - [x] `metrics.rf_rate_annual`
 - [x] `portfolio.constraints.long_only`
+
+## Scenario dispositions
+
+- `vol_target_up`: report-only, direction=increase, evaluation=default (config-selected)
+- `max_weight_down`: enforced, direction=decrease, evaluation=default (config-selected)
+- `rank_n_down`: enforced, direction=decrease, evaluation=default (config-selected)
+- `cost_up`: enforced, direction=decrease_or_equal, evaluation=default (config-selected)
+- `rf_up`: enforced, direction=decrease, evaluation=default (config-selected)
+- `long_only_off`: report-only, direction=increase_or_equal, evaluation=default (config-selected)
+- `weighting_risk_parity`: enforced, direction=change, evaluation=default (config-selected)
+- `turnover_cap_down`: enforced, direction=decrease, evaluation=single_period
