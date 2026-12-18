@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -532,16 +533,86 @@ def _real_net_cost_run(
     return result
 
 
+def _real_net_cost_multi_period_two_rebalances(bps: float):
+    """Multi-period rank path with two distinct rebalance debits on every simulated path."""
+    scenario = MonteCarloScenario(
+        name="net_cost_two_rebalance_multi_period",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 2,
+            "horizon_years": 2.0,
+            "frequency": "M",
+            "seed": 42,
+            "jobs": 1,
+        },
+        strategy_set={"curated": [StrategyVariant(name="NetCostStrategy")]},
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        costs={
+            "kind": "regime_stochastic",
+            "default_regime": "calm",
+            "calm": {"trade_cost_bps": {"kind": "fixed", "value": bps}, "slippage_multiplier": 2.0},
+        },
+    )
+    config = _base_config()
+    config["multi_period"] = {
+        "frequency": "M",
+        "in_sample_len": 3,
+        "out_sample_len": 3,
+        "min_funds": 1,
+        "max_funds": 2,
+    }
+    config["portfolio"].update(
+        {
+            "policy": "threshold_hold",
+            "selection_mode": "rank",
+            "rank": {
+                "inclusion_approach": "top_n",
+                "n": 1,
+                "score_by": "annual_return",
+                "transform": "zscore",
+            },
+            "constraints": {
+                "long_only": True,
+                "max_weight": 1.0,
+                "max_active_positions": 1,
+                "min_weight_strikes": 0,
+            },
+            "rebalance_freq": "M",
+        }
+    )
+    config["data"]["risk_free_column"] = "RF"
+    history = _price_history()
+    history["RF"] = 100.0
+    rets_a = np.resize([0.02, 0.02, -0.05, -0.05], len(history))
+    rets_b = np.resize([-0.05, -0.05, 0.08, 0.08], len(history))
+    history["AssetA"] = 100.0 * np.cumprod(1.0 + rets_a)
+    history["AssetB"] = 100.0 * np.cumprod(1.0 + rets_b)
+    result = MonteCarloRunner(scenario, base_config=config, price_history=history).run(jobs=1)
+    assert not result.errors, result.errors
+    assert len(result.evaluations) == 2
+    return result
+
+
 def test_runner_net_nav_falls_with_costs() -> None:
-    free = _real_net_cost_run(0.0)
-    costly = _real_net_cost_run(100.0)
+    free = _real_net_cost_run(0.0, custom_weights=True)
+    costly = _real_net_cost_run(100.0, custom_weights=True)
+    bps = 100.0
+    slippage = 2.0
     for gross, net in zip(free.evaluations, costly.evaluations, strict=True):
         assert gross.path_hash == net.path_hash
         assert net.nav_series is not None and gross.nav_series is not None
-        assert net.nav_series.iloc[-1] < gross.nav_series.iloc[-1]
+        costs = net.diagnostic["costs"]
+        gross_ret = float(costs["gross_returns"].iloc[0])
+        net_ret = float(costs["net_returns"].iloc[0])
+        opening_debit = float(costs["applied_debits"].iloc[0])
+        expected_debit = float(costs["turnover"].iloc[0]) * (bps / 10000.0) * slippage
+        assert opening_debit == pytest.approx(expected_debit)
+        assert net_ret == pytest.approx(gross_ret - opening_debit)
+        assert opening_debit > 0.0
         assert net.metrics["cagr"] < gross.metrics["cagr"]
         assert net.metrics["sharpe"] != gross.metrics["sharpe"]
-        assert net.metrics["max_drawdown"] > gross.metrics["max_drawdown"]
+        assert net.metrics["total_cost_drag"] > 0.0
 
 
 def _regime_proxy_price_history() -> pd.DataFrame:
@@ -1124,6 +1195,122 @@ def test_seeded_stochastic_costs_are_deterministic_across_worker_counts(
     other_bps = other_evals[0].diagnostic["costs"]["cost_bps"]
     assert first_bps.nunique() > 1
     assert not np.allclose(first_bps.to_numpy(), other_bps.to_numpy())
+
+
+def test_single_period_opening_turnover_zero_cost_preserves_gross() -> None:
+    """Zero scenario bps must leave gross and net identical across single-period OOS."""
+    result = _real_net_cost_run(0.0, custom_weights=True)
+    for evaluation in result.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        turnover = costs["turnover"].astype(float)
+        debits = costs["transaction_costs"].astype(float)
+        assert turnover.iloc[0] > 0.0
+        assert (turnover.iloc[1:] == 0.0).all()
+        assert (debits == 0.0).all()
+        pd.testing.assert_series_equal(costs["gross_returns"], costs["net_returns"])
+
+
+def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
+    """Opening allocation turnover must debit once on the first OOS return date."""
+    result = _real_net_cost_run(100.0, custom_weights=True)
+    bps = 100.0
+    slippage = 2.0
+    for evaluation in result.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        turnover = costs["turnover"].astype(float)
+        debits = costs["transaction_costs"].astype(float)
+        applied = costs["applied_debits"].astype(float)
+        assert len(turnover) >= 3
+        assert turnover.iloc[0] > 0.0
+        assert (turnover.iloc[1:] == 0.0).all()
+        # Each OOS date's debit depends only on that date's turnover (no rebilling).
+        for date, t_over, debit in zip(turnover.index, turnover, debits, strict=True):
+            expected = float(t_over) * (bps / 10000.0) * slippage
+            assert debit == pytest.approx(expected), date
+        assert (debits.iloc[1:] == 0.0).all()
+        pd.testing.assert_series_equal(applied, debits)
+        assert debits.sum() == pytest.approx(evaluation.metrics["total_cost_drag"])
+
+
+def test_opening_turnover_controls_preserve_gross_zero_cost_and_multiperiod_paths() -> None:
+    """Named controls: gross/net identity at zero bps, one debit per single-period path, two MC paths in MP."""
+    zero_cost = _real_net_cost_run(0.0, custom_weights=True)
+    for evaluation in zero_cost.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        debits = costs["transaction_costs"].astype(float)
+        assert (debits == 0.0).all()
+        pd.testing.assert_series_equal(costs["gross_returns"], costs["net_returns"])
+
+    single_period = _real_net_cost_run(100.0, custom_weights=True)
+    for evaluation in single_period.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        gross = costs["gross_returns"].astype(float)
+        debits = costs["applied_debits"].astype(float)
+        turnover = costs["turnover"].astype(float)
+        assert turnover.iloc[0] > 0.0
+        assert (turnover.iloc[1:] == 0.0).all()
+        assert (debits.iloc[1:] == 0.0).all()
+        pd.testing.assert_series_equal(costs["net_returns"], gross - debits)
+
+    multi_period = _real_net_cost_multi_period_two_rebalances(100.0)
+    bps = 100.0
+    slippage = 2.0
+    assert len(multi_period.evaluations) == 2
+    for evaluation in multi_period.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        gross = costs["gross_returns"].astype(float)
+        debits = costs["applied_debits"].astype(float)
+        turnover = costs["turnover"].astype(float)
+        assert debits.index.equals(gross.index)
+        assert len(gross) > len(costs["transaction_costs"])
+        rebalance_dates = turnover.index[turnover.fillna(0.0) > 0.0]
+        assert len(rebalance_dates) == 2
+        assert (turnover.fillna(0.0) > 0.0).sum() == 2
+        assert (debits != 0.0).sum() == 2
+        for date in rebalance_dates:
+            expected = float(turnover.loc[date]) * (bps / 10000.0) * slippage
+            assert float(debits.loc[date]) == pytest.approx(expected), date
+        zero_debit_mask = debits == 0.0
+        assert zero_debit_mask.any()
+        assert (turnover[zero_debit_mask].fillna(0.0) == 0.0).all()
+        pd.testing.assert_series_equal(costs["net_returns"], gross - debits)
+
+
+def test_single_period_opening_turnover_named_regression_fails_when_rebilled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: rebilling opening turnover on every OOS date must fail."""
+
+    original_resolve = MonteCarloRunner._resolve_turnover_series
+
+    def _rebilling_turnover(self, run_result: Any, out_index: pd.Index | None):
+        turnover = original_resolve(self, run_result, out_index)
+        if out_index is None or len(out_index) <= 1:
+            return turnover
+        opening = None
+        if isinstance(turnover, pd.Series):
+            opening = float(turnover.fillna(0.0).max())
+        if opening is None or opening <= 0.0:
+            details = getattr(run_result, "details", None)
+            if isinstance(details, Mapping):
+                risk_diag = details.get("risk_diagnostics")
+                if isinstance(risk_diag, Mapping):
+                    candidate = risk_diag.get("turnover_value")
+                    if isinstance(candidate, (int, float)) and float(candidate) > 0.0:
+                        opening = float(candidate)
+        if opening is not None and opening > 0.0:
+            return pd.Series(opening, index=out_index, name="turnover")
+        return turnover
+
+    monkeypatch.setattr(MonteCarloRunner, "_resolve_turnover_series", _rebilling_turnover)
+    result = _real_net_cost_run(100.0, custom_weights=True)
+    with pytest.raises(AssertionError):
+        for evaluation in result.evaluations:
+            costs = evaluation.diagnostic["costs"]
+            turnover = costs["turnover"].astype(float)
+            assert (turnover.iloc[1:] == 0.0).all()
+            debits = costs["transaction_costs"].astype(float)
+            assert (debits.iloc[1:] == 0.0).all()
 
 
 @pytest.mark.parametrize("multi_period", [False, True])

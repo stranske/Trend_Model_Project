@@ -404,7 +404,7 @@ def test_runner_records_turnover_from_details_series(monkeypatch) -> None:
     )
 
     evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
-    expected_turnover = pd.Series([0.2, 0.2, 0.2], index=dates, name="turnover")
+    expected_turnover = pd.Series([0.2, 0.0, 0.0], index=dates, name="turnover")
 
     pdt.assert_series_equal(evaluation.turnover, expected_turnover)
     diagnostic = evaluation.diagnostic or {}
@@ -1470,9 +1470,9 @@ def test_runner_uses_risk_diagnostics_turnover_value(monkeypatch) -> None:
     evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
     diagnostic = evaluation.diagnostic or {}
 
-    expected_turnover = pd.Series([0.3, 0.3], index=dates, name="turnover")
+    expected_turnover = pd.Series([0.3, 0.0], index=dates, name="turnover")
     expected_binding = pd.Series(
-        [True, True],
+        [True, False],
         index=dates,
         name="turnover_cap_binding",
     )
@@ -1480,7 +1480,7 @@ def test_runner_uses_risk_diagnostics_turnover_value(monkeypatch) -> None:
     pdt.assert_series_equal(diagnostic["turnover_cap_binding"], expected_binding)
 
 
-def test_runner_expands_turnover_series_across_periods(monkeypatch) -> None:
+def test_runner_aligns_sparse_turnover_series_across_periods(monkeypatch) -> None:
     dates = pd.date_range("2021-01-31", periods=3, freq="ME")
     returns = pd.DataFrame({"Date": dates, "Asset": [0.01, 0.02, 0.03]})
     turnover = pd.Series([0.12], index=[dates[0]], name="turnover")
@@ -1515,11 +1515,11 @@ def test_runner_expands_turnover_series_across_periods(monkeypatch) -> None:
     evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
     diagnostic = evaluation.diagnostic or {}
 
-    expected_turnover = pd.Series([0.12, 0.12, 0.12], index=dates, name="turnover")
+    expected_turnover = pd.Series([0.12, 0.0, 0.0], index=dates, name="turnover")
     pdt.assert_series_equal(diagnostic["turnover"], expected_turnover)
 
 
-def test_runner_expands_scalar_turnover_from_date_index(monkeypatch) -> None:
+def test_runner_places_scalar_opening_turnover_on_first_date(monkeypatch) -> None:
     dates = pd.date_range("2021-05-31", periods=3, freq="ME")
     returns = pd.DataFrame({"Date": dates, "Asset": [0.01, 0.02, 0.03]})
     metrics = pd.DataFrame({"cagr": [0.1]}, index=["user_weight"])
@@ -1552,10 +1552,10 @@ def test_runner_expands_scalar_turnover_from_date_index(monkeypatch) -> None:
     evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
     diagnostic = evaluation.diagnostic or {}
 
-    expected_turnover = pd.Series([0.2, 0.2, 0.2], index=dates, name="turnover")
+    expected_turnover = pd.Series([0.2, 0.0, 0.0], index=dates, name="turnover")
     expected_turnover.index.name = "Date"
     expected_binding = pd.Series(
-        [True, True, True],
+        [True, False, False],
         index=dates,
         name="turnover_cap_binding",
     )
@@ -1564,6 +1564,54 @@ def test_runner_expands_scalar_turnover_from_date_index(monkeypatch) -> None:
     pdt.assert_series_equal(diagnostic["turnover_cap_binding"], expected_binding, check_freq=False)
     pdt.assert_series_equal(evaluation.turnover, expected_turnover, check_freq=False)
     pdt.assert_series_equal(evaluation.turnover_cap_binding, expected_binding, check_freq=False)
+
+
+def test_scalar_opening_turnover_named_regression_fails_when_rebroadcasts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: scalar opening turnover must not broadcast across OOS dates."""
+
+    @staticmethod
+    def _rebroadcast(value: float, out_index: pd.Index) -> pd.Series:
+        return pd.Series(float(value), index=out_index, name="turnover")
+
+    monkeypatch.setattr(MonteCarloRunner, "_sparse_opening_turnover", _rebroadcast)
+
+    dates = pd.date_range("2021-05-31", periods=3, freq="ME")
+    returns = pd.DataFrame({"Date": dates, "Asset": [0.01, 0.02, 0.03]})
+    metrics = pd.DataFrame({"cagr": [0.1]}, index=["user_weight"])
+    run_result = RunResult(
+        metrics=metrics,
+        details={},
+        seed=0,
+        environment={},
+        turnover=0.2,
+    )
+
+    def _fake_run_simulation(*_args, **_kwargs):
+        return run_result
+
+    monkeypatch.setattr(
+        "trend_analysis.monte_carlo.runner.run_simulation",
+        _fake_run_simulation,
+    )
+
+    runner = MonteCarloRunner(_scenario(), base_config=_base_config(max_turnover=0.15))
+    context = _PathContext(
+        path_id=2,
+        prices=pd.DataFrame(),
+        returns=returns,
+        score_frame=pd.DataFrame(),
+        path_hash="hash",
+        seed=999,
+    )
+
+    evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
+    diagnostic = evaluation.diagnostic or {}
+    expected_turnover = pd.Series([0.2, 0.0, 0.0], index=dates, name="turnover")
+    expected_turnover.index.name = "Date"
+    with pytest.raises(AssertionError):
+        pdt.assert_series_equal(diagnostic["turnover"], expected_turnover, check_freq=False)
 
 
 def test_results_include_turnover_binding_diagnostics(monkeypatch) -> None:
@@ -2312,6 +2360,79 @@ def test_monte_carlo_run_persists_binding_indicator(monkeypatch) -> None:
     assert diagnostics is not None
     assert list(diagnostics["period"]) == list(dates)
     assert list(diagnostics["turnover_cap_binding"]) == [True, False]
+
+
+def test_single_period_scenario_costs_preserve_gross_and_debit_opening_once() -> None:
+    """End-to-end single-period paths debit opening turnover on the first return only."""
+    dates = pd.date_range("2020-01-31", periods=10, freq="ME")
+    returns = pd.DataFrame(
+        {
+            "Date": dates,
+            "AssetA": np.linspace(0.01, 0.02, len(dates)),
+            "AssetB": np.linspace(0.008, 0.018, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["sample_split"] = {"method": "ratio", "ratio": 0.5}
+    base_config["portfolio"] = {
+        "selection_mode": "all",
+        "weighting": {"name": "equal"},
+        "cost_model": {"per_trade_bps": 0.0, "half_spread_bps": 0.0},
+        "custom_weights": {"AssetA": 75.0, "AssetB": 25.0},
+    }
+    scenario = MonteCarloScenario(
+        name="single_period_opening_costs",
+        base_config="base.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+        },
+        strategy_set={"curated": [StrategyVariant(name="opening_cost")]},
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        costs={
+            "kind": "regime_stochastic",
+            "default_regime": "calm",
+            "calm": {
+                "trade_cost_bps": {"kind": "fixed", "value": 50.0},
+                "slippage_multiplier": 1.0,
+            },
+        },
+    )
+    history = pd.DataFrame(
+        {
+            "AssetA": 100.0 * np.cumprod(1.0 + returns.set_index("Date")["AssetA"]),
+            "AssetB": 100.0 * np.cumprod(1.0 + returns.set_index("Date")["AssetB"]),
+        },
+        index=dates,
+    )
+    runner = MonteCarloRunner(scenario, base_config=base_config, price_history=history)
+    result = runner.run(jobs=1)
+    assert not result.errors, result.errors
+    evaluation = result.evaluations[0]
+    costs = evaluation.diagnostic["costs"]
+    gross = costs["gross_returns"].astype(float)
+    net = costs["net_returns"].astype(float)
+    debits = costs["applied_debits"].astype(float)
+    turnover = costs["turnover"].astype(float)
+    assert gross.notna().all()
+    assert turnover.iloc[0] > 0.0
+    assert (turnover.iloc[1:] == 0.0).all()
+    assert (debits.iloc[1:] == 0.0).all()
+    assert debits.iloc[0] > 0.0
+    pdt.assert_series_equal(net, gross - debits)
+    pdt.assert_series_equal(net[debits == 0.0], gross[debits == 0.0])
+    assert evaluation.turnover is not None
+    pdt.assert_series_equal(
+        evaluation.turnover.reindex(turnover.index).astype(float),
+        turnover,
+        check_freq=False,
+    )
+    expected_nav = (1.0 + net).cumprod()
+    expected_nav = expected_nav / expected_nav.iloc[0]
+    pdt.assert_series_equal(evaluation.nav_series, expected_nav.rename("NAV"), check_freq=False)
 
 
 def test_build_diagnostics_frame_uses_evaluation_turnover_with_scalar_binding() -> None:

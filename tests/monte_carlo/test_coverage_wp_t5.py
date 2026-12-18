@@ -976,13 +976,62 @@ def test_resolve_cost_index_from_period_results() -> None:
     assert len(out) == 2
 
 
-def test_resolve_turnover_series_broadcasts_scalar_series() -> None:
+def test_resolve_turnover_series_aligns_sparse_opening_turnover() -> None:
     runner = _runner()
     idx = pd.date_range("2024-01-31", periods=3, freq="ME")
     run_result = SimpleNamespace(turnover=pd.Series([0.2], index=[idx[0]]), details={})
     out = runner._resolve_turnover_series(run_result, idx)
     assert isinstance(out, pd.Series)
-    assert out.tolist() == pytest.approx([0.2, 0.2, 0.2])
+    assert out.tolist() == pytest.approx([0.2, 0.0, 0.0])
+
+
+def test_resolve_turnover_series_aligns_portfolio_dated_turnover() -> None:
+    """Single-period portfolio exports turnover on the first return date only."""
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=3, freq="ME")
+    first_date = idx[0]
+    dated = pd.Series(
+        [0.35],
+        index=pd.Index([first_date], name="rebalance"),
+        name="turnover",
+    )
+    run_result = SimpleNamespace(
+        turnover=None,
+        details={
+            "turnover": dated,
+            "risk_diagnostics": {
+                "turnover": dated,
+                "turnover_value": 0.35,
+            },
+        },
+    )
+    out = runner._resolve_turnover_series(run_result, idx)
+    assert isinstance(out, pd.Series)
+    assert out.tolist() == pytest.approx([0.35, 0.0, 0.0])
+
+
+def test_resolve_turnover_series_uses_risk_diagnostics_dated_turnover_only() -> None:
+    """Cost evaluation must honor portfolio dated turnover without a top-level details key."""
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=3, freq="ME")
+    first_date = idx[0]
+    dated = pd.Series(
+        [0.42],
+        index=pd.Index([first_date], name="rebalance"),
+        name="turnover",
+    )
+    run_result = SimpleNamespace(
+        turnover=None,
+        details={
+            "risk_diagnostics": {
+                "turnover": dated,
+                "turnover_value": 0.42,
+            },
+        },
+    )
+    out = runner._resolve_turnover_series(run_result, idx)
+    assert isinstance(out, pd.Series)
+    assert out.tolist() == pytest.approx([0.42, 0.0, 0.0])
 
 
 def test_resolve_turnover_cap_series_delegates() -> None:
@@ -1001,11 +1050,48 @@ def test_lookup_turnover_cap_returns_nan_for_unknown_label() -> None:
     assert np.isnan(caps.iloc[0])
 
 
-def test_coerce_turnover_series_scalar_broadcast() -> None:
+def test_coerce_turnover_series_scalar_sparse_on_first_date() -> None:
     runner = _runner()
     idx = pd.date_range("2024-01-31", periods=2, freq="ME")
     out = runner._coerce_turnover_series(0.15, idx)
-    assert out.tolist() == pytest.approx([0.15, 0.15])
+    assert out.tolist() == pytest.approx([0.15, 0.0])
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True])
+def test_coerce_turnover_series_rejects_non_finite_scalar(value: object) -> None:
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=2, freq="ME")
+    assert runner._coerce_turnover_series(value, idx) is None
+
+
+def test_coerce_turnover_series_preserves_finite_zero_scalar() -> None:
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=2, freq="ME")
+    out = runner._coerce_turnover_series(0.0, idx)
+    assert out is not None
+    assert out.tolist() == pytest.approx([0.0, 0.0])
+
+
+def test_resolve_turnover_series_rejects_non_finite_scalar_turnover_value() -> None:
+    runner = _runner()
+    idx = pd.date_range("2024-01-31", periods=2, freq="ME")
+    run_result = SimpleNamespace(
+        turnover=None,
+        details={"risk_diagnostics": {"turnover_value": float("nan")}},
+    )
+    assert runner._resolve_turnover_series(run_result, idx) is None
+
+
+def test_sparse_opening_turnover_raises_for_non_finite_scalar() -> None:
+    idx = pd.date_range("2024-01-31", periods=2, freq="ME")
+    with pytest.raises(ValueError, match="finite numeric"):
+        MonteCarloRunner._sparse_opening_turnover(float("nan"), idx)
+
+
+def test_sparse_opening_turnover_empty_index_is_empty_series() -> None:
+    out = MonteCarloRunner._sparse_opening_turnover(0.25, pd.DatetimeIndex([]))
+    assert isinstance(out, pd.Series)
+    assert out.empty
 
 
 def test_period_results_index_skips_non_mapping_entries() -> None:

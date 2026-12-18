@@ -135,7 +135,8 @@ def build_results_frame(evaluations: Iterable[StrategyEvaluation]) -> pd.DataFra
         return pd.DataFrame(columns=list(RESULT_BASE_COLUMNS))
     frame = pd.DataFrame(rows)
     base_cols = [col for col in RESULT_BASE_COLUMNS if col in frame.columns]
-    other_cols = [col for col in frame.columns if col not in base_cols]
+    # Metric columns must not depend on evaluation ordering (parallel workers).
+    other_cols = sorted(col for col in frame.columns if col not in base_cols)
     return frame[base_cols + other_cols]
 
 

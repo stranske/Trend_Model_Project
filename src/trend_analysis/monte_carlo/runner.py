@@ -131,6 +131,17 @@ def _coerce_turnover_guard(value: Any) -> float:
         ) from exc
 
 
+def _finite_scalar_turnover(value: Any) -> float | None:
+    """Return a finite turnover scalar or None when unavailable or non-finite."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        coerced = float(value)
+        if np.isfinite(coerced):
+            return coerced
+    return None
+
+
 def _is_distribution_mapping(value: Mapping[str, Any]) -> bool:
     dist = value.get("dist")
     return isinstance(dist, str) and bool(dist.strip())
@@ -1886,31 +1897,43 @@ class MonteCarloRunner:
         if isinstance(turnover_attr, pd.Series):
             if out_index is None:
                 return turnover_attr
-            if len(turnover_attr) == 1 and len(out_index) > 1:
-                value = float(turnover_attr.iloc[0])
-                return pd.Series(value, index=out_index, name=turnover_attr.name or "turnover")
             return turnover_attr.reindex(out_index).fillna(0.0)
-        turnover_value = turnover_attr if isinstance(turnover_attr, (float, int)) else None
+        turnover_value = _finite_scalar_turnover(turnover_attr)
         details = getattr(run_result, "details", None)
         if isinstance(details, Mapping):
             turnover = details.get("turnover")
             if isinstance(turnover, pd.Series):
                 if out_index is None:
                     return turnover
-                if len(turnover) == 1 and len(out_index) > 1:
-                    value = float(turnover.iloc[0])
-                    return pd.Series(value, index=out_index, name=turnover.name or "turnover")
                 return turnover.reindex(out_index).fillna(0.0)
-            if isinstance(turnover, (float, int)):
-                return float(turnover)
+            scalar_turnover = _finite_scalar_turnover(turnover)
+            if scalar_turnover is not None:
+                turnover_value = scalar_turnover
             risk_diag = details.get("risk_diagnostics")
             if isinstance(risk_diag, Mapping):
-                turnover_value = risk_diag.get("turnover_value")
-                if isinstance(turnover_value, (float, int)):
-                    return float(turnover_value)
-        if isinstance(turnover_value, (float, int)):
-            return float(turnover_value)
+                diag_turnover = risk_diag.get("turnover")
+                if isinstance(diag_turnover, pd.Series) and len(diag_turnover) > 0:
+                    if out_index is None:
+                        return diag_turnover
+                    return diag_turnover.reindex(out_index).fillna(0.0)
+                diag_value = _finite_scalar_turnover(risk_diag.get("turnover_value"))
+                if diag_value is not None:
+                    turnover_value = diag_value
+        if turnover_value is not None:
+            if out_index is None:
+                return turnover_value
+            return self._sparse_opening_turnover(turnover_value, out_index)
         return None
+
+    @staticmethod
+    def _sparse_opening_turnover(value: float, out_index: pd.Index) -> pd.Series:
+        if isinstance(value, bool) or not np.isfinite(float(value)):
+            raise ValueError("turnover scalar must be a finite numeric value")
+        coerced = float(value)
+        series = pd.Series(0.0, index=out_index, name="turnover")
+        if len(out_index) > 0:
+            series.iloc[0] = coerced
+        return series
 
     def _resolve_nav_return_series(
         self, run_result: Any, *, prefer_user: bool = False
@@ -2195,8 +2218,10 @@ class MonteCarloRunner:
             return turnover.reindex(out_index).fillna(0.0)
         if out_index is None:
             return None
-        value = cast(SupportsFloat, turnover)
-        return pd.Series(float(value), index=out_index, name="turnover")
+        scalar = _finite_scalar_turnover(turnover)
+        if scalar is None:
+            return None
+        return MonteCarloRunner._sparse_opening_turnover(scalar, out_index)
 
     def _parse_turnover_cap_config(
         self,

@@ -286,6 +286,178 @@ def test_compute_weights_and_stats_produces_metrics() -> None:
 
 
 @pytest.mark.serial
+def test_compute_weights_and_stats_dates_opening_turnover_to_first_oos_return(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening rebalance turnover is exported on the first out-of-sample return date only."""
+    df = _make_simple_frame()
+    stats_cfg = RiskStatsConfig(metrics_to_run=["Sharpe"], risk_free=0.0)
+
+    def _fake_single_period_run(df: pd.DataFrame, *_: object, **__: object) -> pd.DataFrame:
+        cols = [column for column in df.columns if column != "Date"]
+        return pd.DataFrame({"Sharpe": [0.5, -0.1]}, index=cols)
+
+    monkeypatch.setattr(selection_stage, "single_period_run", _fake_single_period_run)
+
+    preprocess = _prepare_preprocess_stage(
+        df,
+        floor_vol=None,
+        warmup_periods=0,
+        missing_policy=None,
+        missing_limit=None,
+        stats_cfg=stats_cfg,
+        periods_per_year_override=None,
+        allow_risk_free_fallback=None,
+    )
+    window = _build_sample_windows(
+        preprocess,
+        in_start="2020-01-31",
+        in_end="2020-03-31",
+        out_start="2020-04-30",
+        out_end="2020-06-30",
+    )
+    selection = _select_universe(
+        preprocess,
+        window,
+        in_label="2020-01-31",
+        in_end_label="2020-03-31",
+        selection_mode="all",
+        random_n=1,
+        custom_weights=None,
+        rank_kwargs=None,
+        manual_funds=None,
+        indices_list=None,
+        seed=1,
+        stats_cfg=stats_cfg,
+        risk_free_column="rf",
+        allow_risk_free_fallback=True,
+    )
+    computation = _compute_weights_and_stats(
+        preprocess,
+        window,
+        selection,
+        target_vol=0.1,
+        monthly_cost=0.0,
+        custom_weights=None,
+        weighting_scheme=None,
+        constraints={"long_only": True},
+        risk_window=None,
+        previous_weights={"A": 1.0, "B": 0.0},
+        lambda_tc=0.01,
+        max_turnover=1.0,
+        signal_spec=None,
+        weight_policy=None,
+        warmup=0,
+        min_floor=0.0,
+        stats_cfg=stats_cfg,
+        weight_engine_params=None,
+    )
+
+    first_oos = window.out_df.index[0]
+    turnover = computation.risk_diagnostics.turnover.astype(float)
+    turnover_value = float(computation.risk_diagnostics.turnover_value)
+    assert turnover_value > 0.0
+    assert len(turnover) == 1
+    assert turnover.index[0] == first_oos
+    assert turnover.iloc[0] == pytest.approx(turnover_value)
+
+
+@pytest.mark.serial
+def test_assemble_analysis_output_exports_dated_opening_turnover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Structured pipeline output must carry first-OOS turnover for scenario cost resolution."""
+    df = _make_simple_frame()
+    stats_cfg = RiskStatsConfig(metrics_to_run=["Sharpe"], risk_free=0.0)
+
+    def _fake_single_period_run(df: pd.DataFrame, *_: object, **__: object) -> pd.DataFrame:
+        cols = [column for column in df.columns if column != "Date"]
+        return pd.DataFrame({"Sharpe": [0.5, -0.1]}, index=cols)
+
+    monkeypatch.setattr(selection_stage, "single_period_run", _fake_single_period_run)
+
+    preprocess = _prepare_preprocess_stage(
+        df,
+        floor_vol=None,
+        warmup_periods=0,
+        missing_policy=None,
+        missing_limit=None,
+        stats_cfg=stats_cfg,
+        periods_per_year_override=None,
+        allow_risk_free_fallback=None,
+    )
+    window = _build_sample_windows(
+        preprocess,
+        in_start="2020-01-31",
+        in_end="2020-03-31",
+        out_start="2020-04-30",
+        out_end="2020-06-30",
+    )
+    selection = _select_universe(
+        preprocess,
+        window,
+        in_label="2020-01-31",
+        in_end_label="2020-03-31",
+        selection_mode="all",
+        random_n=1,
+        custom_weights=None,
+        rank_kwargs=None,
+        manual_funds=None,
+        indices_list=None,
+        seed=1,
+        stats_cfg=stats_cfg,
+        risk_free_column="rf",
+        allow_risk_free_fallback=True,
+    )
+    computation = _compute_weights_and_stats(
+        preprocess,
+        window,
+        selection,
+        target_vol=0.1,
+        monthly_cost=0.0,
+        custom_weights=None,
+        weighting_scheme=None,
+        constraints={"long_only": True},
+        risk_window=None,
+        previous_weights={"A": 1.0, "B": 0.0},
+        lambda_tc=0.01,
+        max_turnover=1.0,
+        signal_spec=None,
+        weight_policy=None,
+        warmup=0,
+        min_floor=0.0,
+        stats_cfg=stats_cfg,
+        weight_engine_params=None,
+    )
+
+    result = _assemble_analysis_output(
+        preprocess,
+        window,
+        selection,
+        computation,
+        benchmarks=None,
+        regime_cfg=None,
+        target_vol=0.1,
+        monthly_cost=0.0,
+        min_floor=0.0,
+    )
+    assert result.value is not None
+    risk_diag = result.value["risk_diagnostics"]
+    exported = risk_diag["turnover"].astype(float)
+    turnover_value = float(risk_diag["turnover_value"])
+    first_oos = window.out_df.index[0]
+    assert turnover_value > 0.0
+    assert len(exported) == 1
+    assert exported.index[0] == first_oos
+    assert exported.iloc[0] == pytest.approx(turnover_value)
+
+    aligned = result.value["turnover"].astype(float)
+    assert aligned.index.equals(window.out_df.index)
+    assert aligned.iloc[0] == pytest.approx(turnover_value)
+    assert (aligned.iloc[1:] == 0.0).all()
+
+
+@pytest.mark.serial
 def test_compute_weights_scopes_signal_inputs_to_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

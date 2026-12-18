@@ -715,6 +715,26 @@ def _apply_turnover_and_cost(
     )
 
 
+def _coerce_export_turnover_scalar(result: Mapping[str, Any]) -> None:
+    """Preserve scalar ``turnover`` on multi-period period payloads for export."""
+
+    turnover_payload = result.get("turnover")
+    if not isinstance(turnover_payload, pd.Series):
+        return
+    scalar_turnover: float | None = None
+    risk_diag = result.get("risk_diagnostics")
+    if isinstance(risk_diag, Mapping):
+        turnover_value = risk_diag.get("turnover_value")
+        if isinstance(turnover_value, (int, float, np.floating)):
+            candidate = float(turnover_value)
+            if np.isfinite(candidate):
+                scalar_turnover = candidate
+    if scalar_turnover is None:
+        numeric = pd.to_numeric(turnover_payload, errors="coerce").fillna(0.0)
+        scalar_turnover = float(numeric.max()) if not numeric.empty else 0.0
+    cast(dict[str, Any], result)["turnover"] = scalar_turnover
+
+
 def _assemble_period_result(
     *,
     result: dict[str, Any],
@@ -1590,6 +1610,7 @@ def _run_phase1_multi_periods(
             res_dict["cov_diag"] = prev_cov_payload.cov.diagonal().tolist()
             if cov_cache_obj is not None:
                 res_dict.setdefault("cache_stats", cov_cache_obj.stats())
+        _coerce_export_turnover_scalar(res_dict)
         out_results.append(res_dict)
     return out_results
 
