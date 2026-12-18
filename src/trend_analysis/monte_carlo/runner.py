@@ -69,6 +69,7 @@ from trend_analysis.risk import periods_per_year_from_code
 from trend_analysis.stages.portfolio import _compute_stats
 from trend_analysis.stages.selection import single_period_run
 from trend_analysis.time_utils import resolve_period_bound
+from trend_analysis.util.frequency import detect_frequency
 
 from .aggregator import aggregate_monte_carlo_results
 from .cache import PathContextCache
@@ -749,9 +750,8 @@ class MonteCarloRunner:
                 net_stats = _compute_stats(
                     net_returns.to_frame("net"),
                     risk_free,
-                    periods_per_year=float(
-                        details.get("periods_per_year")
-                        or periods_per_year_from_code(config.data.get("frequency"))
+                    periods_per_year=self._resolve_net_periods_per_year(
+                        net_returns, details, config
                     ),
                 )["net"]
                 metrics = self._stats_to_metrics(net_stats)
@@ -849,6 +849,75 @@ class MonteCarloRunner:
             turnover_cap_binding=binding,
             nav_series=nav_series,
         )
+
+    @staticmethod
+    def _resolve_net_periods_per_year(
+        net_returns: pd.Series,
+        details: Mapping[str, Any] | None,
+        config: ConfigType,
+    ) -> float:
+        """Determine annualization periods from the evaluated net return series.
+
+        Prefer the observed cadence of ``net_returns`` converted via
+        :func:`trend_analysis.risk.periods_per_year_from_code` so resampled
+        evaluations never inherit a higher-frequency raw input cadence. Fall
+        back to recorded evaluation metadata or configured data frequency only
+        when the evaluated index has fewer than two distinct datetime labels or
+        cannot be classified.
+        """
+        index = net_returns.index
+        dt_index: pd.DatetimeIndex | None = None
+        if isinstance(index, pd.DatetimeIndex):
+            dt_index = index
+        elif isinstance(index, pd.PeriodIndex):
+            dt_index = index.to_timestamp()
+        elif not pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index):
+            try:
+                parsed = pd.to_datetime(index, errors="coerce")
+            except (TypeError, ValueError):
+                parsed = None
+            if parsed is not None and not pd.isna(parsed).any():
+                dt_index = pd.DatetimeIndex(parsed)
+
+        if dt_index is not None:
+            unique_dates = dt_index.dropna().drop_duplicates()
+            if len(unique_dates) >= 2:
+                try:
+                    freq_summary = detect_frequency(unique_dates)
+                except ValueError:
+                    pass
+                else:
+                    return float(periods_per_year_from_code(freq_summary.code))
+
+        if isinstance(details, Mapping):
+            raw_ppy = details.get("periods_per_year")
+            if (
+                not isinstance(raw_ppy, bool)
+                and isinstance(raw_ppy, (int, float, np.integer, np.floating))
+                and math.isfinite(float(raw_ppy))
+                and float(raw_ppy) > 0.0
+            ):
+                return float(raw_ppy)
+            periods = details.get("period_results")
+            if isinstance(periods, Sequence):
+                period_values: set[float] = set()
+                for entry in periods:
+                    if not isinstance(entry, Mapping):
+                        continue
+                    candidate = entry.get("periods_per_year")
+                    if (
+                        not isinstance(candidate, bool)
+                        and isinstance(candidate, (int, float, np.integer, np.floating))
+                        and math.isfinite(float(candidate))
+                        and float(candidate) > 0.0
+                    ):
+                        period_values.add(float(candidate))
+                if len(period_values) == 1:
+                    return period_values.pop()
+
+        data_cfg = getattr(config, "data", None)
+        freq_code = data_cfg.get("frequency") if isinstance(data_cfg, Mapping) else None
+        return float(periods_per_year_from_code(freq_code))
 
     def _apply_regime_turnover_caps(self, config: ConfigType, context: _PathContext) -> None:
         """Apply turnover-cap regime overrides to ``portfolio.max_turnover``.

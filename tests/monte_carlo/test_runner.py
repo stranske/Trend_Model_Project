@@ -2819,3 +2819,229 @@ def test_evaluate_strategy_omits_nav_metrics_when_nav_unavailable(
     assert evaluation.nav_series is None
     assert "terminal_wealth" not in evaluation.metrics
     assert "time_underwater" not in evaluation.metrics
+
+
+def _multi_asset_daily_price_history() -> pd.DataFrame:
+    dates = pd.date_range("2020-01-01", periods=600, freq="B")
+    rng = np.random.default_rng(42)
+    return pd.DataFrame(
+        {
+            "AssetA": 100.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.01, len(dates))),
+            "AssetB": 100.0 * np.cumprod(1.0 + rng.normal(0.0003, 0.008, len(dates))),
+            "AssetC": 100.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.009, len(dates))),
+        },
+        index=dates,
+    )
+
+
+def test_daily_input_monthly_eval_scenario_cost_annualization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Daily input evaluated monthly must annualize net scenario-cost metrics at 12/yr."""
+    from trend_analysis.util.frequency import detect_frequency
+
+    scenario = _scenario("two_layer")
+    scenario.monte_carlo.n_paths = 1
+    scenario.monte_carlo.horizon_years = 2.0
+    scenario.monte_carlo.frequency = "D"
+    scenario.monte_carlo.seed = 7
+    scenario.strategy_set["curated"] = [StrategyVariant(name="DailyInMonthlyEval", curated=True)]
+    scenario.costs = {
+        "kind": "regime_stochastic",
+        "default_regime": "calm",
+        "calm": {"trade_cost_bps": {"kind": "fixed", "value": 50.0}},
+    }
+
+    base = _base_config()
+    base["data"]["frequency"] = "D"
+    base["vol_adjust"] = {"enabled": True, "target_vol": 0.12, "window": {"length": 6}}
+    base["multi_period"] = {
+        "frequency": "M",
+        "in_sample_len": 6,
+        "out_sample_len": 3,
+        "start": "2020-01",
+        "end": "2022-12",
+    }
+
+    observed_periods_per_year: list[float] = []
+    original_compute_stats = runner_module._compute_stats
+
+    def _spy_compute_stats(
+        df: pd.DataFrame,
+        rf: pd.Series,
+        *,
+        periods_per_year: float,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        observed_periods_per_year.append(float(periods_per_year))
+        return original_compute_stats(df, rf, periods_per_year=periods_per_year, **kwargs)
+
+    monkeypatch.setattr(runner_module, "_compute_stats", _spy_compute_stats)
+
+    runner = MonteCarloRunner(
+        scenario,
+        base_config=base,
+        price_history=_multi_asset_daily_price_history(),
+    )
+    result = runner.run(jobs=1)
+
+    assert not result.errors, result.errors
+    assert result.metadata["simulation_frequency"] == "D"
+    assert observed_periods_per_year == [12.0]
+    assert len(result.evaluations) == 1
+
+    evaluation = result.evaluations[0]
+    assert evaluation.metric_source == "scenario_cost_net"
+    costs = evaluation.diagnostic["costs"]
+    gross_returns = costs["gross_returns"]
+    debits = costs["applied_debits"]
+    net_returns = costs["net_returns"]
+
+    assert isinstance(net_returns.index, pd.DatetimeIndex)
+    assert len(net_returns) >= 2
+    assert detect_frequency(net_returns.index).code == "M"
+    assert debits.sum() > 0.0
+    pd.testing.assert_series_equal(net_returns, gross_returns.astype(float) - debits)
+
+    expected_cagr = float((1.0 + net_returns).prod() ** (12.0 / len(net_returns)) - 1.0)
+    expected_vol = float(net_returns.std(ddof=1) * np.sqrt(12.0))
+    daily_cagr = float((1.0 + net_returns).prod() ** (252.0 / len(net_returns)) - 1.0)
+    daily_vol = float(net_returns.std(ddof=1) * np.sqrt(252.0))
+
+    assert evaluation.metrics["cagr"] == pytest.approx(expected_cagr)
+    assert evaluation.metrics["vol"] == pytest.approx(expected_vol)
+    assert not np.isclose(evaluation.metrics["cagr"], daily_cagr)
+    assert not np.isclose(evaluation.metrics["vol"], daily_vol)
+    assert result.results_frame.loc[0, "cagr"] == pytest.approx(expected_cagr)
+    assert result.results_frame.loc[0, "vol"] == pytest.approx(expected_vol)
+
+
+def test_daily_evaluated_control_retains_cadence_and_scenario_cost_debits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A daily evaluated control keeps 252/yr annualization and leaves cost debits unchanged."""
+    daily_dates = pd.date_range("2024-01-02", periods=20, freq="B")
+    daily_gross = pd.Series(
+        np.resize([0.0020, -0.0010, 0.0030, -0.0005, 0.0015], len(daily_dates)),
+        index=daily_dates,
+        dtype=float,
+    )
+    daily_debits = pd.Series(0.0, index=daily_dates, dtype=float)
+    daily_debits.iloc[[0, 5, 10, 15]] = [0.0004, 0.0003, 0.0005, 0.0002]
+    expected_debits = daily_debits.copy()
+
+    scenario = _scenario("two_layer")
+    scenario.monte_carlo.frequency = "D"
+    base = _base_config()
+    base["data"]["frequency"] = "D"
+    runner = MonteCarloRunner(scenario, base_config=base, price_history=_daily_price_history())
+
+    def _fake_run_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
+        return RunResult(
+            metrics=pd.DataFrame({"cagr": [0.1]}, index=["user_weight"]),
+            details={
+                "portfolio_user_weight": daily_gross,
+                "risk_free_out_sample": pd.Series(0.0, index=daily_dates),
+            },
+            seed=0,
+            environment={},
+        )
+
+    def _fake_costs(*_args: Any) -> CostProcessOutput:
+        zeros = pd.Series(0.0, index=daily_dates)
+        return CostProcessOutput(
+            regimes=pd.Series("calm", index=daily_dates),
+            cost_bps=zeros,
+            slippage_multiplier=pd.Series(1.0, index=daily_dates),
+            turnover=zeros,
+            transaction_costs=daily_debits,
+            cost_drag=daily_debits,
+            total_cost_drag=float(daily_debits.sum()),
+        )
+
+    observed_periods_per_year: list[float] = []
+    original_compute_stats = runner_module._compute_stats
+
+    def _spy_compute_stats(
+        df: pd.DataFrame,
+        rf: pd.Series,
+        *,
+        periods_per_year: float,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        observed_periods_per_year.append(float(periods_per_year))
+        return original_compute_stats(df, rf, periods_per_year=periods_per_year, **kwargs)
+
+    monkeypatch.setattr(runner_module, "run_simulation", _fake_run_simulation)
+    monkeypatch.setattr(runner, "_maybe_sample_costs", _fake_costs)
+    monkeypatch.setattr(runner_module, "_compute_stats", _spy_compute_stats)
+
+    context = runner_module._PathContext(
+        path_id=0,
+        prices=pd.DataFrame(),
+        returns=pd.DataFrame({"AssetA": daily_gross.to_numpy()}, index=daily_dates),
+        score_frame=pd.DataFrame(),
+        path_hash="daily-control",
+        seed=7,
+    )
+    evaluation = runner._evaluate_strategy(StrategyVariant(name="DailyControl"), context)
+
+    assert evaluation.metric_source == "scenario_cost_net"
+    assert observed_periods_per_year == [252.0]
+
+    costs = evaluation.diagnostic["costs"]
+    pd.testing.assert_series_equal(costs["transaction_costs"], expected_debits)
+    pd.testing.assert_series_equal(costs["applied_debits"], expected_debits)
+    expected_net = daily_gross - expected_debits
+    pd.testing.assert_series_equal(costs["net_returns"], expected_net)
+
+    expected_cagr = float((1.0 + expected_net).prod() ** (252.0 / len(expected_net)) - 1.0)
+    expected_vol = float(expected_net.std(ddof=1) * np.sqrt(252.0))
+    monthly_cagr = float((1.0 + expected_net).prod() ** (12.0 / len(expected_net)) - 1.0)
+    monthly_vol = float(expected_net.std(ddof=1) * np.sqrt(12.0))
+
+    assert evaluation.metrics["cagr"] == pytest.approx(expected_cagr)
+    assert evaluation.metrics["vol"] == pytest.approx(expected_vol)
+    assert not np.isclose(evaluation.metrics["cagr"], monthly_cagr)
+    assert not np.isclose(evaluation.metrics["vol"], monthly_vol)
+
+
+def test_resolve_net_periods_per_year_annualization_fallbacks() -> None:
+    from types import SimpleNamespace
+
+    daily_cfg = SimpleNamespace(data={"frequency": "D"})
+    monthly_cfg = SimpleNamespace(data={"frequency": "M"})
+
+    monthly_series = pd.Series(
+        [0.01, 0.02], index=pd.date_range("2024-01-31", periods=2, freq="ME")
+    )
+    assert MonteCarloRunner._resolve_net_periods_per_year(monthly_series, {}, daily_cfg) == 12.0
+
+    daily_series = pd.Series([0.001, 0.002], index=pd.date_range("2024-01-02", periods=2, freq="B"))
+    assert MonteCarloRunner._resolve_net_periods_per_year(daily_series, {}, monthly_cfg) == 252.0
+
+    weekly_series = pd.Series(
+        [0.005, 0.004], index=pd.date_range("2024-01-05", periods=2, freq="W-FRI")
+    )
+    assert MonteCarloRunner._resolve_net_periods_per_year(weekly_series, {}, daily_cfg) == 52.0
+
+    single_obs = pd.Series([0.01], index=pd.DatetimeIndex(["2024-01-31"]))
+    assert (
+        MonteCarloRunner._resolve_net_periods_per_year(
+            single_obs,
+            {"period_results": [{"periods_per_year": 12}]},
+            daily_cfg,
+        )
+        == 12.0
+    )
+    assert MonteCarloRunner._resolve_net_periods_per_year(single_obs, {}, daily_cfg) == 252.0
+
+    numeric_index_series = pd.Series([0.01, 0.02], index=pd.RangeIndex(2))
+    assert (
+        MonteCarloRunner._resolve_net_periods_per_year(
+            numeric_index_series,
+            {"periods_per_year": 12.0},
+            daily_cfg,
+        )
+        == 12.0
+    )
