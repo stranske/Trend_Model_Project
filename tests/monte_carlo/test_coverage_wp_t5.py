@@ -976,13 +976,13 @@ def test_resolve_cost_index_from_period_results() -> None:
     assert len(out) == 2
 
 
-def test_resolve_turnover_series_broadcasts_scalar_series() -> None:
+def test_resolve_turnover_series_aligns_sparse_opening_turnover() -> None:
     runner = _runner()
     idx = pd.date_range("2024-01-31", periods=3, freq="ME")
     run_result = SimpleNamespace(turnover=pd.Series([0.2], index=[idx[0]]), details={})
     out = runner._resolve_turnover_series(run_result, idx)
     assert isinstance(out, pd.Series)
-    assert out.tolist() == pytest.approx([0.2, 0.2, 0.2])
+    assert out.tolist() == pytest.approx([0.2, 0.0, 0.0])
 
 
 def test_resolve_turnover_cap_series_delegates() -> None:
@@ -1001,11 +1001,11 @@ def test_lookup_turnover_cap_returns_nan_for_unknown_label() -> None:
     assert np.isnan(caps.iloc[0])
 
 
-def test_coerce_turnover_series_scalar_broadcast() -> None:
+def test_coerce_turnover_series_scalar_sparse_on_first_date() -> None:
     runner = _runner()
     idx = pd.date_range("2024-01-31", periods=2, freq="ME")
     out = runner._coerce_turnover_series(0.15, idx)
-    assert out.tolist() == pytest.approx([0.15, 0.15])
+    assert out.tolist() == pytest.approx([0.15, 0.0])
 
 
 def test_period_results_index_skips_non_mapping_entries() -> None:

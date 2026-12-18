@@ -755,6 +755,22 @@ def _compute_weights_and_stats(
         periods_per_year=window.periods_per_year,
     )["portfolio"]
 
+    turnover_value = float(risk_diagnostics.turnover_value)
+    if len(window.out_df.index) > 0 and np.isfinite(turnover_value):
+        first_return_date = window.out_df.index[0]
+        dated_turnover = pd.Series(
+            [turnover_value],
+            index=pd.Index([first_return_date], name="rebalance"),
+            name="turnover",
+        )
+        risk_diagnostics = RiskDiagnostics(
+            asset_volatility=risk_diagnostics.asset_volatility,
+            portfolio_volatility=risk_diagnostics.portfolio_volatility,
+            turnover=dated_turnover,
+            turnover_value=turnover_value,
+            scale_factors=risk_diagnostics.scale_factors,
+        )
+
     in_user_stats = _compute_stats(
         pd.DataFrame({"user": in_user}), rf_in, periods_per_year=window.periods_per_year
     )["user"]

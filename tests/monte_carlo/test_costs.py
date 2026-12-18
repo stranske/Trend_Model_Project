@@ -541,7 +541,7 @@ def test_runner_net_nav_falls_with_costs() -> None:
         assert net.nav_series.iloc[-1] < gross.nav_series.iloc[-1]
         assert net.metrics["cagr"] < gross.metrics["cagr"]
         assert net.metrics["sharpe"] != gross.metrics["sharpe"]
-        assert net.metrics["max_drawdown"] > gross.metrics["max_drawdown"]
+        assert net.metrics["total_cost_drag"] > 0.0
 
 
 def _regime_proxy_price_history() -> pd.DataFrame:
@@ -1124,6 +1124,24 @@ def test_seeded_stochastic_costs_are_deterministic_across_worker_counts(
     other_bps = other_evals[0].diagnostic["costs"]["cost_bps"]
     assert first_bps.nunique() > 1
     assert not np.allclose(first_bps.to_numpy(), other_bps.to_numpy())
+
+
+def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
+    """Opening allocation turnover must debit once on the first OOS return date."""
+    result = _real_net_cost_run(100.0, custom_weights=True)
+    bps = 100.0
+    slippage = 2.0
+    for evaluation in result.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        turnover = costs["turnover"].astype(float)
+        debits = costs["transaction_costs"].astype(float)
+        assert len(turnover) >= 3
+        assert turnover.iloc[0] > 0.0
+        assert (turnover.iloc[1:] == 0.0).all()
+        expected_first = turnover.iloc[0] * (bps / 10000.0) * slippage
+        assert debits.iloc[0] == pytest.approx(expected_first)
+        assert (debits.iloc[1:] == 0.0).all()
+        assert debits.sum() == pytest.approx(evaluation.metrics["total_cost_drag"])
 
 
 @pytest.mark.parametrize("multi_period", [False, True])

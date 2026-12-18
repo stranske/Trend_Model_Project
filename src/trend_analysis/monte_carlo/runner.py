@@ -1817,9 +1817,6 @@ class MonteCarloRunner:
         if isinstance(turnover_attr, pd.Series):
             if out_index is None:
                 return turnover_attr
-            if len(turnover_attr) == 1 and len(out_index) > 1:
-                value = float(turnover_attr.iloc[0])
-                return pd.Series(value, index=out_index, name=turnover_attr.name or "turnover")
             return turnover_attr.reindex(out_index).fillna(0.0)
         turnover_value = turnover_attr if isinstance(turnover_attr, (float, int)) else None
         details = getattr(run_result, "details", None)
@@ -1828,20 +1825,26 @@ class MonteCarloRunner:
             if isinstance(turnover, pd.Series):
                 if out_index is None:
                     return turnover
-                if len(turnover) == 1 and len(out_index) > 1:
-                    value = float(turnover.iloc[0])
-                    return pd.Series(value, index=out_index, name=turnover.name or "turnover")
                 return turnover.reindex(out_index).fillna(0.0)
             if isinstance(turnover, (float, int)):
-                return float(turnover)
+                turnover_value = float(turnover)
             risk_diag = details.get("risk_diagnostics")
             if isinstance(risk_diag, Mapping):
-                turnover_value = risk_diag.get("turnover_value")
-                if isinstance(turnover_value, (float, int)):
-                    return float(turnover_value)
+                diag_value = risk_diag.get("turnover_value")
+                if isinstance(diag_value, (float, int)):
+                    turnover_value = float(diag_value)
         if isinstance(turnover_value, (float, int)):
-            return float(turnover_value)
+            if out_index is None:
+                return float(turnover_value)
+            return self._sparse_opening_turnover(float(turnover_value), out_index)
         return None
+
+    @staticmethod
+    def _sparse_opening_turnover(value: float, out_index: pd.Index) -> pd.Series:
+        series = pd.Series(0.0, index=out_index, name="turnover")
+        if len(out_index) > 0:
+            series.iloc[0] = float(value)
+        return series
 
     def _resolve_nav_return_series(
         self, run_result: Any, *, prefer_user: bool = False
@@ -2127,7 +2130,7 @@ class MonteCarloRunner:
         if out_index is None:
             return None
         value = cast(SupportsFloat, turnover)
-        return pd.Series(float(value), index=out_index, name="turnover")
+        return MonteCarloRunner._sparse_opening_turnover(float(value), out_index)
 
     def _parse_turnover_cap_config(
         self,
