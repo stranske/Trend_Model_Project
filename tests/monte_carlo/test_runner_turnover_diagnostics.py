@@ -1566,6 +1566,54 @@ def test_runner_places_scalar_opening_turnover_on_first_date(monkeypatch) -> Non
     pdt.assert_series_equal(evaluation.turnover_cap_binding, expected_binding, check_freq=False)
 
 
+def test_scalar_opening_turnover_named_regression_fails_when_rebroadcasts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: scalar opening turnover must not broadcast across OOS dates."""
+
+    @staticmethod
+    def _rebroadcast(value: float, out_index: pd.Index) -> pd.Series:
+        return pd.Series(float(value), index=out_index, name="turnover")
+
+    monkeypatch.setattr(MonteCarloRunner, "_sparse_opening_turnover", _rebroadcast)
+
+    dates = pd.date_range("2021-05-31", periods=3, freq="ME")
+    returns = pd.DataFrame({"Date": dates, "Asset": [0.01, 0.02, 0.03]})
+    metrics = pd.DataFrame({"cagr": [0.1]}, index=["user_weight"])
+    run_result = RunResult(
+        metrics=metrics,
+        details={},
+        seed=0,
+        environment={},
+        turnover=0.2,
+    )
+
+    def _fake_run_simulation(*_args, **_kwargs):
+        return run_result
+
+    monkeypatch.setattr(
+        "trend_analysis.monte_carlo.runner.run_simulation",
+        _fake_run_simulation,
+    )
+
+    runner = MonteCarloRunner(_scenario(), base_config=_base_config(max_turnover=0.15))
+    context = _PathContext(
+        path_id=2,
+        prices=pd.DataFrame(),
+        returns=returns,
+        score_frame=pd.DataFrame(),
+        path_hash="hash",
+        seed=999,
+    )
+
+    evaluation = runner._evaluate_strategy(StrategyVariant(name="base"), context)
+    diagnostic = evaluation.diagnostic or {}
+    expected_turnover = pd.Series([0.2, 0.0, 0.0], index=dates, name="turnover")
+    expected_turnover.index.name = "Date"
+    with pytest.raises(AssertionError):
+        pdt.assert_series_equal(diagnostic["turnover"], expected_turnover, check_freq=False)
+
+
 def test_results_include_turnover_binding_diagnostics(monkeypatch) -> None:
     dates = pd.date_range("2021-01-31", periods=2, freq="ME")
     turnover = pd.Series([0.1, 0.25], index=dates, name="turnover")

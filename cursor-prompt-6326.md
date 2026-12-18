@@ -93,12 +93,12 @@ The PR is complete when ALL of these are satisfied:
 ### Recently Attempted Tasks
 Avoid repeating these unless a task needs explicit follow-up:
 
-- Add a multiple-date opening-trade case to `tests/monte_carlo/test_costs.py` with independent expected debits.
 - Add turnover and gross/net output assertions to `tests/monte_carlo/test_runner_turnover_diagnostics.py`.
 - Run `python -m pytest -q tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py`. The single-period case has one dated opening debit and zero subsequent debits without another trade.
+- The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
 
 ### Suggested Next Task
-- The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
+- Temporarily re-bill the opening turnover on subsequent observations and capture the named regression failure. Restore the one-debit behavior and rerun.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_
