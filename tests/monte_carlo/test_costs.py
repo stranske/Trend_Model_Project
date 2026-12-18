@@ -1158,6 +1158,40 @@ def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
         assert debits.sum() == pytest.approx(evaluation.metrics["total_cost_drag"])
 
 
+def test_opening_turnover_controls_preserve_gross_zero_cost_and_multiperiod_paths() -> None:
+    """Named controls: gross/net identity at zero bps, one debit per single-period path, two MC paths in MP."""
+    zero_cost = _real_net_cost_run(0.0, custom_weights=True)
+    for evaluation in zero_cost.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        debits = costs["transaction_costs"].astype(float)
+        assert (debits == 0.0).all()
+        pd.testing.assert_series_equal(costs["gross_returns"], costs["net_returns"])
+
+    single_period = _real_net_cost_run(100.0, custom_weights=True)
+    for evaluation in single_period.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        gross = costs["gross_returns"].astype(float)
+        debits = costs["applied_debits"].astype(float)
+        turnover = costs["turnover"].astype(float)
+        assert turnover.iloc[0] > 0.0
+        assert (turnover.iloc[1:] == 0.0).all()
+        assert (debits.iloc[1:] == 0.0).all()
+        pd.testing.assert_series_equal(costs["net_returns"], gross - debits)
+
+    multi_period = _real_net_cost_run(100.0, multi_period=True, custom_weights=True)
+    assert len(multi_period.evaluations) == 2
+    for evaluation in multi_period.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        gross = costs["gross_returns"].astype(float)
+        debits = costs["applied_debits"].astype(float)
+        turnover = costs["turnover"].astype(float)
+        assert debits.index.equals(gross.index)
+        assert len(gross) > len(costs["transaction_costs"])
+        assert (turnover.fillna(0.0) > 0.0).sum() == 1
+        assert (debits != 0.0).sum() == 1
+        pd.testing.assert_series_equal(costs["net_returns"], gross - debits)
+
+
 def test_single_period_opening_turnover_named_regression_fails_when_rebilled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

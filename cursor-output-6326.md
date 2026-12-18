@@ -1,10 +1,7 @@
 ## Verification (keepalive)
 
-**Command:** `python -m pytest -q tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py`
+- `python -m pytest -q tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py -m "not slow"`: **79 passed** (after `test_opening_turnover_controls_preserve_gross_zero_cost_and_multiperiod_paths`).
+- `black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' tests/monte_carlo/test_costs.py`: pass.
+- Rebilling guard: `test_single_period_opening_turnover_named_regression_fails_when_rebilled` expects `AssertionError` when legacy rebilling is simulated via monkeypatch; clean tree passes named suite.
 
-**Result:** 78 passed (2025-12-18)
-
-**Notes:**
-- Single-period opening turnover debits once on the first OOS return date; zero-cost and multiperiod controls preserved in named tests.
-- Deliberate-break guard: `test_single_period_opening_turnover_named_regression_fails_when_rebilled` monkeypatches legacy rebilling and asserts failure.
-- Task checkboxes reconciled after commits `2d326efb7`–`375ea2f07` (portfolio dated turnover, runner carry-through, cost/diagnostic tests).
+All PR tasks and acceptance criteria reconciled to complete in `cursor-prompt-6326.md` (GitHub PR body update requires `GH_TOKEN` in this runner).
