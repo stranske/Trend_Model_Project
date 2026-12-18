@@ -1008,6 +1008,12 @@ def test_coerce_turnover_series_scalar_sparse_on_first_date() -> None:
     assert out.tolist() == pytest.approx([0.15, 0.0])
 
 
+def test_sparse_opening_turnover_empty_index_is_empty_series() -> None:
+    out = MonteCarloRunner._sparse_opening_turnover(0.25, pd.DatetimeIndex([]))
+    assert isinstance(out, pd.Series)
+    assert out.empty
+
+
 def test_period_results_index_skips_non_mapping_entries() -> None:
     runner = _runner()
     assert runner._period_results_index(["not-a-mapping"]) is None
