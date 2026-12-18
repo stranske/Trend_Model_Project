@@ -1,24 +1,8 @@
 ## Verification (keepalive)
 
-**Named tests**
+- `python -m pytest -q tests/test_pipeline_run_analysis_helpers.py::test_assemble_analysis_output_exports_dated_opening_turnover tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py -m "not slow"` → **82 passed**
+- Deliberate-break guards (rebilling/rebroadcast) remain in `test_single_period_opening_turnover_named_regression_fails_when_rebilled` and `test_scalar_opening_turnover_named_regression_fails_when_rebroadcasts`; both pass under restored one-debit behavior.
 
-```bash
-python -m pytest -q tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py -m "not slow"
-```
+## This round
 
-Result: 80 passed (prior round); 81 passed after adding `test_assemble_analysis_output_exports_dated_opening_turnover`.
-
-**Deliberate-break guards**
-
-```bash
-python -m pytest -q \
-  tests/monte_carlo/test_costs.py::test_single_period_opening_turnover_named_regression_fails_when_rebilled \
-  tests/monte_carlo/test_runner_turnover_diagnostics.py::test_scalar_opening_turnover_named_regression_fails_when_rebroadcasts \
-  -m "not slow"
-```
-
-Result: 2 passed (regression harness fails as expected when opening turnover is re-billed / re-broadcast).
-
-**Task reconciliation**
-
-All seven items under “Additional PR tasks” match completed work (portfolio dated turnover, runner resolution, `test_costs` / `test_runner_turnover_diagnostics`, named pytest run, control coverage, deliberate-break tests). Mark those PR-body checkboxes `[x]` when the keepalive job has `GH_TOKEN`; this agent run had no API token for `gh pr edit`.
+- Export an OOS-aligned sparse `turnover` series from `_assemble_analysis_output` so Monte Carlo cost resolution can consume `details["turnover"]` (mirroring multi-period) while `risk_diagnostics.turnover` keeps the dated opening observation.

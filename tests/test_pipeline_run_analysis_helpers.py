@@ -451,6 +451,11 @@ def test_assemble_analysis_output_exports_dated_opening_turnover(
     assert exported.index[0] == first_oos
     assert exported.iloc[0] == pytest.approx(turnover_value)
 
+    aligned = result.value["turnover"].astype(float)
+    assert aligned.index.equals(window.out_df.index)
+    assert aligned.iloc[0] == pytest.approx(turnover_value)
+    assert (aligned.iloc[1:] == 0.0).all()
+
 
 @pytest.mark.serial
 def test_compute_weights_scopes_signal_inputs_to_window(

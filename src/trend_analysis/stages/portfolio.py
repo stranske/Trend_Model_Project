@@ -810,6 +810,23 @@ def _compute_weights_and_stats(
     )
 
 
+def _opening_turnover_series_for_export(
+    risk_diagnostics: RiskDiagnostics,
+    out_index: pd.Index,
+) -> pd.Series:
+    """Align opening-turnover diagnostics onto the out-of-sample return calendar."""
+    if len(out_index) == 0:
+        return pd.Series(dtype=float, name="turnover")
+    turnover_raw = risk_diagnostics.turnover
+    if isinstance(turnover_raw, pd.Series) and len(turnover_raw) > 0:
+        return turnover_raw.reindex(out_index).fillna(0.0).astype(float).rename("turnover")
+    series = pd.Series(0.0, index=out_index, name="turnover", dtype=float)
+    turnover_value = float(risk_diagnostics.turnover_value)
+    if np.isfinite(turnover_value):
+        series.iloc[0] = turnover_value
+    return series
+
+
 def _assemble_analysis_output(
     preprocess: _PreprocessStage,
     window: _WindowStage,
@@ -937,6 +954,11 @@ def _assemble_analysis_output(
         "missing": selection.missing_indices,
     }
 
+    turnover_for_costs = _opening_turnover_series_for_export(
+        computation.risk_diagnostics,
+        out_df.index,
+    )
+
     return pipeline_success(
         {
             "selected_funds": fund_cols,
@@ -971,6 +993,7 @@ def _assemble_analysis_output(
             "weight_engine_diagnostics": computation.weight_engine_diagnostics,
             "preprocessing": preprocess.preprocess_info,
             "preprocessing_summary": preprocess.preprocess_info.get("summary"),
+            "turnover": turnover_for_costs,
             "risk_diagnostics": {
                 "asset_volatility": computation.risk_diagnostics.asset_volatility,
                 "portfolio_volatility": computation.risk_diagnostics.portfolio_volatility,
