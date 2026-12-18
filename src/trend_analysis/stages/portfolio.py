@@ -971,7 +971,6 @@ def _assemble_analysis_output(
             "weight_engine_diagnostics": computation.weight_engine_diagnostics,
             "preprocessing": preprocess.preprocess_info,
             "preprocessing_summary": preprocess.preprocess_info.get("summary"),
-            "turnover": computation.risk_diagnostics.turnover,
             "risk_diagnostics": {
                 "asset_volatility": computation.risk_diagnostics.asset_volatility,
                 "portfolio_volatility": computation.risk_diagnostics.portfolio_volatility,
