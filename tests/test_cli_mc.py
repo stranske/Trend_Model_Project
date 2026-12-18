@@ -2373,3 +2373,147 @@ def test_mc_run_without_data_or_csv_path_raises_value_error(
     assert rc == 1
     err = capsys.readouterr().err
     assert "price_history must be provided or data.csv_path must be configured" in err
+
+
+def test_mc_run_cli_daily_input_monthly_eval_scenario_cost_annualization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import numpy as np
+
+    from trend_analysis.util.frequency import detect_frequency
+
+    dates = pd.date_range("2020-01-01", periods=600, freq="B")
+    rng = np.random.default_rng(42)
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": 100.0 * np.cumprod(1.0 + rng.normal(0.0005, 0.01, len(dates))),
+            "AssetB": 100.0 * np.cumprod(1.0 + rng.normal(0.0003, 0.008, len(dates))),
+            "AssetC": 100.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.009, len(dates))),
+        }
+    )
+    data_path = tmp_path / "daily_prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    scenario_path = tmp_path / "daily_input_monthly_eval.yml"
+    scenario_path.write_text(
+        """
+scenario:
+  name: daily_input_monthly_eval
+  description: Daily input evaluated monthly with scenario costs
+
+base_config: config/defaults.yml
+
+data:
+  frequency: D
+  allow_risk_free_fallback: true
+
+multi_period:
+  frequency: M
+  in_sample_len: 6
+  out_sample_len: 3
+  start: "2020-01"
+  end: "2022-12"
+
+monte_carlo:
+  mode: two_layer
+  n_paths: 1
+  horizon_years: 2.0
+  frequency: D
+  seed: 7
+  jobs: 1
+
+costs:
+  kind: regime_stochastic
+  default_regime: calm
+  calm:
+    trade_cost_bps:
+      kind: fixed
+      value: 50.0
+
+strategy_set:
+  curated:
+    - name: DailyInputMonthlyEval
+      overrides:
+        portfolio:
+          selection_mode: all
+          weighting:
+            name: equal
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+
+    captured_results: list[MonteCarloResults] = []
+    original_run = runner_module.MonteCarloRunner.run
+
+    def _capture_run(
+        self: runner_module.MonteCarloRunner, *args: Any, **kwargs: Any
+    ) -> MonteCarloResults:
+        res = original_run(self, *args, **kwargs)
+        captured_results.append(res)
+        return res
+
+    monkeypatch.setattr(runner_module.MonteCarloRunner, "run", _capture_run)
+
+    output_dir = tmp_path / "cli_bundle"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert rc == 0, f"CLI run failed:\n{captured.err}"
+    assert len(captured_results) == 1
+    mc_results = captured_results[0]
+    assert not mc_results.errors, mc_results.errors
+    assert len(mc_results.evaluations) == 1
+
+    evaluation = mc_results.evaluations[0]
+    costs = evaluation.diagnostic["costs"]
+    net_returns = costs["net_returns"]
+    assert isinstance(net_returns, pd.Series)
+    assert isinstance(net_returns.index, pd.DatetimeIndex)
+    assert len(net_returns) >= 2
+    assert detect_frequency(net_returns.index).code == "M"
+    assert costs["applied_debits"].sum() > 0.0
+
+    expected_cagr = float((1.0 + net_returns).prod() ** (12.0 / len(net_returns)) - 1.0)
+    expected_vol = float(net_returns.std(ddof=1) * np.sqrt(12.0))
+    daily_cagr = float((1.0 + net_returns).prod() ** (252.0 / len(net_returns)) - 1.0)
+    daily_vol = float(net_returns.std(ddof=1) * np.sqrt(252.0))
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    summary_df = pd.read_csv(output_dir / "summary.csv")
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest["settings"]["frequency"] == "D"
+    assert manifest["results"]["errors"] == 0
+    assert manifest["results"]["failed_evaluations"] == 0
+
+    assert results_df.loc[0, "strategy"] == "DailyInputMonthlyEval"
+    assert results_df.loc[0, "metric_source"] == "scenario_cost_net"
+    assert results_df.loc[0, "cagr"] == pytest.approx(expected_cagr)
+    assert results_df.loc[0, "vol"] == pytest.approx(expected_vol)
+    assert not np.isclose(results_df.loc[0, "cagr"], daily_cagr)
+    assert not np.isclose(results_df.loc[0, "vol"], daily_vol)
+
+    assert summary_df.loc[0, "strategy"] == "DailyInputMonthlyEval"
+    assert summary_df.loc[0, "cagr"] == pytest.approx(expected_cagr)
+    assert summary_df.loc[0, "vol"] == pytest.approx(expected_vol)
