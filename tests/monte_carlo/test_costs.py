@@ -1145,12 +1145,16 @@ def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
         costs = evaluation.diagnostic["costs"]
         turnover = costs["turnover"].astype(float)
         debits = costs["transaction_costs"].astype(float)
+        applied = costs["applied_debits"].astype(float)
         assert len(turnover) >= 3
         assert turnover.iloc[0] > 0.0
         assert (turnover.iloc[1:] == 0.0).all()
-        expected_first = turnover.iloc[0] * (bps / 10000.0) * slippage
-        assert debits.iloc[0] == pytest.approx(expected_first)
+        # Each OOS date's debit depends only on that date's turnover (no rebilling).
+        for date, t_over, debit in zip(turnover.index, turnover, debits, strict=True):
+            expected = float(t_over) * (bps / 10000.0) * slippage
+            assert debit == pytest.approx(expected), date
         assert (debits.iloc[1:] == 0.0).all()
+        pd.testing.assert_series_equal(applied, debits)
         assert debits.sum() == pytest.approx(evaluation.metrics["total_cost_drag"])
 
 
