@@ -37,10 +37,30 @@ Before you commit or push any Python (`.py`) changes, you MUST:
   `docs/acceptance/`) or tests that assert on a source file's bytes, unless a Task names that file.
 - Record the test commands you ran and the deliberate-break result in the PR body or a PR comment.
 
+**COVERAGE TASKS - SPECIAL RULES:**
+If a task mentions "coverage" or a percentage target (e.g., "≥95%", "to 95%"), you MUST:
+1. After adding tests, run TARGETED coverage verification to avoid timeouts:
+   - For a specific script like `scripts/foo.py`, run:
+     `pytest tests/scripts/test_foo.py --cov=scripts/foo --cov-report=term-missing -m "not slow"`
+   - If no matching test file exists, run:
+     `pytest tests/ --cov=scripts/foo --cov-report=term-missing -m "not slow" -x`
+2. Find the specific script in the coverage output table
+3. Verify the `Cover` column shows the target percentage or higher
+4. Only mark the task complete if the actual coverage meets the target
+5. If coverage is below target, add more tests until it meets the target
+
+IMPORTANT: Always use `-m "not slow"` to skip slow integration tests that may timeout.
+IMPORTANT: Use targeted `--cov=scripts/specific_module` instead of `--cov=scripts` for faster feedback.
+
+A coverage task is NOT complete just because you added tests. It is complete ONLY when the coverage command output confirms the target is met.
+
+**The Tasks and Acceptance Criteria are provided in the appendix below.** Work through them in order.
+
+## Run context
 ---
 ## PR Tasks and Acceptance Criteria
 
-**Progress:** 4/4 tasks complete, 0 remaining
+**Progress:** 14/14 tasks complete, 0 remaining
 
 ### Scope
 A single-period opening allocation can appear as turnover on each out-of-sample date. The scenario-cost contract charges a completed rebalance once, so repeated debits can materially understate the evaluated net series. Current evidence is at `src/trend_analysis/stages/portfolio.py:540`.
@@ -53,6 +73,16 @@ Complete these in order. Mark checkbox done ONLY after implementation is verifie
 - [x] Add a multiple-date opening-trade case to `tests/monte_carlo/test_costs.py` with independent expected debits.
 - [x] Add turnover and gross/net output assertions to `tests/monte_carlo/test_runner_turnover_diagnostics.py`.
 
+### Additional PR tasks
+
+- [x] Attach the opening rebalance to the first affected return date in the single-period path in `src/trend_analysis/stages/portfolio.py`.
+- [x] Carry the dated turnover series into the cost evaluation in `src/trend_analysis/monte_carlo/runner.py`.
+- [x] Add a multiple-date opening-trade case to `tests/monte_carlo/test_costs.py` with independent expected debits.
+- [x] Add turnover and gross/net output assertions to `tests/monte_carlo/test_runner_turnover_diagnostics.py`.
+- [x] Run `python -m pytest -q tests/monte_carlo/test_costs.py tests/monte_carlo/test_runner_turnover_diagnostics.py`. The single-period case has one dated opening debit and zero subsequent debits without another trade.
+- [x] The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
+- [x] Temporarily re-bill the opening turnover on subsequent observations and capture the named regression failure. Restore the one-debit behavior and rerun.
+
 ### Acceptance Criteria
 The PR is complete when ALL of these are satisfied:
 
@@ -60,9 +90,24 @@ The PR is complete when ALL of these are satisfied:
 - [x] The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
 - [x] Temporarily re-bill the opening turnover on subsequent observations and capture the named regression failure. Restore the one-debit behavior and rerun.
 
+### Recently Attempted Tasks
+Avoid repeating these unless a task needs explicit follow-up:
+
+- The named tests also preserve gross returns, a zero-cost control, and a multiperiod control with two actual rebalances.
+- Temporarily re-bill the opening turnover on subsequent observations and capture the named regression failure. Restore the one-debit behavior and rerun.
+- Attach the opening rebalance to the first affected return date in the single-period path in `src/trend_analysis/stages/portfolio.py`.
+
+### Suggested Next Task
+- Attach the opening rebalance to the first affected return date in the single-period path in `src/trend_analysis/stages/portfolio.py`.
+
 ### Source Context
+_For additional background, check these linked issues/PRs:_
 
 Base: main
 Head: cursor/issue-6324
 
 Source: https://github.com/stranske/Trend_Model_Project/issues/6324
+
+<!-- auto-status-summary:start -->
+
+---
