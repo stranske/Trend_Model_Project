@@ -1126,6 +1126,16 @@ def test_seeded_stochastic_costs_are_deterministic_across_worker_counts(
     assert not np.allclose(first_bps.to_numpy(), other_bps.to_numpy())
 
 
+def test_single_period_opening_turnover_zero_cost_preserves_gross() -> None:
+    """Zero scenario bps must leave gross and net identical across single-period OOS."""
+    result = _real_net_cost_run(0.0, custom_weights=True)
+    for evaluation in result.evaluations:
+        costs = evaluation.diagnostic["costs"]
+        debits = costs["transaction_costs"].astype(float)
+        assert (debits == 0.0).all()
+        pd.testing.assert_series_equal(costs["gross_returns"], costs["net_returns"])
+
+
 def test_single_period_opening_turnover_debits_independent_dates_only() -> None:
     """Opening allocation turnover must debit once on the first OOS return date."""
     result = _real_net_cost_run(100.0, custom_weights=True)
