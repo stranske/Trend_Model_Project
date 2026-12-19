@@ -328,6 +328,7 @@ pluggy==1.6.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 pre-commit==4.7.0
     # via trend-model (pyproject.toml)
 prompt-toolkit==3.0.52
@@ -399,7 +400,7 @@ pytest-regressions==2.11.0
     #   app-baseline-kit
 pytest-rerunfailures==16.7
     # via trend-model (pyproject.toml)
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via trend-model (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via
@@ -446,7 +447,7 @@ rpds-py==0.30.0
     # via
     #   jsonschema
     #   referencing
-ruff==0.17.6
+ruff==0.17.7
     # via trend-model (pyproject.toml)
 scipy==1.18.0
     # via trend-model (pyproject.toml)
