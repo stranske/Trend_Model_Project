@@ -109,3 +109,39 @@ def test_wrong_unit_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]
 
     captured = capsys.readouterr()
     assert "percent_per_period" in captured.err
+
+
+def test_single_observation_entity_writes_null_volatility(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw_fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    first_return = next(
+        fact for fact in raw_fixture["facts"] if fact.get("ontology_key") == "perf.period_return"
+    )
+    single_payload = {**raw_fixture, "facts": [first_return]}
+    single_facts = tmp_path / "single_fact.json"
+    single_facts.write_text(json.dumps(single_payload), encoding="utf-8")
+    out_dir = tmp_path / "single_out"
+
+    rc = main([str(single_facts), "--out", str(out_dir)])
+    assert rc == 0
+
+    metrics_text = (out_dir / "metrics.json").read_text(encoding="utf-8")
+
+    def _reject_non_standard_constant(token: str) -> None:
+        raise AssertionError(f"non-standard JSON constant emitted: {token}")
+
+    payload = json.loads(metrics_text, parse_constant=_reject_non_standard_constant)
+    assert len(payload["entities"]) == 1
+    entity = payload["entities"][0]
+    expected_annual_return = (1 + first_return["value"]) ** 12 - 1
+    assert entity["entity_ref"] == ENTITY
+    assert entity["periods"] == 1
+    assert entity["first_period_end"] == first_return["period_end"]
+    assert entity["last_period_end"] == first_return["period_end"]
+    assert entity["annual_return"] == pytest.approx(expected_annual_return, abs=1e-12)
+    assert entity["volatility"] is None
+
+    captured = capsys.readouterr()
+    assert f"{ENTITY} periods=1 frequency=M annual_return=" in captured.out
+    assert "volatility=null" in captured.out

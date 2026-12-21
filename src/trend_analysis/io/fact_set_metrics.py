@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -35,10 +36,15 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _as_float(value: float | pd.Series) -> float:
+def _as_optional_float(value: float | pd.Series) -> float | None:
     if isinstance(value, pd.Series):  # pragma: no cover - Series input returns a scalar float
         raise TypeError("expected scalar float metric for Series input")
-    return float(value)
+    result = float(value)
+    return result if math.isfinite(result) else None
+
+
+def _format_metric(value: float | None) -> str:
+    return "null" if value is None else f"{value:.10f}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -60,8 +66,8 @@ def main(argv: list[str] | None = None) -> int:
         series = frame.loc[valid_mask, entity_ref]
         valid_dates = frame.loc[valid_mask, _DATE_COLUMN]
 
-        ann_ret = _as_float(annual_return(series, periods_per_year=ppy))
-        vol = _as_float(volatility(series, periods_per_year=ppy))
+        ann_ret = _as_optional_float(annual_return(series, periods_per_year=ppy))
+        vol = _as_optional_float(volatility(series, periods_per_year=ppy))
 
         entities.append(
             {
@@ -84,14 +90,15 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "metrics.json").write_text(
-        json.dumps(payload, indent=2) + "\n",
+        json.dumps(payload, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
 
     for item in entities:
         print(
             f"{item['entity_ref']} periods={item['periods']} frequency={frequency} "
-            f"annual_return={item['annual_return']:.10f} volatility={item['volatility']:.10f}"
+            f"annual_return={_format_metric(item['annual_return'])} "
+            f"volatility={_format_metric(item['volatility'])}"
         )
 
     return 0
