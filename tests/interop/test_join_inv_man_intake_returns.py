@@ -91,7 +91,16 @@ def test_interop_joins_declares_r1_returns_path() -> None:
                 "tests/interop/test_join_inv_man_intake_returns.py::"
                 "test_reference_run_returns_give_same_annual_return_and_volatility"
             ),
-        }
+        },
+        {
+            "id": "R1R",
+            "stage": "real_documents",
+            "upstream": "stranske/Inv-Man-Intake",
+            "test": (
+                "tests/interop/test_join_inv_man_intake_real_documents.py::"
+                "test_real_documents_give_published_c_fund_returns_and_metrics"
+            ),
+        },
     ]
 
 
