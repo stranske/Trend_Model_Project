@@ -9,6 +9,29 @@
         "facts.json": "394f603791048218a2dfbb5d2e2b98da4ee5983f997fce1a87c9c8fb06fbf928",
         "source/summit_arc_track_record_returns.xlsx": "7061bc04675ed5572bbed7144cd3a5fd17a1eabec0a50c44981523fff806d009"
       }
+    },
+    {
+      "name": "inv-man-intake-real-documents-returns",
+      "producer": "stranske/Inv-Man-Intake",
+      "commit": "ec9b4399149f994c24f34e41b12689ba3e53bbf0",
+      "command": "bash scripts/emit_real_document_returns_run.sh <dir>",
+      "files": {
+        "facts.json": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+      },
+      "sources": {
+        "frtib-ipr-2025-05.pdf": "934dc3922fabb89b8f45a69367815f987ae5b70f187fb83c78f21a42951caa05",
+        "frtib-ipr-2025-06.pdf": "e4d5bc93895cbf3b640d1382cd93eca2ed66265649c2319b1015509b9e4b4037",
+        "frtib-ipr-2025-07.pdf": "1a34f2ed5074ef0edd8a67e7cc3e43d4bddfd723420304d61179993e9fb56344",
+        "frtib-ipr-2025-08.pdf": "c2b6cbfc25297b5fce1ce3f98dff3bb48e60c46209a13810aeb8d1a92898bc13",
+        "frtib-ipr-2025-09.pdf": "04fad36aea4100d3a9b188b580966a9a0b3b6adbcd5e4a74de7a3705b8a2d56d",
+        "frtib-ipr-2025-10.pdf": "c181a628667cf6814fe497378f5c67ddb34bfcb9aa6b26bb56623315f51bfd28",
+        "frtib-ipr-2025-11.pdf": "a97e97fb8b0219475749b904be437dcceb1d5ce6268fba22845f77fac4925ed2",
+        "frtib-ipr-2025-12.pdf": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c",
+        "frtib-ipr-2026-01.pdf": "d9e66baaa76e71d2cb979ab8fede7bcaca783b10023562192ee19edcbed465bb",
+        "frtib-ipr-2026-02.pdf": "4fbd974c0ca33e7890de2c25f22f32d2c3d1b5087f374e24542725f2af7d66a2",
+        "frtib-ipr-2026-03.pdf": "15f3ca0d10d9cf612eb8efb00bbabbc7e4c61e7838ea5c8fff7c8b7e9ea78454",
+        "frtib-ipr-2026-04.pdf": "0de934b4fb4b727ef6a4597417563d345cd63e81a759416446ad4e440ca3aa39"
+      }
     }
   ]
 }
