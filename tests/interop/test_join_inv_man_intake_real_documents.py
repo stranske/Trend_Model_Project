@@ -92,7 +92,8 @@ def test_real_document_facts_match_pins() -> None:
 
     file_hashes = pin["files"]
     assert isinstance(file_hashes, dict)
-    assert "facts.json" in file_hashes
+    assert set(file_hashes) == {"facts.json"}
+    assert sorted(path.name for path in RUN_DIR.iterdir()) == ["facts.json"]
     for relative_path, expected_sha in file_hashes.items():
         target = RUN_DIR / relative_path
         assert target.is_file(), f"missing pinned file: {target}"
