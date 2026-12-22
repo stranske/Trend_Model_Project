@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pandas as pd
@@ -71,11 +72,15 @@ def main(argv: list[str] | None = None) -> int:
     facts_path = out_dir / "facts.json"
 
     try:
-        frame, frequency = load_fact_set_returns_with_frequency(input_path)
-        ppy = periods_per_year(frequency)
         if facts_path.exists() and facts_path.samefile(input_path):
             raise ValueError("choose an output directory that does not overwrite the input facts")
         input_bytes = input_path.read_bytes()
+        # Use the same bytes for calculation and provenance even if the input is replaced.
+        with TemporaryDirectory() as temp_dir:
+            snapshot = Path(temp_dir) / "facts.json"
+            snapshot.write_bytes(input_bytes)
+            frame, frequency = load_fact_set_returns_with_frequency(snapshot)
+        ppy = periods_per_year(frequency)
         input_sha256 = sha256(input_bytes).hexdigest()
         return_facts = sorted(
             (
