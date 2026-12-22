@@ -6,12 +6,17 @@ import argparse
 import json
 import math
 import sys
+from collections import defaultdict
+from collections.abc import Iterable
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from trend_analysis.io.fact_set_returns import (
+    FACT_SET_SCHEMA_VERSION,
+    RETURN_ONTOLOGY_KEY,
     load_fact_set_returns_with_frequency,
     periods_per_year,
 )
@@ -47,19 +52,52 @@ def _format_metric(value: float | None) -> str:
     return "null" if value is None else f"{value:.10f}"
 
 
+def max_drawdown_from_start(values: Iterable[float]) -> float:
+    """Return maximum drawdown with a baseline wealth of one before any returns."""
+    wealth = peak = 1.0
+    drawdown = 0.0
+    for value in values:
+        wealth *= 1 + value
+        peak = max(peak, wealth)
+        drawdown = max(drawdown, (peak - wealth) / peak)
+    return drawdown
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Load return facts, write ``DIR/metrics.json``, and print one summary line per entity."""
+    """Load return facts, write metrics and facts JSON, and print per-entity summaries."""
     args = _build_parser().parse_args(argv)
+    input_path = Path(args.facts)
+    out_dir = Path(args.out)
+    facts_path = out_dir / "facts.json"
 
     try:
-        frame, frequency = load_fact_set_returns_with_frequency(args.facts)
+        frame, frequency = load_fact_set_returns_with_frequency(input_path)
         ppy = periods_per_year(frequency)
+        if facts_path.exists() and facts_path.samefile(input_path):
+            raise ValueError("choose an output directory that does not overwrite the input facts")
+        input_bytes = input_path.read_bytes()
+        input_sha256 = sha256(input_bytes).hexdigest()
+        return_facts = sorted(
+            (
+                fact
+                for fact in json.loads(input_bytes.decode("utf-8"))["facts"]
+                if isinstance(fact, dict) and fact.get("ontology_key") == RETURN_ONTOLOGY_KEY
+            ),
+            key=lambda fact: fact["period_end"],
+        )
+        refs_by_entity: dict[str, list[str]] = defaultdict(list)
+        for fact in return_facts:
+            variable_id = fact.get("variable_id")
+            if not isinstance(variable_id, str) or not variable_id.strip():
+                raise ValueError(f"{RETURN_ONTOLOGY_KEY} fact needs a variable_id for citation")
+            refs_by_entity[fact["entity_ref"]].append(variable_id)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
     entity_columns = sorted(col for col in frame.columns if col != _DATE_COLUMN)
     entities: list[dict[str, Any]] = []
+    facts: list[dict[str, Any]] = []
     # Iterate per entity because each entity may have a distinct non-null date mask.
     for entity_ref in entity_columns:
         valid_mask = frame[entity_ref].notna()
@@ -68,17 +106,57 @@ def main(argv: list[str] | None = None) -> int:
 
         ann_ret = _as_optional_float(annual_return(series, periods_per_year=ppy))
         vol = _as_optional_float(volatility(series, periods_per_year=ppy))
+        window_start = valid_dates.iloc[0].strftime("%Y-%m-%d")
+        window_end = valid_dates.iloc[-1].strftime("%Y-%m-%d")
 
         entities.append(
             {
                 "entity_ref": entity_ref,
                 "periods": int(len(series)),
-                "first_period_end": valid_dates.iloc[0].strftime("%Y-%m-%d"),
-                "last_period_end": valid_dates.iloc[-1].strftime("%Y-%m-%d"),
+                "first_period_end": window_start,
+                "last_period_end": window_end,
                 "annual_return": ann_ret,
                 "volatility": vol,
             }
         )
+
+        fact_refs = refs_by_entity[entity_ref]
+        for ontology_key, value, unit in (
+            ("perf.annual_return", ann_ret, "ratio_per_year"),
+            ("perf.annual_volatility", vol, "ratio_per_year"),
+            ("perf.max_drawdown", max_drawdown_from_start(series), "ratio"),
+        ):
+            key = f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}"
+            variable_id = "var:" + sha256(key.encode("utf-8")).hexdigest()
+            evidence_hash = sha256(variable_id.encode("utf-8")).hexdigest()
+            facts.append(
+                {
+                    "schema_version": "tracked-variable/v1",
+                    "variable_id": variable_id,
+                    "ontology_key": ontology_key,
+                    "entity_ref": entity_ref,
+                    "document_id": f"document:{input_sha256}",
+                    "value": value,
+                    "unit": unit,
+                    "window_start": window_start,
+                    "window_end": window_end,
+                    "frequency": frequency,
+                    "status": "asserted",
+                    "evidence": {
+                        "schema_version": "evidence-object/v1",
+                        "evidence_id": f"evidence:sha256:{evidence_hash}",
+                        "fact_ref": variable_id,
+                        "source_id": input_sha256,
+                        "method": "computed",
+                        "excerpt": (
+                            f"{ontology_key} computed by trend_analysis.io.fact_set_metrics "
+                            f"from {len(fact_refs)} {RETURN_ONTOLOGY_KEY} facts"
+                        ),
+                        "locator": {"fact_refs": fact_refs},
+                    },
+                    "provenance": {"document": {"source_id": input_sha256}, "mirror": {}},
+                }
+            )
 
     payload = {
         "schema_version": METRICS_SCHEMA_VERSION,
@@ -87,10 +165,19 @@ def main(argv: list[str] | None = None) -> int:
         "entities": entities,
     }
 
-    out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "metrics.json").write_text(
         json.dumps(payload, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    fact_set = {
+        "schema_version": FACT_SET_SCHEMA_VERSION,
+        "producer": "stranske/Trend_Model_Project",
+        "dictionary_version": "1",
+        "facts": facts,
+    }
+    facts_path.write_text(
+        json.dumps(fact_set, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
 
