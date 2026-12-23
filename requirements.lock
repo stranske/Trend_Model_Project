@@ -24,7 +24,7 @@ anyio==4.13.0
     #   starlette
     #   streamlit
     #   watchfiles
-ast-serialize==0.12.1
+ast-serialize==0.13.1
     # via mypy
 asttokens==3.0.1
     # via stack-data
@@ -227,7 +227,7 @@ langsmith==0.10.9
     #   langchain-classic
     #   langchain-community
     #   langchain-core
-librt==0.16.0
+librt==0.17.0
     # via mypy
 markupsafe==3.0.3
     # via jinja2
@@ -243,12 +243,13 @@ multidict==6.7.1
     # via
     #   aiohttp
     #   yarl
-mypy==2.4.1
+mypy==2.5.0
     # via trend-model (pyproject.toml)
-mypy-extensions==1.1.0
+mypy-extensions==1.2.0
     # via
     #   black
     #   isort
+    #   librt
     #   mypy
     #   typing-inspect
 narwhals==2.20.0
@@ -328,6 +329,7 @@ pluggy==1.6.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 pre-commit==4.7.0
     # via trend-model (pyproject.toml)
 prompt-toolkit==3.0.52
@@ -399,7 +401,7 @@ pytest-regressions==2.11.0
     #   app-baseline-kit
 pytest-rerunfailures==16.7
     # via trend-model (pyproject.toml)
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via trend-model (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via
@@ -446,7 +448,7 @@ rpds-py==0.30.0
     # via
     #   jsonschema
     #   referencing
-ruff==0.17.6
+ruff==0.17.8
     # via trend-model (pyproject.toml)
 scipy==1.18.0
     # via trend-model (pyproject.toml)
