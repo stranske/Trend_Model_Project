@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCER = ROOT / "interop" / "producer.json"
 ENVELOPE_FILES = {"run.json", "manifest.json"}
+# Sections the Workflows backplane registry requires of this producer under strict conformance.
+REGISTRY_REQUIRED_SECTIONS = ("cost", "latency", "warnings", "identity_refs")
+
+
+def _load_envelope_writer():
+    path = ROOT / "scripts" / "write_reference_envelope.py"
+    spec = importlib.util.spec_from_file_location("write_reference_envelope", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
 
 
 def _env() -> dict[str, str]:
@@ -65,3 +80,34 @@ def test_reference_run_is_byte_stable(tmp_path: Path) -> None:
     assert sorted(stable1) == sorted(stable2)
     for rel, data in stable1.items():
         assert data == stable2[rel], rel
+
+
+def test_reference_run_carries_registry_required_sections(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    _emit(out)
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+
+    missing = [section for section in REGISTRY_REQUIRED_SECTIONS if section not in run]
+    assert missing == []
+    assert run["cost"] == {"usd": None, "input_tokens": 0, "output_tokens": 0}
+    assert run["latency"]["wall_ms"] >= 0
+    assert [w["code"] for w in run["warnings"]] == []
+
+
+def test_missing_package_metadata_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "run"
+    _emit(out)
+    writer = _load_envelope_writer()
+
+    def _not_found(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(writer.metadata, "version", _not_found)
+    assert writer.main([str(out), "--wall-ms", "5"]) == 0
+
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    assert run["provenance"]["tool_version"] == "0.0.0"
+    assert [w["code"] for w in run["warnings"]] == ["tool-version-unknown"]
+    assert "tool_version recorded as 0.0.0" in capsys.readouterr().err

@@ -24,11 +24,21 @@ ARTIFACTS = (
 )
 
 
-def _tool_version() -> str:
+FALLBACK_VERSION = "0.0.0"
+
+
+def _tool_version() -> tuple[str, list[dict]]:
+    """Return the installed trend-model version and any warnings about how it was found."""
     try:
-        return metadata.version("trend-model")
+        return metadata.version("trend-model"), []
     except metadata.PackageNotFoundError:
-        return "0.0.0"
+        message = (
+            "trend-model package metadata not found; "
+            f"tool_version recorded as {FALLBACK_VERSION}"
+        )
+        print(f"warning: {message}", file=sys.stderr)
+        warning = {"code": "tool-version-unknown", "severity": "warning", "message": message}
+        return FALLBACK_VERSION, [warning]
 
 
 def _artifact_entry(run_dir: Path, artifact_id: str, rel_path: str, kind: str) -> dict:
@@ -51,6 +61,12 @@ def _write_json(path: Path, payload: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="Reference run folder holding facts.json.")
+    parser.add_argument(
+        "--wall-ms",
+        type=float,
+        default=None,
+        help="Measured wall time of the metrics computation in milliseconds.",
+    )
     args = parser.parse_args(argv)
     run_dir: Path = args.run_dir
 
@@ -61,6 +77,11 @@ def main(argv: list[str] | None = None) -> int:
 
     run_id = "sha256:" + hashlib.sha256((run_dir / "facts.json").read_bytes()).hexdigest()
     recorded_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tool_version, warnings = _tool_version()
+    if args.wall_ms is None:
+        message = "wall time not measured (--wall-ms not given); latency.wall_ms recorded as 0"
+        print(f"warning: {message}", file=sys.stderr)
+        warnings.append({"code": "latency-unmeasured", "severity": "warning", "message": message})
 
     run = {
         "schema_version": "run-contract/v1",
@@ -80,12 +101,15 @@ def main(argv: list[str] | None = None) -> int:
             "manifest_ref": "artifact:manifest.json",
         },
         "provenance": {
-            "tool_version": _tool_version(),
+            "tool_version": tool_version,
             "git_sha": None,
             "python_version": platform.python_version(),
             "platform": sys.platform,
         },
-        "warnings": [],
+        # Local numpy computation: no model calls, so no tokens and no billable cost.
+        "cost": {"usd": None, "input_tokens": 0, "output_tokens": 0},
+        "latency": {"wall_ms": args.wall_ms if args.wall_ms is not None else 0},
+        "warnings": warnings,
         "evidence_refs": [],
         "identity_refs": [],
         "recorded_at": recorded_at,
