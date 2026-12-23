@@ -9,6 +9,7 @@ from trend_analysis.monte_carlo.strategy.sampler import (
     CategoricalDistribution,
     DiscreteDistribution,
     UniformDistribution,
+    build_top_n_constraint,
     parse_distribution,
     parse_sampling_config,
     sample_strategy_variants,
@@ -182,6 +183,55 @@ def test_sample_strategy_variants_max_rejection_attempts(caplog: pytest.LogCaptu
 
     assert "Rejected sampled config" in caplog.text
     assert "overrides=" in caplog.text
+
+
+def test_sample_strategy_variants_top_n_constraint_mixed_distribution_seeded_replay(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sampling = {
+        "portfolio.rank.n": {"dist": "categorical", "values": [8, 12, 999]},
+    }
+    top_n_constraint = build_top_n_constraint(20)
+
+    caplog.set_level(logging.INFO, logger="trend_analysis.monte_carlo.strategy.sampler")
+    first = sample_strategy_variants(
+        sampling,
+        1,
+        seed=5,
+        top_n_constraint=top_n_constraint,
+        max_rejection_attempts=10,
+    )
+    second = sample_strategy_variants(
+        sampling,
+        1,
+        seed=5,
+        top_n_constraint=top_n_constraint,
+        max_rejection_attempts=10,
+    )
+
+    assert [variant.overrides for variant in first] == [variant.overrides for variant in second]
+    selected_n = first[0].overrides["portfolio"]["rank"]["n"]
+    assert selected_n == 12
+    assert selected_n <= 20
+    assert "Rejected sampled config" in caplog.text
+    assert "999" in caplog.text
+    assert "20" in caplog.text
+
+
+def test_sample_strategy_variants_top_n_constraint_exhaustion_names_count_and_universe() -> None:
+    sampling = {
+        "portfolio.rank.n": {"dist": "categorical", "values": [999]},
+    }
+    top_n_constraint = build_top_n_constraint(20)
+
+    with pytest.raises(RuntimeError, match=r"max_rejection_attempts.*999.*20"):
+        sample_strategy_variants(
+            sampling,
+            1,
+            seed=1,
+            top_n_constraint=top_n_constraint,
+            max_rejection_attempts=3,
+        )
 
 
 def test_sample_strategy_variants_duplicate_rejection_logging(

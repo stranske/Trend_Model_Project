@@ -2517,3 +2517,95 @@ strategy_set:
     assert summary_df.loc[0, "strategy"] == "DailyInputMonthlyEval"
     assert summary_df.loc[0, "cagr"] == pytest.approx(expected_cagr)
     assert summary_df.loc[0, "vol"] == pytest.approx(expected_vol)
+
+
+@pytest.mark.parametrize("extra_args", [[], ["--dry-run"]])
+def test_mc_run_exits_1_for_infeasible_sampled_top_n_draw(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra_args: list[str],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    scenario_path = tmp_path / "infeasible_top_n.yml"
+    _write_scenario(
+        scenario_path,
+        name="infeasible_top_n",
+        extra="""
+data:
+  risk_free_column: RF
+portfolio:
+  selection_mode: rank
+strategy_set:
+  sampled:
+    enabled: true
+    n_strategies: 1
+    max_rejection_attempts: 3
+    sampling:
+      portfolio.rank.n:
+        dist: categorical
+        values: [999]
+""".strip(),
+    )
+    output_dir = tmp_path / "bundle"
+
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(root / "demo/demo_returns.csv"),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+            *extra_args,
+        ]
+    )
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "999" in stderr
+    assert "20" in stderr
+    assert "universe" in stderr.lower()
+    assert not output_dir.exists()
+
+
+def test_mc_validate_exits_1_for_infeasible_sampled_top_n_with_csv_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    scenario_path = tmp_path / "infeasible_validate.yml"
+    _write_scenario(
+        scenario_path,
+        name="infeasible_validate",
+        extra=f"""
+data:
+  csv_path: {root / "demo/demo_returns.csv"}
+  risk_free_column: RF
+portfolio:
+  selection_mode: rank
+strategy_set:
+  sampled:
+    enabled: true
+    n_strategies: 1
+    max_rejection_attempts: 3
+    sampling:
+      portfolio.rank.n:
+        dist: categorical
+        values: [999]
+""".strip(),
+    )
+
+    rc = cli.main(["mc", "validate", str(scenario_path)])
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "999" in stderr
+    assert "20" in stderr
+    assert "universe" in stderr.lower()

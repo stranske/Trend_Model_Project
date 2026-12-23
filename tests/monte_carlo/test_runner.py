@@ -1281,6 +1281,212 @@ def test_resolve_strategies_includes_sampled_turnover_caps() -> None:
         assert 0.05 <= turnover <= 0.10
 
 
+def test_runner_investable_universe_count_excludes_date_benchmark_and_risk_free() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    dates = pd.date_range("2020-01-31", periods=6, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "Mgr_03": np.linspace(100.0, 104.0, len(dates)),
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+            "RF": np.linspace(100.0, 100.5, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"]["risk_free_column"] = "RF"
+    base_config["data"]["allow_risk_free_fallback"] = False
+    base_config["benchmarks"] = {"spx": "SPX", "tsx": "TSX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    assert runner._investable_column_count(history) == 3
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    demo_runner_explicit = MonteCarloRunner(
+        MonteCarloScenario(
+            name="mc_demo_explicit_rf",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "two_layer",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": "M",
+                "seed": 7,
+            },
+            raw={"data": {"risk_free_column": "RF"}},
+        ),
+        price_history=demo_history,
+    )
+    assert demo_runner_explicit._investable_column_count(demo_history) == 20
+
+    demo_runner_fallback = MonteCarloRunner(
+        MonteCarloScenario(
+            name="mc_demo_fallback_rf",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "two_layer",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": "M",
+                "seed": 7,
+            },
+            raw={"data": {"allow_risk_free_fallback": True}},
+        ),
+        price_history=demo_history,
+    )
+    assert demo_runner_fallback._investable_column_count(demo_history) == 20
+
+
+def test_runner_sampled_top_n_exceeding_universe_raises_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_infeasible_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    simulation_calls = 0
+
+    def _forbidden_simulation(*_args: Any, **_kwargs: Any) -> RunResult:
+        nonlocal simulation_calls
+        simulation_calls += 1
+        raise AssertionError("run_simulation must not execute for infeasible sampled top_n")
+
+    monkeypatch.setattr(runner_module, "run_simulation", _forbidden_simulation)
+
+    with pytest.raises(ValueError) as exc_info:
+        runner.run(jobs=1)
+
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+    assert simulation_calls == 0
+
+
+def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_mixed_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 5,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 10,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [8, 12, 999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={"data": {"risk_free_column": "RF"}},
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    caplog.set_level(logging.INFO, logger="trend_analysis.monte_carlo.strategy.sampler")
+    first = runner.resolve_strategies()
+    second = runner.resolve_strategies()
+
+    assert [v.overrides for v in first] == [v.overrides for v in second]
+    assert first[0].overrides["portfolio"]["rank"]["n"] == 12
+    assert "999" in caplog.text
+    assert "20" in caplog.text
+
+
+def test_runner_sampled_top_n_valid_control_on_demo_returns_finite_cagr() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_valid_top_n_control",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 2.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [8],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    results = runner.run(jobs=1)
+
+    assert not results.errors
+    assert not results.results_frame.empty
+    assert "cagr" in results.results_frame.columns
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    if "reason_code" in results.results_frame.columns:
+        assert results.results_frame["reason_code"].isna().all()
+
+
 def test_guard_turnover_distribution_applies_per_strategy_seed() -> None:
     scenario = MonteCarloScenario(
         name="mc_guarded_turnover",
