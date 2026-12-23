@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 import tempfile
 import zipfile
 from datetime import datetime
@@ -26,7 +27,7 @@ from trend_analysis.monte_carlo.registry import (
     list_scenarios,
     load_scenario,
 )
-from trend.mc.commands import validate_effective_mc_scenario
+from trend.mc.commands import validate_effective_mc_scenario, validate_mc_risk_free_history
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
 from trend_analysis.viz.adapters import (
@@ -50,6 +51,7 @@ MC_RUNNING_KEY = "mc_running"
 MC_CANCEL_KEY = "mc_cancel_requested"
 MC_LAST_ERROR_KEY = "mc_last_error"
 MC_LAST_VALIDATION_KEY = "mc_last_validation"
+MC_RISK_FREE_RESOLUTION_KEY = "mc_risk_free_resolution"
 
 REGISTRY_SCENARIO_PROVENANCE = (
     "Monte Carlo provenance: this is a standalone registry scenario, not a forecast "
@@ -177,6 +179,263 @@ def _session_runner_kwargs() -> tuple[dict[str, Any], str | None]:
     except Exception as exc:
         return {}, str(exc)
     return {"base_config": base_config, "price_history": price_history}, None
+
+
+@dataclass(frozen=True)
+class RiskFreeReconciliation:
+    """Effective risk-free column reconciled between session state and preset."""
+
+    effective_column: str | None
+    winner: str
+    session_column: str | None
+    preset_column: str | None
+    overrode_preset: bool
+    missing_from_history: bool
+    history_columns: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "effective_column": self.effective_column,
+            "winner": self.winner,
+            "session_column": self.session_column,
+            "preset_column": self.preset_column,
+            "overrode_preset": self.overrode_preset,
+            "missing_from_history": self.missing_from_history,
+            "history_columns": list(self.history_columns),
+        }
+
+
+def _config_section(config: Any, section: str) -> Mapping[str, Any]:
+    if isinstance(config, Mapping):
+        value = config.get(section)
+    else:
+        value = getattr(config, section, None)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _clone_config_with_risk_free(base_config: Any, risk_free_column: str) -> Any:
+    updated_data = dict(_config_section(base_config, "data"))
+    updated_data["risk_free_column"] = risk_free_column
+    updated_data["allow_risk_free_fallback"] = False
+    if hasattr(base_config, "model_copy"):
+        return base_config.model_copy(update={"data": updated_data})
+    if isinstance(base_config, Mapping):
+        updated = dict(base_config)
+        updated["data"] = updated_data
+        return updated
+    return base_config
+
+
+def _reconcile_session_risk_free(
+    scenario: MonteCarloScenario,
+    runner_kwargs: Mapping[str, Any],
+) -> tuple[dict[str, Any], RiskFreeReconciliation]:
+    """Reconcile session-selected risk-free settings with preset defaults once."""
+    raw = getattr(scenario, "raw", None)
+    raw_data = raw.get("data") if isinstance(raw, Mapping) else None
+    preset_data = raw_data if isinstance(raw_data, Mapping) else {}
+    preset_rf = str(preset_data.get("risk_free_column") or "").strip() or None
+    preset_allow_fallback = preset_data.get("allow_risk_free_fallback") is True
+
+    effective_kwargs = dict(runner_kwargs)
+    base_config = effective_kwargs.get("base_config")
+    price_history = effective_kwargs.get("price_history")
+    history_columns = (
+        tuple(str(col) for col in price_history.columns)
+        if isinstance(price_history, pd.DataFrame)
+        else ()
+    )
+
+    if base_config is None:
+        winner = "preset" if preset_rf else ("fallback" if preset_allow_fallback else "none")
+        missing = bool(
+            preset_rf
+            and isinstance(price_history, pd.DataFrame)
+            and preset_rf not in price_history.columns
+        )
+        return effective_kwargs, RiskFreeReconciliation(
+            effective_column=preset_rf,
+            winner=winner,
+            session_column=None,
+            preset_column=preset_rf,
+            overrode_preset=False,
+            missing_from_history=missing,
+            history_columns=history_columns,
+        )
+
+    session_data = _config_section(base_config, "data")
+    session_metrics = _config_section(base_config, "metrics")
+    session_rf = str(session_data.get("risk_free_column") or "").strip() or None
+    session_override = bool(session_metrics.get("rf_override_enabled", False))
+    session_allow_fallback = session_data.get("allow_risk_free_fallback") is True
+
+    if session_rf:
+        effective_column: str | None = session_rf
+        winner = "session"
+        overrode_preset = bool(preset_rf and preset_rf != session_rf)
+    elif session_override:
+        effective_column = None
+        winner = "override"
+        overrode_preset = bool(preset_rf)
+    elif preset_rf:
+        effective_column = preset_rf
+        winner = "preset"
+        overrode_preset = False
+        effective_kwargs["base_config"] = _clone_config_with_risk_free(base_config, preset_rf)
+    elif session_allow_fallback or preset_allow_fallback:
+        effective_column = None
+        winner = "fallback"
+        overrode_preset = False
+    else:
+        effective_column = None
+        winner = "none"
+        overrode_preset = False
+
+    missing = bool(
+        effective_column
+        and isinstance(price_history, pd.DataFrame)
+        and effective_column not in price_history.columns
+    )
+    return effective_kwargs, RiskFreeReconciliation(
+        effective_column=effective_column,
+        winner=winner,
+        session_column=session_rf,
+        preset_column=preset_rf,
+        overrode_preset=overrode_preset,
+        missing_from_history=missing,
+        history_columns=history_columns,
+    )
+
+
+def _format_risk_free_conflict_message(
+    scenario: MonteCarloScenario,
+    reconciliation: RiskFreeReconciliation,
+) -> str | None:
+    if not reconciliation.missing_from_history or not reconciliation.effective_column:
+        return None
+    available = ", ".join(reconciliation.history_columns)
+    column = reconciliation.effective_column
+    if reconciliation.winner == "preset":
+        return (
+            f"Preset '{scenario.name}' requires risk-free column '{column}', "
+            f"which was not found in the session data (available columns: {available}). "
+            "Select a risk-free column on the Data page or choose a preset with fallback enabled."
+        )
+    return (
+        f"Configured risk-free column '{column}' was not found in the session data "
+        f"(available columns: {available}). Select an existing risk-free column on the Data page."
+    )
+
+
+def _merge_risk_free_conflict_errors(
+    errors: list[str],
+    scenario: MonteCarloScenario,
+    reconciliation: RiskFreeReconciliation,
+) -> list[str]:
+    merged = list(errors)
+    conflict_msg = _format_risk_free_conflict_message(scenario, reconciliation)
+    if conflict_msg:
+        effective_col = reconciliation.effective_column or ""
+        if reconciliation.winner == "preset" and not any(
+            scenario.name in err and effective_col in err for err in merged
+        ):
+            merged = [
+                conflict_msg,
+                *[
+                    err
+                    for err in merged
+                    if not (err.startswith("data.risk_free_column:") and effective_col in err)
+                ],
+            ]
+        elif not any(effective_col in err for err in merged):
+            merged.append(conflict_msg)
+    return merged
+
+
+def _run_preflight_validation(
+    effective_scenario: MonteCarloScenario,
+    runner_kwargs: Mapping[str, Any],
+    reconciliation: RiskFreeReconciliation,
+) -> dict[str, Any]:
+    raw_validation = validate_effective_mc_scenario(
+        effective_scenario,
+        base_config=runner_kwargs.get("base_config"),
+        price_history=runner_kwargs.get("price_history"),
+    )
+    errors = _merge_risk_free_conflict_errors(
+        list(raw_validation.get("errors") or []),
+        effective_scenario,
+        reconciliation,
+    )
+    warnings = list(raw_validation.get("warnings") or [])
+    validation: dict[str, Any] = {
+        "errors": errors,
+        "warnings": warnings,
+        "ok": not errors,
+    }
+    st.session_state[MC_LAST_VALIDATION_KEY] = validation
+    return validation
+
+
+def _risk_free_run_blocking_errors(
+    effective_scenario: MonteCarloScenario,
+    runner_kwargs: Mapping[str, Any],
+    reconciliation: RiskFreeReconciliation,
+) -> list[str]:
+    history_errors = validate_mc_risk_free_history(
+        effective_scenario,
+        base_config=runner_kwargs.get("base_config"),
+        price_history=runner_kwargs.get("price_history"),
+    )
+    return _merge_risk_free_conflict_errors(history_errors, effective_scenario, reconciliation)
+
+
+def _extract_results_frame(results: object) -> pd.DataFrame | None:
+    if hasattr(results, "results_frame"):
+        candidate = getattr(results, "results_frame")
+        if isinstance(candidate, pd.DataFrame):
+            return candidate
+    if isinstance(results, Mapping):
+        candidate = results.get("results_frame")
+        if isinstance(candidate, pd.DataFrame):
+            return candidate
+    return None
+
+
+def _extract_path_errors(results: object) -> list[str]:
+    raw_errors: Any = None
+    if hasattr(results, "errors"):
+        raw_errors = getattr(results, "errors")
+    elif isinstance(results, Mapping):
+        raw_errors = results.get("errors")
+    if not raw_errors:
+        return []
+    messages: list[str] = []
+    for err in raw_errors:
+        if hasattr(err, "message"):
+            msg = str(getattr(err, "message") or "").strip()
+            if msg:
+                messages.append(msg)
+                continue
+        if isinstance(err, Mapping):
+            msg = str(err.get("message") or "").strip()
+            if msg:
+                messages.append(msg)
+                continue
+        text = str(err).strip()
+        if text:
+            messages.append(text)
+    return messages
+
+
+def _usable_results_row_count(results_frame: pd.DataFrame | None) -> int:
+    if results_frame is None or results_frame.empty:
+        return 0
+    if "reason_code" not in results_frame.columns:
+        return len(results_frame)
+    reason = results_frame["reason_code"]
+    failed = reason.notna() & reason.astype(str).str.strip().ne("")
+    return int((~failed).sum())
 
 
 class _RunCancelled(RuntimeError):
@@ -423,17 +682,28 @@ def _render_results(
     fold_selection: str | None,
     provenance: str = REGISTRY_SCENARIO_PROVENANCE,
 ) -> None:
-    results_frame = None
-    if hasattr(results, "results_frame"):
-        candidate = getattr(results, "results_frame")
-        if isinstance(candidate, pd.DataFrame):
-            results_frame = candidate
-    if isinstance(results, Mapping) and results_frame is None:
-        candidate = results.get("results_frame")
-        if isinstance(candidate, pd.DataFrame):
-            results_frame = candidate
+    results_frame = _extract_results_frame(results)
     if results_frame is None:
         st.warning("No results frame available to display.")
+        return
+
+    path_errors = _extract_path_errors(results)
+    if _usable_results_row_count(results_frame) == 0 and path_errors:
+        summary_error = (
+            f"Simulation produced no usable results ({len(path_errors)} path error(s)): "
+            f"{path_errors[0]}"
+        )
+        st.error(summary_error)
+        with st.expander("Details"):
+            for message in dict.fromkeys(path_errors):
+                st.write(message)
+        return
+
+    if results_frame.empty:
+        if fold_selection and fold_selection != "All folds":
+            st.warning("No results available for the selected fold.")
+        else:
+            st.warning("No results available to display.")
         return
 
     filtered_results = _filter_results_by_fold(results_frame, fold_selection)
@@ -722,8 +992,15 @@ def render() -> None:
         st.error("Scenario settings are not resolved.")
         return
     runner_kwargs, session_error = _session_runner_kwargs()
+    runner_kwargs, rf_reconciliation = _reconcile_session_risk_free(scenario, runner_kwargs)
+    st.session_state[MC_RISK_FREE_RESOLUTION_KEY] = rf_reconciliation.as_dict()
     provenance = _scenario_provenance_message(uses_session_state=bool(runner_kwargs))
     st.info(provenance)
+    if rf_reconciliation.overrode_preset and rf_reconciliation.effective_column:
+        st.caption(
+            f"Risk-free column: using session selection '{rf_reconciliation.effective_column}' "
+            f"(overriding preset default '{rf_reconciliation.preset_column}')."
+        )
     if not runner_kwargs:
         _link_to_page("pages/1_Data.py", label="Open the Data page")
     if session_error:
@@ -786,6 +1063,10 @@ def render() -> None:
     for message in errors:
         st.error(message)
 
+    rf_conflict_message = _format_risk_free_conflict_message(scenario, rf_reconciliation)
+    if rf_conflict_message:
+        st.error(rf_conflict_message)
+
     button_cols = st.columns(2)
     run_clicked = False
     validate_clicked = False
@@ -794,7 +1075,7 @@ def render() -> None:
             run_clicked = st.button(
                 "Run simulation",
                 type="primary",
-                disabled=bool(errors),
+                disabled=bool(errors or rf_conflict_message),
             )
         with button_cols[1]:
             validate_clicked = st.button(
@@ -806,6 +1087,7 @@ def render() -> None:
             if st.button("Cancel run", type="secondary"):
                 st.session_state[MC_CANCEL_KEY] = True
 
+    preflight_validation: dict[str, Any] | None = None
     if validate_clicked:
         try:
             effective_scenario = _build_override_scenario(
@@ -815,14 +1097,13 @@ def render() -> None:
                 seed=seed,
                 jobs=jobs,
             )
-            validation = validate_effective_mc_scenario(
+            preflight_validation = _run_preflight_validation(
                 effective_scenario,
-                base_config=runner_kwargs.get("base_config"),
-                price_history=runner_kwargs.get("price_history"),
+                runner_kwargs,
+                rf_reconciliation,
             )
-            st.session_state[MC_LAST_VALIDATION_KEY] = validation
-            validation_errors = validation.get("errors") or []
-            validation_warnings = validation.get("warnings") or []
+            validation_errors = preflight_validation.get("errors") or []
+            validation_warnings = preflight_validation.get("warnings") or []
             if validation_errors:
                 st.warning("Validation completed with issues.")
                 for issue in validation_errors:
@@ -839,47 +1120,81 @@ def render() -> None:
                 st.write(str(exc))
 
     if run_clicked:
-        st.session_state[MC_RUNNING_KEY] = True
-        st.session_state[MC_CANCEL_KEY] = False
         st.session_state[MC_LAST_ERROR_KEY] = None
-        progress_slot = st.empty()
-        elapsed_slot = st.empty()
-        eta_slot = st.empty()
-        progress_bar = progress_slot.progress(0.0, text="Starting simulation...")
-        start_time = monotonic()
-        try:
-            run_scenario = _build_override_scenario(
-                scenario,
-                n_paths=n_paths,
-                horizon_years=horizon_years,
-                seed=seed,
-                jobs=jobs,
-            )
-            runner = MonteCarloRunner(run_scenario, **runner_kwargs)
-            progress_callback = _progress_callback_factory(
-                progress_bar=progress_bar,
-                elapsed_slot=elapsed_slot,
-                eta_slot=eta_slot,
-                start_time=start_time,
-            )
-            results = runner.run(progress_callback=progress_callback, jobs=jobs)
-            progress_bar.progress(1.0, text="Simulation complete.")
-            st.session_state[MC_RESULTS_KEY] = results
-            # The Data/Model session can change after a completed run.  Keep the
-            # exports tied to the inputs that actually produced these results.
-            st.session_state[MC_RESULTS_PROVENANCE_KEY] = provenance
-            st.success("Simulation completed.")
-        except _RunCancelled:
-            st.warning("Simulation cancelled.")
-            st.session_state[MC_RESULTS_KEY] = None
-            st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
-        except Exception as exc:
-            st.error("Simulation failed.")
-            st.session_state[MC_LAST_ERROR_KEY] = str(exc)
-            with st.expander("Details"):
-                st.write(str(exc))
-        finally:
-            st.session_state[MC_RUNNING_KEY] = False
+        run_scenario = _build_override_scenario(
+            scenario,
+            n_paths=n_paths,
+            horizon_years=horizon_years,
+            seed=seed,
+            jobs=jobs,
+        )
+        blocking_errors = _risk_free_run_blocking_errors(
+            run_scenario,
+            runner_kwargs,
+            rf_reconciliation,
+        )
+        if blocking_errors:
+            if preflight_validation is None:
+                st.session_state[MC_LAST_VALIDATION_KEY] = {
+                    "errors": blocking_errors,
+                    "warnings": [],
+                    "ok": False,
+                }
+            summary_error = blocking_errors[0]
+            st.session_state[MC_LAST_ERROR_KEY] = summary_error
+            st.error(f"Simulation blocked by validation: {summary_error}")
+            for issue in blocking_errors[1:]:
+                st.error(str(issue))
+        else:
+            st.session_state[MC_RUNNING_KEY] = True
+            st.session_state[MC_CANCEL_KEY] = False
+            progress_slot = st.empty()
+            elapsed_slot = st.empty()
+            eta_slot = st.empty()
+            progress_bar = progress_slot.progress(0.0, text="Starting simulation...")
+            start_time = monotonic()
+            try:
+                runner = MonteCarloRunner(run_scenario, **runner_kwargs)
+                progress_callback = _progress_callback_factory(
+                    progress_bar=progress_bar,
+                    elapsed_slot=elapsed_slot,
+                    eta_slot=eta_slot,
+                    start_time=start_time,
+                )
+                results = runner.run(progress_callback=progress_callback, jobs=jobs)
+                results_frame = _extract_results_frame(results)
+                path_errors = _extract_path_errors(results)
+                if _usable_results_row_count(results_frame) == 0 and path_errors:
+                    progress_bar.progress(1.0, text="Simulation failed.")
+                    st.session_state[MC_RESULTS_KEY] = None
+                    st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+                    summary_error = (
+                        f"Simulation produced no usable results ({len(path_errors)} path "
+                        f"error(s)): {path_errors[0]}"
+                    )
+                    st.session_state[MC_LAST_ERROR_KEY] = summary_error
+                    st.error(summary_error)
+                    with st.expander("Details"):
+                        for message in dict.fromkeys(path_errors):
+                            st.write(message)
+                else:
+                    progress_bar.progress(1.0, text="Simulation complete.")
+                    st.session_state[MC_RESULTS_KEY] = results
+                    # The Data/Model session can change after a completed run.  Keep the
+                    # exports tied to the inputs that actually produced these results.
+                    st.session_state[MC_RESULTS_PROVENANCE_KEY] = provenance
+                    st.success("Simulation completed.")
+            except _RunCancelled:
+                st.warning("Simulation cancelled.")
+                st.session_state[MC_RESULTS_KEY] = None
+                st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+            except Exception as exc:
+                st.error("Simulation failed.")
+                st.session_state[MC_LAST_ERROR_KEY] = str(exc)
+                with st.expander("Details"):
+                    st.write(str(exc))
+            finally:
+                st.session_state[MC_RUNNING_KEY] = False
 
     results = st.session_state.get(MC_RESULTS_KEY)
     if results is not None:

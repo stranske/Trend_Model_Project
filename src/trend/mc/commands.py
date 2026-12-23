@@ -441,6 +441,122 @@ def _config_for_mc_preflight(config: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in dict(config).items() if value is not None}
 
 
+def _validate_risk_free_against_history(
+    config: Mapping[str, Any],
+    price_history: pd.DataFrame,
+    *,
+    prefix: str = "data.risk_free_column",
+) -> list[str]:
+    """Mirror ``stages.selection._resolve_risk_free_column`` checks against history."""
+    data_cfg = config.get("data")
+    data_map = data_cfg if isinstance(data_cfg, Mapping) else {}
+    portfolio_cfg = config.get("portfolio")
+    portfolio_map = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
+    benchmarks_cfg = config.get("benchmarks")
+    benchmarks_map = benchmarks_cfg if isinstance(benchmarks_cfg, Mapping) else {}
+
+    date_col = str(data_map.get("date_column") or "Date")
+    configured_rf = str(data_map.get("risk_free_column") or "").strip()
+    allow_fallback = data_map.get("allow_risk_free_fallback") is True
+
+    idx_set: set[str] = set()
+    indices_list = portfolio_map.get("indices_list")
+    if isinstance(indices_list, (list, tuple, set)):
+        idx_set.update(str(item) for item in indices_list if item is not None)
+    for key, value in benchmarks_map.items():
+        if key is not None:
+            idx_set.add(str(key))
+        if value is not None:
+            idx_set.add(str(value))
+
+    if configured_rf:
+        if configured_rf == date_col:
+            return [f"{prefix}: Risk-free column cannot reuse the date column"]
+        if configured_rf not in price_history.columns:
+            available = ", ".join(str(col) for col in price_history.columns)
+            return [
+                f"{prefix}: Configured risk-free column '{configured_rf}' "
+                f"was not found in the dataset (available columns: {available})"
+            ]
+        numeric_cols = price_history.select_dtypes("number").columns
+        if configured_rf not in numeric_cols:
+            return [f"{prefix}: Configured risk-free column '{configured_rf}' must be numeric"]
+        if configured_rf in idx_set:
+            return [
+                f"{prefix}: Risk-free column '{configured_rf}' cannot also be "
+                "listed as an index/benchmark"
+            ]
+        return []
+
+    if not allow_fallback:
+        return [
+            f"{prefix}: Set data.risk_free_column or enable data.allow_risk_free_fallback "
+            "to select a risk-free series."
+        ]
+    return []
+
+
+def _validate_risk_free_for_runner(
+    runner: MonteCarloRunner,
+    price_history: pd.DataFrame,
+) -> list[str]:
+    errors = _validate_risk_free_against_history(runner.base_config, price_history)
+    base_data = runner.base_config.get("data")
+    base_rf_col = (
+        str(base_data.get("risk_free_column") or "").strip() or None
+        if isinstance(base_data, Mapping)
+        else None
+    )
+    try:
+        resolved_strategies = runner.resolve_strategies()
+    except (TypeError, ValueError):
+        return errors
+    for strategy in resolved_strategies:
+        if not strategy.curated:
+            continue
+        try:
+            applied = strategy.apply_to(runner.base_config)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(applied, Mapping):
+            continue
+        applied_data = applied.get("data")
+        applied_rf = (
+            str(applied_data.get("risk_free_column") or "").strip() or None
+            if isinstance(applied_data, Mapping)
+            else None
+        )
+        if applied_rf != base_rf_col:
+            errors.extend(
+                _validate_risk_free_against_history(
+                    applied,
+                    price_history,
+                    prefix=f"strategy_set.curated[{strategy.name}].data.risk_free_column",
+                )
+            )
+    return errors
+
+
+def validate_mc_risk_free_history(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> list[str]:
+    """Validate the effective risk-free column against ``price_history`` columns."""
+    if not isinstance(price_history, pd.DataFrame):
+        return []
+    try:
+        runner = MonteCarloRunner(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
+    except Exception as exc:
+        return [f"base_config: {exc}"]
+    return _validate_risk_free_for_runner(runner, price_history)
+
+
 def validate_mc_scenario(
     scenario: MonteCarloScenario,
     *,
@@ -481,6 +597,8 @@ def validate_mc_scenario(
                 result.model_copy(update={"errors": config_issues}), include_warnings=False
             )
         )
+    if isinstance(price_history, pd.DataFrame):
+        errors.extend(_validate_risk_free_for_runner(runner, price_history))
     try:
         resolved_strategies = runner.resolve_strategies()
     except (TypeError, ValueError) as exc:
