@@ -176,7 +176,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,app]"
-          pip install --upgrade --force-reinstall "pytest==${{ matrix.pytest-version }}" "pytest-xdist==3.8.0"
+          pip install --upgrade --force-reinstall "pytest==${{ matrix.pytest-version }}"
 
       - name: Focused xdist loadgroup regression suite
         run: |
@@ -378,7 +378,7 @@ jobs:
               ;;
           esac
 
-          # Check xdist loadgroup matrix (pytest 9.1 / 9.2 + pytest-xdist 3.8)
+          # Check the pytest matrix with the project-pinned pytest-xdist.
           if [ "$state" = "success" ]; then
             case "$xdist_result" in
               success)
