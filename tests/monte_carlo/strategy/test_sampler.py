@@ -235,6 +235,7 @@ def test_sample_strategy_variants_top_n_constraint_exhaustion_names_count_and_un
 
 
 def test_build_top_n_constraint_validation_and_numeric_edge_cases() -> None:
+    from fractions import Fraction
     import numpy as np
 
     for bad_universe in (-1, True, "20", 3.5):
@@ -250,10 +251,39 @@ def test_build_top_n_constraint_validation_and_numeric_edge_cases() -> None:
     assert isinstance(over, tuple) and over[0] is False
     assert "21" in over[1] and "20" in over[1]
 
+    huge_int = 10**400
+    huge_over = constraint({"portfolio": {"rank": {"n": huge_int}}})
+    assert isinstance(huge_over, tuple) and huge_over[0] is False
+    assert str(huge_int) in huge_over[1] and "20" in huge_over[1]
+
+    huge_neg = -(10**400)
+    huge_neg_result = constraint({"portfolio": {"rank": {"n": huge_neg}}})
+    assert isinstance(huge_neg_result, tuple) and huge_neg_result[0] is False
+    assert "positive integer" in huge_neg_result[1] and "20" in huge_neg_result[1]
+
+    huge_frac = Fraction(10**400, 3)
+    huge_frac_result = constraint({"portfolio": {"rank": {"n": huge_frac}}})
+    assert isinstance(huge_frac_result, tuple) and huge_frac_result[0] is False
+    assert "exceeds investable universe size (20)" in huge_frac_result[1]
+
+    huge_neg_frac = Fraction(-(10**400), 3)
+    huge_neg_frac_result = constraint({"portfolio": {"rank": {"n": huge_neg_frac}}})
+    assert isinstance(huge_neg_frac_result, tuple) and huge_neg_frac_result[0] is False
+    assert "positive integer" in huge_neg_frac_result[1] and "20" in huge_neg_frac_result[1]
+
     for invalid_n in (0, -3, 2.5, True, "10", float("inf")):
         result = constraint({"portfolio": {"rank": {"n": invalid_n}}})
         assert isinstance(result, tuple) and result[0] is False
         assert "20" in result[1]
+
+    with pytest.raises(RuntimeError, match=r"max_rejection_attempts.*20"):
+        sample_strategy_variants(
+            {"portfolio.rank.n": {"dist": "categorical", "values": [huge_int]}},
+            1,
+            seed=1,
+            top_n_constraint=constraint,
+            max_rejection_attempts=2,
+        )
 
 
 def test_sample_strategy_variants_duplicate_rejection_logging(

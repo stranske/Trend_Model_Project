@@ -1342,6 +1342,38 @@ def test_runner_investable_universe_count_excludes_date_benchmark_and_risk_free(
     assert demo_runner_fallback._investable_column_count(demo_history) == 20
 
 
+def test_runner_investable_universe_count_logs_warning_on_risk_free_probe_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=6, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"].pop("risk_free_column", None)
+    base_config["data"]["allow_risk_free_fallback"] = True
+    base_config["benchmarks"] = {"spx": "SPX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("probe failed on full history")
+
+    monkeypatch.setattr(runner_module, "resolve_risk_free_source", _boom)
+
+    caplog.set_level(logging.WARNING, logger="trend_analysis.monte_carlo")
+    count = runner._investable_column_count(history)
+
+    assert count == 2
+    assert "Risk-free fallback probe failed" in caplog.text
+    assert "probe failed on full history" in caplog.text
+
+
 def test_runner_curated_only_resolve_strategies_skips_universe_csv_load(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

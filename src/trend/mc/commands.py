@@ -489,7 +489,7 @@ def validate_mc_scenario(
         )
     try:
         resolved_strategies = runner.resolve_strategies(history=price_history)
-    except (TypeError, ValueError, RuntimeError) as exc:
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
         errors.append(f"strategy_set: {exc}")
     else:
         for strategy in resolved_strategies:

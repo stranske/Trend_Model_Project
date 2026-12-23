@@ -227,17 +227,36 @@ def build_top_n_constraint(universe_size: int) -> ConstraintFn:
                 False,
                 f"portfolio.rank.n ({requested!r}) must be a positive integer <= universe size ({resolved_universe_size})",
             )
-        requested_float = float(requested)
-        if (
-            not math.isfinite(requested_float)
-            or requested_float <= 0
-            or not requested_float.is_integer()
-        ):
-            return (
-                False,
-                f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
-            )
-        requested_int = int(requested_float)
+        if isinstance(requested, numbers.Integral):
+            requested_int = int(requested)
+            if requested_int <= 0:
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested_int}) must be a positive integer <= universe size ({resolved_universe_size})",
+                )
+        else:
+            try:
+                requested_float = float(requested)
+            except OverflowError:
+                if requested <= 0:
+                    return (
+                        False,
+                        f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
+                    )
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested}) exceeds investable universe size ({resolved_universe_size})",
+                )
+            if (
+                not math.isfinite(requested_float)
+                or requested_float <= 0
+                or not requested_float.is_integer()
+            ):
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
+                )
+            requested_int = int(requested_float)
         if requested_int > resolved_universe_size:
             return (
                 False,

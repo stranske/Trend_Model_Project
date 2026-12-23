@@ -1250,8 +1250,11 @@ class MonteCarloRunner:
                     )
                     if resolution.column and resolution.column in col_lut.values():
                         excluded.add(resolution.column)
-            except Exception:
-                pass
+            except Exception as exc:
+                self._logger.warning(
+                    "Risk-free fallback probe failed while computing investable column count: %s",
+                    exc,
+                )
 
         numeric_cols = [str(col) for col in history.select_dtypes("number").columns]
         candidate_columns = numeric_cols if numeric_cols or not history.empty else columns
