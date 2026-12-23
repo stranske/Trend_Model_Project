@@ -348,3 +348,69 @@ def test_scenario_risk_free_default_applies_when_caller_has_no_risk_free_and_kee
     runner_custom = MonteCarloRunner(scenario, base_config=custom)
     assert runner_custom.base_config["data"]["risk_free_column"] == "TBILL"
     assert runner_custom.base_config["data"]["missing_policy"] == "zero"
+
+
+def test_scenario_overrides_preserve_consistent_risk_free_precedence_for_fallback_and_override(
+    tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    scenario_path = tmp_path / "scenario_conflict.yml"
+    scenario_path.write_text(
+        yaml.safe_dump(
+            {
+                "scenario": {"name": "rf-precedence-conflict"},
+                "base_config": str((root / "config" / "defaults.yml").resolve()),
+                "data": {
+                    "risk_free_column": "RF",
+                    "allow_risk_free_fallback": False,
+                    "missing_policy": "zero",
+                },
+                "metrics": {
+                    "rf_override_enabled": False,
+                    "rf_rate_annual": 0.0,
+                    "registry": ["sharpe_ratio"],
+                },
+                "monte_carlo": {
+                    "mode": "two_layer",
+                    "n_paths": 1,
+                    "horizon_years": 1,
+                    "frequency": "M",
+                    "seed": 7,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    scenario = load_scenario_from_path(scenario_path)
+
+    # Caller fallback enabled + no risk_free_column: scenario's risk_free_column
+    # and allow_risk_free_fallback=False must not leave the merged config without
+    # any risk-free source.
+    fallback_cfg = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
+    fallback_cfg["data"]["allow_risk_free_fallback"] = True
+    fallback_cfg["data"].pop("risk_free_column", None)
+    runner_fallback = MonteCarloRunner(scenario, base_config=fallback_cfg)
+    assert runner_fallback.base_config["data"].get("risk_free_column") is None
+    assert runner_fallback.base_config["data"]["allow_risk_free_fallback"] is True
+    assert runner_fallback.base_config["data"]["missing_policy"] == "zero"
+    assert runner_fallback._should_resolve_risk_free(
+        runner_fallback.base_config["data"],
+        runner_fallback.base_config["metrics"],
+    )
+
+    # Caller metrics.rf_override_enabled=True: scenario's data.risk_free_column
+    # and metrics.rf_override_enabled=False must not drop the caller's override.
+    override_cfg = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
+    override_cfg["data"].pop("risk_free_column", None)
+    override_cfg["data"].pop("allow_risk_free_fallback", None)
+    override_cfg["metrics"]["rf_override_enabled"] = True
+    override_cfg["metrics"]["rf_rate_annual"] = 0.04
+    runner_override = MonteCarloRunner(scenario, base_config=override_cfg)
+    assert runner_override.base_config["data"].get("risk_free_column") is None
+    assert runner_override.base_config["metrics"]["rf_override_enabled"] is True
+    assert runner_override.base_config["metrics"]["rf_rate_annual"] == 0.04
+    assert runner_override.base_config["metrics"]["registry"] == ["sharpe_ratio"]
+    assert runner_override._should_resolve_risk_free(
+        runner_override.base_config["data"],
+        runner_override.base_config["metrics"],
+    )
