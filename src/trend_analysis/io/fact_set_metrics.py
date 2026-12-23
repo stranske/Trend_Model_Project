@@ -97,10 +97,6 @@ def _window_end_for_start(window_start: date, years: int) -> date:
     return date(end_ts.year, end_ts.month, end_ts.day)
 
 
-def _standard_window_sizes(periods_per_year_value: int) -> frozenset[int]:
-    return frozenset(years * periods_per_year_value for years in _TRAILING_YEARS)
-
-
 def _entity_windows(
     period_end_labels: list[str],
     frequency: str,
@@ -108,7 +104,6 @@ def _entity_windows(
 ) -> list[tuple[int, int]]:
     """Return inclusive index ranges ``(start, end)`` for each emitted facts window."""
     count = len(period_end_labels)
-    standard_sizes = _standard_window_sizes(periods_per_year_value)
     windows: list[tuple[int, int]] = []
     for years in _TRAILING_YEARS:
         need = years * periods_per_year_value
@@ -122,8 +117,9 @@ def _entity_windows(
         if _window_end_for_start(window_start, years) != last_period_end:
             continue
         windows.append((start_idx, end_idx))
-    if count not in standard_sizes:
-        windows.append((0, count - 1))
+    full_series = (0, count - 1)
+    if full_series not in windows:
+        windows.append(full_series)
     return windows
 
 
