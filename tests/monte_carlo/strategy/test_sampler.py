@@ -234,6 +234,28 @@ def test_sample_strategy_variants_top_n_constraint_exhaustion_names_count_and_un
         )
 
 
+def test_build_top_n_constraint_validation_and_numeric_edge_cases() -> None:
+    import numpy as np
+
+    for bad_universe in (-1, True, "20", 3.5):
+        with pytest.raises(ValueError, match="non-negative integer"):
+            build_top_n_constraint(bad_universe)  # type: ignore[arg-type]
+
+    constraint = build_top_n_constraint(np.int64(20))  # type: ignore[arg-type]
+    assert constraint({}) is True
+    assert constraint({"portfolio": {"rank": {"n": None}}}) is True
+    assert constraint({"portfolio": {"rank": {"n": np.int64(20)}}}) is True
+
+    over = constraint({"portfolio": {"rank": {"n": np.int64(21)}}})
+    assert isinstance(over, tuple) and over[0] is False
+    assert "21" in over[1] and "20" in over[1]
+
+    for invalid_n in (0, -3, 2.5, True, "10", float("inf")):
+        result = constraint({"portfolio": {"rank": {"n": invalid_n}}})
+        assert isinstance(result, tuple) and result[0] is False
+        assert "20" in result[1]
+
+
 def test_sample_strategy_variants_duplicate_rejection_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 import random
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -203,8 +204,13 @@ def _next_name(prefix: str, index: int, existing: set[str]) -> tuple[str, int]:
 
 def build_top_n_constraint(universe_size: int) -> ConstraintFn:
     """Return a constraint rejecting ``portfolio.rank.n`` draws above ``universe_size``."""
-    if isinstance(universe_size, bool) or not isinstance(universe_size, int) or universe_size < 0:
+    if (
+        isinstance(universe_size, bool)
+        or not isinstance(universe_size, numbers.Integral)
+        or int(universe_size) < 0
+    ):
         raise ValueError("universe_size must be a non-negative integer")
+    resolved_universe_size = int(universe_size)
 
     def _top_n_constraint(overrides: Mapping[str, Any]) -> ConstraintResult:
         portfolio = overrides.get("portfolio")
@@ -216,10 +222,10 @@ def build_top_n_constraint(universe_size: int) -> ConstraintFn:
         requested = rank.get("n")
         if requested is None:
             return True
-        if isinstance(requested, bool) or not isinstance(requested, (int, float)):
+        if isinstance(requested, bool) or not isinstance(requested, numbers.Real):
             return (
                 False,
-                f"portfolio.rank.n ({requested!r}) must be a positive integer <= universe size ({universe_size})",
+                f"portfolio.rank.n ({requested!r}) must be a positive integer <= universe size ({resolved_universe_size})",
             )
         requested_float = float(requested)
         if (
@@ -229,13 +235,13 @@ def build_top_n_constraint(universe_size: int) -> ConstraintFn:
         ):
             return (
                 False,
-                f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({universe_size})",
+                f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
             )
         requested_int = int(requested_float)
-        if requested_int > universe_size:
+        if requested_int > resolved_universe_size:
             return (
                 False,
-                f"portfolio.rank.n ({requested_int}) exceeds investable universe size ({universe_size})",
+                f"portfolio.rank.n ({requested_int}) exceeds investable universe size ({resolved_universe_size})",
             )
         return True
 

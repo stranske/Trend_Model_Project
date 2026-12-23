@@ -1176,12 +1176,12 @@ class MonteCarloRunner:
         if not csv_path:
             return None
         candidate = Path(str(csv_path))
-        if not candidate.exists() and not candidate.is_absolute():
+        if not candidate.is_file() and not candidate.is_absolute():
             base_parent = self._base_config_path().parent
             alt = base_parent / candidate
-            if alt.exists():
+            if alt.is_file():
                 candidate = alt
-        if not candidate.exists():
+        if not candidate.is_file():
             return None
         return self._load_history_from_path(candidate)
 
@@ -1253,7 +1253,9 @@ class MonteCarloRunner:
             except Exception:
                 pass
 
-        return sum(1 for col in columns if col not in excluded)
+        numeric_cols = [str(col) for col in history.select_dtypes("number").columns]
+        candidate_columns = numeric_cols if numeric_cols or not history.empty else columns
+        return sum(1 for col in candidate_columns if col not in excluded)
 
     def _resolve_strategies(self, *, history: pd.DataFrame | None = None) -> list[StrategyVariant]:
         strategy_set = self._strategy_set()
@@ -1265,8 +1267,11 @@ class MonteCarloRunner:
                     variants.append(item)
                 elif isinstance(item, str):
                     variants.append(StrategyVariant(name=item))
-        effective_history = self._effective_history_for_strategy_resolution(history)
-        investable_count = self._investable_column_count(effective_history)
+        sampled_cfg = strategy_set.get("sampled")
+        investable_count: int | None = None
+        if isinstance(sampled_cfg, Mapping) and sampled_cfg.get("enabled", True) is True:
+            effective_history = self._effective_history_for_strategy_resolution(history)
+            investable_count = self._investable_column_count(effective_history)
         sampled = self._resolve_sampled_strategies(
             strategy_set,
             existing=variants,

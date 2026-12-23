@@ -1303,6 +1303,9 @@ def test_runner_investable_universe_count_excludes_date_benchmark_and_risk_free(
 
     assert runner._investable_column_count(history) == 3
 
+    history_with_metadata = history.assign(RegimeLabel="risk_on")
+    assert runner._investable_column_count(history_with_metadata) == 3
+
     demo_history = load_price_history(Path("demo/demo_returns.csv"))
     demo_runner_explicit = MonteCarloRunner(
         MonteCarloScenario(
@@ -1337,6 +1340,37 @@ def test_runner_investable_universe_count_excludes_date_benchmark_and_risk_free(
         price_history=demo_history,
     )
     assert demo_runner_fallback._investable_column_count(demo_history) == 20
+
+
+def test_runner_curated_only_resolve_strategies_skips_universe_csv_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    csv_path = tmp_path / "unused.csv"
+    csv_path.write_text("Date,Mgr_01\n2020-01-31,0.01\n", encoding="utf-8")
+    scenario = MonteCarloScenario(
+        name="mc_curated_only_no_csv_load",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+        },
+        strategy_set={
+            "curated": [{"name": "base_curated", "overrides": {}}],
+            "sampled": {"enabled": False},
+        },
+        raw={"data": {"csv_path": str(csv_path)}},
+    )
+    runner = MonteCarloRunner(scenario)
+
+    def _forbidden_load(_path: Path) -> pd.DataFrame:
+        raise AssertionError("curated-only strategy resolution should not load data.csv_path")
+
+    monkeypatch.setattr(runner, "_load_history_from_path", _forbidden_load)
+    variants = runner.resolve_strategies()
+    assert [variant.name for variant in variants] == ["base_curated"]
 
 
 def test_runner_sampled_top_n_exceeding_universe_raises_configuration_error(
