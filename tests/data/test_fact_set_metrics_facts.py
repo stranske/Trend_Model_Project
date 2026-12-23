@@ -42,6 +42,7 @@ def test_facts_validate_against_the_synced_contract(output_facts: Path) -> None:
 
 def test_facts_cite_every_input_return(output_facts: Path) -> None:
     input_bytes = FIXTURE.read_bytes()
+    input_sha256 = sha256(input_bytes).hexdigest()
     input_facts = sorted(
         (
             fact
@@ -54,16 +55,141 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
     assert len(expected_refs) == 24
     entity_ref = input_facts[0]["entity_ref"]
     assert {fact["entity_ref"] for fact in input_facts} == {entity_ref}
+    window_start = input_facts[0]["period_end"]
+    window_end = input_facts[-1]["period_end"]
 
-    facts = json.loads(output_facts.read_text(encoding="utf-8"))["facts"]
+    payload = json.loads(output_facts.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "fact-set/v1"
+    assert payload["producer"] == "stranske/Trend_Model_Project"
+    assert payload["dictionary_version"] == "1"
+
+    facts = payload["facts"]
     assert [(fact["entity_ref"], fact["ontology_key"]) for fact in facts] == [
         (entity_ref, "perf.annual_return"),
         (entity_ref, "perf.annual_volatility"),
         (entity_ref, "perf.max_drawdown"),
     ]
+    expected_units = {
+        "perf.annual_return": "ratio_per_year",
+        "perf.annual_volatility": "ratio_per_year",
+        "perf.max_drawdown": "ratio",
+    }
     for fact in facts:
-        assert fact["document_id"] == f"document:{sha256(input_bytes).hexdigest()}"
-        assert fact["evidence"]["locator"]["fact_refs"] == expected_refs
+        ontology_key = fact["ontology_key"]
+        expected_var_id = (
+            "var:"
+            + sha256(
+                f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}".encode()
+            ).hexdigest()
+        )
+        expected_ev_id = "evidence:sha256:" + sha256(expected_var_id.encode()).hexdigest()
+        assert fact["schema_version"] == "tracked-variable/v1"
+        assert fact["variable_id"] == expected_var_id
+        assert fact["document_id"] == f"document:{input_sha256}"
+        assert fact["unit"] == expected_units[ontology_key]
+        assert fact["window_start"] == window_start
+        assert fact["window_end"] == window_end
+        assert fact["frequency"] == "M"
+        assert fact["status"] == "asserted"
+        assert fact["evidence"] == {
+            "schema_version": "evidence-object/v1",
+            "evidence_id": expected_ev_id,
+            "fact_ref": expected_var_id,
+            "source_id": input_sha256,
+            "method": "computed",
+            "excerpt": (
+                f"{ontology_key} computed by trend_analysis.io.fact_set_metrics "
+                "from 24 perf.period_return facts"
+            ),
+            "locator": {"fact_refs": expected_refs},
+        }
+        assert fact["provenance"] == {"document": {"source_id": input_sha256}, "mirror": {}}
+
+
+def test_facts_multi_entity_sorted_order_and_contract(tmp_path: Path) -> None:
+    input_facts = tmp_path / "multi_facts.json"
+    facts_content = {
+        "schema_version": "fact-set/v1",
+        "facts": [
+            {
+                "ontology_key": "perf.period_return",
+                "variable_id": "var:z_feb",
+                "entity_ref": "fund:zeta",
+                "period_end": "2025-02-28",
+                "value": 0.05,
+                "unit": "ratio_per_period",
+                "frequency": "M",
+            },
+            {
+                "ontology_key": "perf.period_return",
+                "variable_id": "var:a_mar",
+                "entity_ref": "fund:alpha",
+                "period_end": "2025-03-31",
+                "value": -0.05,
+                "unit": "ratio_per_period",
+                "frequency": "M",
+            },
+            {
+                "ontology_key": "perf.period_return",
+                "variable_id": "var:z_jan",
+                "entity_ref": "fund:zeta",
+                "period_end": "2025-01-31",
+                "value": -0.10,
+                "unit": "ratio_per_period",
+                "frequency": "M",
+            },
+            {
+                "ontology_key": "perf.period_return",
+                "variable_id": "var:a_feb",
+                "entity_ref": "fund:alpha",
+                "period_end": "2025-02-28",
+                "value": 0.10,
+                "unit": "ratio_per_period",
+                "frequency": "M",
+            },
+        ],
+    }
+    input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+
+    assert main([str(input_facts), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+
+    assert [(fact["entity_ref"], fact["ontology_key"]) for fact in facts] == [
+        ("fund:alpha", "perf.annual_return"),
+        ("fund:alpha", "perf.annual_volatility"),
+        ("fund:alpha", "perf.max_drawdown"),
+        ("fund:zeta", "perf.annual_return"),
+        ("fund:zeta", "perf.annual_volatility"),
+        ("fund:zeta", "perf.max_drawdown"),
+    ]
+    alpha_dd = facts[2]
+    zeta_dd = facts[5]
+    assert alpha_dd["window_start"] == "2025-02-28"
+    assert alpha_dd["window_end"] == "2025-03-31"
+    assert alpha_dd["evidence"]["locator"]["fact_refs"] == ["var:a_feb", "var:a_mar"]
+    assert alpha_dd["value"] == pytest.approx(0.05, abs=1e-12)
+
+    assert zeta_dd["window_start"] == "2025-01-31"
+    assert zeta_dd["window_end"] == "2025-02-28"
+    assert zeta_dd["evidence"]["locator"]["fact_refs"] == ["var:z_jan", "var:z_feb"]
+    assert zeta_dd["value"] == pytest.approx(0.10, abs=1e-12)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts/validate_run_contract.py"),
+            "--fact-set",
+            str(facts_path),
+            "--dictionary",
+            str(REPO_ROOT / "docs/contracts/dictionary/terms.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_max_drawdown_starts_wealth_at_one() -> None:
@@ -78,6 +204,8 @@ def test_max_drawdown_rejects_non_finite() -> None:
         max_drawdown_from_start([float("nan")])
     with pytest.raises(ValueError, match="non-finite return value"):
         max_drawdown_from_start([float("inf")])
+    with pytest.raises(ValueError, match="non-finite return value"):
+        max_drawdown_from_start([float("-inf")])
 
 
 def test_max_drawdown_large_finite_returns() -> None:
@@ -96,11 +224,9 @@ def test_main_rejects_output_overwriting_input(tmp_path: Path) -> None:
     assert input_facts.read_bytes() == b'{"schema_version": "fact-set/v1", "facts": []}\n'
 
 
-def test_main_rejects_missing_variable_id(tmp_path: Path) -> None:
-    import io
-    import contextlib
-
-    # Create a facts file with a perf.period_return fact missing variable_id
+def test_main_rejects_missing_variable_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     input_facts = tmp_path / "facts.json"
     facts_content = {
         "schema_version": "fact-set/v1",
@@ -115,28 +241,18 @@ def test_main_rejects_missing_variable_id(tmp_path: Path) -> None:
             }
         ],
     }
-    input_facts.write_text(json.dumps(facts_content) + "\n")
-
+    input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
 
-    # Capture stderr
-    stderr_capture = io.StringIO()
-    with contextlib.redirect_stderr(stderr_capture):
-        result = main([str(input_facts), "--out", str(out_dir)])
+    result = main([str(input_facts), "--out", str(out_dir)])
 
     assert result == 2
-    stderr_output = stderr_capture.getvalue()
-    assert "perf.period_return fact needs a variable_id" in stderr_output
-    # No output files should be created
+    assert "perf.period_return fact needs a variable_id" in capsys.readouterr().err
     assert not (out_dir / "metrics.json").exists()
     assert not (out_dir / "facts.json").exists()
 
 
-def test_main_rejects_blank_variable_id(tmp_path: Path) -> None:
-    import io
-    import contextlib
-
-    # Create a facts file with a perf.period_return fact with blank variable_id
+def test_main_rejects_blank_variable_id(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     input_facts = tmp_path / "facts.json"
     facts_content = {
         "schema_version": "fact-set/v1",
@@ -152,28 +268,20 @@ def test_main_rejects_blank_variable_id(tmp_path: Path) -> None:
             }
         ],
     }
-    input_facts.write_text(json.dumps(facts_content) + "\n")
-
+    input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
 
-    # Capture stderr
-    stderr_capture = io.StringIO()
-    with contextlib.redirect_stderr(stderr_capture):
-        result = main([str(input_facts), "--out", str(out_dir)])
+    result = main([str(input_facts), "--out", str(out_dir)])
 
     assert result == 2
-    stderr_output = stderr_capture.getvalue()
-    assert "perf.period_return fact needs a variable_id" in stderr_output
-    # No output files should be created
+    assert "perf.period_return fact needs a variable_id" in capsys.readouterr().err
     assert not (out_dir / "metrics.json").exists()
     assert not (out_dir / "facts.json").exists()
 
 
-def test_main_rejects_non_string_variable_id(tmp_path: Path) -> None:
-    import io
-    import contextlib
-
-    # Create a facts file with a perf.period_return fact with non-string variable_id
+def test_main_rejects_non_string_variable_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     input_facts = tmp_path / "facts.json"
     facts_content = {
         "schema_version": "fact-set/v1",
@@ -189,18 +297,77 @@ def test_main_rejects_non_string_variable_id(tmp_path: Path) -> None:
             }
         ],
     }
-    input_facts.write_text(json.dumps(facts_content) + "\n")
-
+    input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
 
-    # Capture stderr
-    stderr_capture = io.StringIO()
-    with contextlib.redirect_stderr(stderr_capture):
-        result = main([str(input_facts), "--out", str(out_dir)])
+    result = main([str(input_facts), "--out", str(out_dir)])
 
     assert result == 2
-    stderr_output = stderr_capture.getvalue()
-    assert "perf.period_return fact needs a variable_id" in stderr_output
-    # No output files should be created
+    assert "perf.period_return fact needs a variable_id" in capsys.readouterr().err
     assert not (out_dir / "metrics.json").exists()
     assert not (out_dir / "facts.json").exists()
+
+
+def test_main_rejects_invalid_and_duplicate_variable_ids(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad_prefix = tmp_path / "bad_prefix.json"
+    bad_prefix.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "facts": [
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": "not-a-var-id",
+                        "entity_ref": "fund:test",
+                        "period_end": "2026-01-31",
+                        "value": 0.01,
+                        "unit": "ratio_per_period",
+                        "frequency": "M",
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out_bad_prefix"
+    assert main([str(bad_prefix), "--out", str(out_dir)]) == 2
+    assert "must match ^var:\\S+$" in capsys.readouterr().err
+    assert not (out_dir / "facts.json").exists()
+
+    dup_ids = tmp_path / "dup_ids.json"
+    dup_ids.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "facts": [
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": "var:dup",
+                        "entity_ref": "fund:test",
+                        "period_end": "2026-01-31",
+                        "value": 0.01,
+                        "unit": "ratio_per_period",
+                        "frequency": "M",
+                    },
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": "var:dup",
+                        "entity_ref": "fund:test",
+                        "period_end": "2026-02-28",
+                        "value": 0.02,
+                        "unit": "ratio_per_period",
+                        "frequency": "M",
+                    },
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_dir_dup = tmp_path / "out_dup"
+    assert main([str(dup_ids), "--out", str(out_dir_dup)]) == 2
+    assert "duplicate perf.period_return variable_id" in capsys.readouterr().err
+    assert not (out_dir_dup / "facts.json").exists()

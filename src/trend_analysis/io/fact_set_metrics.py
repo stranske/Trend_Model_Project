@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Iterable
@@ -25,6 +26,7 @@ from trend_analysis.metrics import annual_return, volatility
 
 METRICS_SCHEMA_VERSION = "trend-fact-set-metrics/v1"
 _DATE_COLUMN = "Date"
+_VAR_ID_RE = re.compile(r"^var:\S+$")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -72,10 +74,11 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     input_path = Path(args.facts)
     out_dir = Path(args.out)
+    metrics_path = out_dir / "metrics.json"
     facts_path = out_dir / "facts.json"
 
     try:
-        if facts_path.exists() and facts_path.samefile(input_path):
+        if any(path.exists() and path.samefile(input_path) for path in (metrics_path, facts_path)):
             raise ValueError("choose an output directory that does not overwrite the input facts")
         input_bytes = input_path.read_bytes()
         # Use the same bytes for calculation and provenance even if the input is replaced.
@@ -94,11 +97,23 @@ def main(argv: list[str] | None = None) -> int:
             key=lambda fact: fact["period_end"],
         )
         refs_by_entity: dict[str, list[str]] = defaultdict(list)
+        seen_refs_by_entity: dict[str, set[str]] = defaultdict(set)
         for fact in return_facts:
             variable_id = fact.get("variable_id")
             if not isinstance(variable_id, str) or not variable_id.strip():
                 raise ValueError(f"{RETURN_ONTOLOGY_KEY} fact needs a variable_id for citation")
-            refs_by_entity[fact["entity_ref"]].append(variable_id)
+            if not _VAR_ID_RE.fullmatch(variable_id):
+                raise ValueError(
+                    f"{RETURN_ONTOLOGY_KEY} fact variable_id {variable_id!r} must match ^var:\\S+$"
+                )
+            entity_ref = fact["entity_ref"]
+            if variable_id in seen_refs_by_entity[entity_ref]:
+                raise ValueError(
+                    f"duplicate {RETURN_ONTOLOGY_KEY} variable_id {variable_id!r} for "
+                    f"{entity_ref!r}"
+                )
+            seen_refs_by_entity[entity_ref].add(variable_id)
+            refs_by_entity[entity_ref].append(variable_id)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -174,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "metrics.json").write_text(
+    metrics_path.write_text(
         json.dumps(payload, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
