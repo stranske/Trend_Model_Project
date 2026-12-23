@@ -222,3 +222,129 @@ def test_cli_manifest_serialises_unquoted_yaml_dates(
     )
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["effective_config_sections"]["sample_split"]["date"] == "2017-12-31"
+
+
+@pytest.mark.parametrize("scenario_name", ["hf_credit_liquidity_7y", "credit_stress_15y"])
+def test_caller_base_config_risk_free_column_not_overwritten_by_scenario(
+    scenario_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    import numpy as np
+    import pandas as pd
+
+    from trend_analysis.monte_carlo.history import load_price_history
+    from trend_analysis.monte_carlo.registry import load_scenario
+    from trend_analysis.monte_carlo.results import count_failed_evaluations
+    from trend_analysis.monte_carlo.scenario import MonteCarloSettings
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    root = Path(__file__).resolve().parents[2]
+    tbill_csv = tmp_path / "demo_tbill.csv"
+    demo = pd.read_csv(root / "demo" / "demo_returns.csv").rename(columns={"RF": "TBILL"})
+    demo.to_csv(tbill_csv, index=False)
+    price_history = load_price_history(tbill_csv)
+
+    base_config = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
+    base_config["data"]["risk_free_column"] = "TBILL"
+
+    scenario = load_scenario(scenario_name)
+    assert isinstance(scenario.monte_carlo, MonteCarloSettings)
+    scenario.monte_carlo = replace(scenario.monte_carlo, n_paths=1, jobs=1)
+
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    runner = MonteCarloRunner(scenario, base_config=base_config, price_history=price_history)
+
+    assert runner.base_config["data"]["risk_free_column"] == "TBILL"
+
+    results = runner.run(jobs=1)
+    assert results.errors == []
+    assert count_failed_evaluations(results) == 0
+    assert not results.results_frame.empty
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    nav_paths = results.metadata.get("nav_paths") if results.metadata else None
+    assert isinstance(nav_paths, pd.DataFrame) and not nav_paths.empty
+
+
+def test_streamlit_config_model_preserves_risk_free_column_and_fallback() -> None:
+    import pandas as pd
+
+    from trend_analysis.config.ui_mapping import build_config_from_ui_state
+    from trend_analysis.monte_carlo.registry import load_scenario
+
+    dates = pd.date_range("2020-01-31", periods=12, freq="ME")
+    returns = pd.DataFrame(
+        {
+            "FundA": [0.01] * 12,
+            "FundB": [0.02] * 12,
+            "TBILL": [0.001] * 12,
+        },
+        index=dates,
+    )
+    scenario = load_scenario("hf_credit_liquidity_7y")
+
+    explicit_rf_cfg = build_config_from_ui_state(
+        returns=returns,
+        model_state={"risk_free_column": "TBILL", "metric_weights": {"sharpe": 1.0}},
+        benchmark=None,
+        frequency="M",
+        csv_path=None,
+    )
+    runner_explicit = MonteCarloRunner(scenario, base_config=explicit_rf_cfg)
+    assert runner_explicit.base_config["data"]["risk_free_column"] == "TBILL"
+
+    fallback_cfg = build_config_from_ui_state(
+        returns=returns[["FundA", "FundB"]],
+        model_state={"metric_weights": {"sharpe": 1.0}},
+        benchmark=None,
+        frequency="M",
+        csv_path=None,
+    )
+    runner_fallback = MonteCarloRunner(scenario, base_config=fallback_cfg)
+    assert runner_fallback.base_config["data"].get("risk_free_column") is None
+    assert runner_fallback.base_config["data"]["allow_risk_free_fallback"] is True
+
+
+def test_scenario_risk_free_default_applies_when_caller_has_no_risk_free_and_keeps_other_data_keys(
+    tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    defaults = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
+    scenario_path = tmp_path / "scenario.yml"
+    scenario_path.write_text(
+        yaml.safe_dump(
+            {
+                "scenario": {"name": "rf-default-and-data"},
+                "base_config": str((root / "config" / "defaults.yml").resolve()),
+                "data": {"risk_free_column": "RF", "missing_policy": "zero"},
+                "monte_carlo": {
+                    "mode": "two_layer",
+                    "n_paths": 1,
+                    "horizon_years": 1,
+                    "frequency": "M",
+                    "seed": 7,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    scenario = load_scenario_from_path(scenario_path)
+
+    # base_config=None (CLI path) applies scenario data.risk_free_column.
+    runner_none = MonteCarloRunner(scenario)
+    assert runner_none.base_config["data"]["risk_free_column"] == "RF"
+    assert runner_none.base_config["data"]["missing_policy"] == "zero"
+
+    # Explicit base_config with no risk-free configured still inherits scenario default.
+    runner_defaults = MonteCarloRunner(scenario, base_config=defaults)
+    assert runner_defaults.base_config["data"]["risk_free_column"] == "RF"
+    assert runner_defaults.base_config["data"]["missing_policy"] == "zero"
+
+    # Explicit base_config with TBILL keeps TBILL while still merging other data keys.
+    custom = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
+    custom["data"]["risk_free_column"] = "TBILL"
+    runner_custom = MonteCarloRunner(scenario, base_config=custom)
+    assert runner_custom.base_config["data"]["risk_free_column"] == "TBILL"
+    assert runner_custom.base_config["data"]["missing_policy"] == "zero"

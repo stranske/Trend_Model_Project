@@ -2508,22 +2508,29 @@ class MonteCarloRunner:
             payload = yaml.safe_load(raw)
             if not isinstance(payload, dict):
                 raise ValueError("Base config must be a mapping")
-            payload = self._apply_scenario_overrides(payload)
+            payload = self._apply_scenario_overrides(payload, preserve_caller_risk_free=False)
             return self._ensure_required_sections(payload)
         if hasattr(base_config, "model_dump"):
             payload = base_config.model_dump()
         else:
             payload = dict(base_config)
-        payload = self._apply_scenario_overrides(payload)
+        payload = self._apply_scenario_overrides(payload, preserve_caller_risk_free=True)
         return self._ensure_required_sections(payload)
 
-    def _apply_scenario_overrides(self, config: dict[str, Any]) -> dict[str, Any]:
+    def _apply_scenario_overrides(
+        self,
+        config: dict[str, Any],
+        *,
+        preserve_caller_risk_free: bool = False,
+    ) -> dict[str, Any]:
         """Merge scenario-level section overrides into the base config.
 
         Scenario YAML files may contain top-level keys like ``data`` that
         should override values inherited from ``base_config``.  Without this
         merge the overrides sit in ``scenario.raw`` but never reach the
-        runtime config dict.
+        runtime config dict.  When ``preserve_caller_risk_free`` is true
+        (caller-supplied ``base_config``), scenario ``data.risk_free_column``
+        defaults do not overwrite a caller's explicit risk-free configuration.
         """
         raw = getattr(self.scenario, "raw", None)
         if not isinstance(raw, Mapping):
@@ -2548,12 +2555,26 @@ class MonteCarloRunner:
             "performance",
         )
         updated = dict(config)
+        caller_metrics = updated.get("metrics")
+        caller_metrics_map = caller_metrics if isinstance(caller_metrics, Mapping) else {}
         for section in mergeable_sections:
             override = raw.get(section)
             if override is None or not isinstance(override, Mapping):
                 continue
             existing = updated.get(section)
-            if isinstance(existing, dict):
+            if (
+                preserve_caller_risk_free
+                and section == "data"
+                and "risk_free_column" in override
+                and self._should_resolve_risk_free(
+                    existing if isinstance(existing, Mapping) else {},
+                    caller_metrics_map,
+                )
+            ):
+                override = {
+                    key: value for key, value in override.items() if key != "risk_free_column"
+                }
+            if isinstance(existing, Mapping):
                 merged = dict(existing)
                 merged.update(override)
                 updated[section] = merged
