@@ -1,0 +1,20 @@
+{
+  "schema_version": "interop-expected-pages/v1",
+  "facts": [
+    {
+      "ontology_key": "perf.annual_return",
+      "entity_ref": "fund:tsp_c_fund",
+      "computed_from": "inputs/returns-facts.json"
+    },
+    {
+      "ontology_key": "perf.annual_volatility",
+      "entity_ref": "fund:tsp_c_fund",
+      "computed_from": "inputs/returns-facts.json"
+    },
+    {
+      "ontology_key": "perf.max_drawdown",
+      "entity_ref": "fund:tsp_c_fund",
+      "computed_from": "inputs/returns-facts.json"
+    }
+  ]
+}
