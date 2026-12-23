@@ -55,12 +55,15 @@ def _format_metric(value: float | None) -> str:
 
 def max_drawdown_from_start(values: Iterable[float]) -> float:
     """Return maximum drawdown with a baseline wealth of one before any returns."""
-    wealth = peak = 1.0
+    ratio = 1.0
     drawdown = 0.0
     for value in values:
-        wealth *= 1 + value
-        peak = max(peak, wealth)
-        drawdown = max(drawdown, (peak - wealth) / peak)
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite return value: {value}")
+        ratio = ratio * (1 + value)
+        if ratio > 1.0:
+            ratio = 1.0
+        drawdown = max(drawdown, 1.0 - ratio)
     return drawdown
 
 
