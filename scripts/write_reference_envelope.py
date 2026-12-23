@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import platform
 import sys
 from datetime import datetime, timezone
@@ -54,6 +55,17 @@ def _artifact_entry(run_dir: Path, artifact_id: str, rel_path: str, kind: str) -
     }
 
 
+def _wall_ms(value: str) -> float:
+    """Parse --wall-ms, rejecting values that are not finite and nonnegative."""
+    try:
+        wall_ms = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from exc
+    if not math.isfinite(wall_ms) or wall_ms < 0:
+        raise argparse.ArgumentTypeError(f"must be finite and nonnegative: {value!r}")
+    return wall_ms
+
+
 def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
@@ -63,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("run_dir", type=Path, help="Reference run folder holding facts.json.")
     parser.add_argument(
         "--wall-ms",
-        type=float,
+        type=_wall_ms,
         default=None,
         help="Measured wall time of the metrics computation in milliseconds.",
     )

@@ -111,3 +111,40 @@ def test_missing_package_metadata_is_reported(
     assert run["provenance"]["tool_version"] == "0.0.0"
     assert [w["code"] for w in run["warnings"]] == ["tool-version-unknown"]
     assert "tool_version recorded as 0.0.0" in capsys.readouterr().err
+
+
+def test_omitted_wall_ms_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "run"
+    _emit(out)
+    writer = _load_envelope_writer()
+    monkeypatch.setattr(writer.metadata, "version", lambda name: "1.2.3")
+    assert writer.main([str(out)]) == 0
+
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    assert run["latency"]["wall_ms"] == 0
+    assert [w["code"] for w in run["warnings"]] == ["latency-unmeasured"]
+    assert "--wall-ms not given" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "-1"])
+def test_invalid_wall_ms_is_rejected(tmp_path: Path, value: str) -> None:
+    out = tmp_path / "run"
+    _emit(out)
+    for name in ENVELOPE_FILES:
+        (out / name).unlink()
+    writer = _load_envelope_writer()
+    with pytest.raises(SystemExit) as excinfo:
+        writer.main([str(out), f"--wall-ms={value}"])
+    assert excinfo.value.code == 2
+    assert not any((out / name).exists() for name in ENVELOPE_FILES)
+
+
+def test_zero_wall_ms_is_accepted(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    _emit(out)
+    writer = _load_envelope_writer()
+    assert writer.main([str(out), "--wall-ms", "0"]) == 0
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    assert run["latency"]["wall_ms"] == 0

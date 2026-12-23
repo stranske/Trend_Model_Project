@@ -15,7 +15,7 @@ INPUT="$ROOT/tests/fixtures/upstream/inv-man-intake-real-documents-returns/facts
 
 mkdir -p "$OUT/inputs"
 cp "$INPUT" "$OUT/inputs/returns-facts.json"
-now_ms() { "$PYTHON" -c 'import time; print(time.time_ns() // 1000000)'; }
+now_ms() { "$PYTHON" -c 'import time; print(time.monotonic_ns() // 1000000)'; }
 START_MS="$(now_ms)"
 "$PYTHON" -m trend_analysis.io.fact_set_metrics "$OUT/inputs/returns-facts.json" --out "$OUT"
 END_MS="$(now_ms)"
