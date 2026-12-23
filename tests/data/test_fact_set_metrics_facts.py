@@ -57,6 +57,14 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
     assert {fact["entity_ref"] for fact in input_facts} == {entity_ref}
     window_start = input_facts[0]["period_end"]
     window_end = input_facts[-1]["period_end"]
+    return_values = [fact["value"] for fact in input_facts]
+    metrics_payload = json.loads((output_facts.parent / "metrics.json").read_text(encoding="utf-8"))
+    entity_metrics = metrics_payload["entities"][0]
+    expected_values = {
+        "perf.annual_return": entity_metrics["annual_return"],
+        "perf.annual_volatility": entity_metrics["volatility"],
+        "perf.max_drawdown": max_drawdown_from_start(return_values),
+    }
 
     payload = json.loads(output_facts.read_text(encoding="utf-8"))
     assert payload["schema_version"] == "fact-set/v1"
@@ -87,6 +95,7 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
         assert fact["variable_id"] == expected_var_id
         assert fact["document_id"] == f"document:{input_sha256}"
         assert fact["unit"] == expected_units[ontology_key]
+        assert fact["value"] == pytest.approx(expected_values[ontology_key], abs=1e-12)
         assert fact["window_start"] == window_start
         assert fact["window_end"] == window_end
         assert fact["frequency"] == "M"
@@ -212,16 +221,92 @@ def test_max_drawdown_large_finite_returns() -> None:
     assert max_drawdown_from_start([1e308, 1.0, -0.5]) == pytest.approx(0.5, abs=1e-12)
 
 
-def test_main_rejects_output_overwriting_input(tmp_path: Path) -> None:
+def test_main_emits_null_max_drawdown_for_extreme_finite_returns(
+    tmp_path: Path,
+) -> None:
     input_facts = tmp_path / "facts.json"
-    input_facts.write_text('{"schema_version": "fact-set/v1", "facts": []}\n')
+    input_facts.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "facts": [
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": "var:extreme_a",
+                        "entity_ref": "fund:extreme",
+                        "period_end": "2025-01-31",
+                        "value": -1e308,
+                        "unit": "ratio_per_period",
+                        "frequency": "M",
+                    },
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": "var:extreme_b",
+                        "entity_ref": "fund:extreme",
+                        "period_end": "2025-02-28",
+                        "value": 1.0,
+                        "unit": "ratio_per_period",
+                        "frequency": "M",
+                    },
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    assert main([str(input_facts), "--out", str(out_dir)]) == 0
 
-    # Running with output facts path being the same as input should fail
+    metrics_path = out_dir / "metrics.json"
+    facts_path = out_dir / "facts.json"
+    assert metrics_path.is_file()
+    assert facts_path.is_file()
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    dd_fact = next(fact for fact in facts if fact["ontology_key"] == "perf.max_drawdown")
+    assert dd_fact["value"] is None
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts/validate_run_contract.py"),
+            "--fact-set",
+            str(facts_path),
+            "--dictionary",
+            str(REPO_ROOT / "docs/contracts/dictionary/terms.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_main_rejects_output_overwriting_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    input_facts = tmp_path / "facts.json"
+    input_content = b'{"schema_version": "fact-set/v1", "facts": []}\n'
+    input_facts.write_bytes(input_content)
+
     result = main([str(input_facts), "--out", str(tmp_path)])
     assert result == 2
-    # Input should be preserved
-    assert input_facts.exists()
-    assert input_facts.read_bytes() == b'{"schema_version": "fact-set/v1", "facts": []}\n'
+    err = capsys.readouterr().err
+    assert "does not overwrite the input facts" in err
+    assert input_facts.read_bytes() == input_content
+    assert not (tmp_path / "metrics.json").exists()
+
+    metrics_dir = tmp_path / "metrics_only"
+    metrics_dir.mkdir()
+    input_metrics = metrics_dir / "metrics.json"
+    metrics_content = b'{"schema_version": "trend-fact-set-metrics/v1", "entities": []}\n'
+    input_metrics.write_bytes(metrics_content)
+    result = main([str(input_metrics), "--out", str(metrics_dir)])
+    assert result == 2
+    err = capsys.readouterr().err
+    assert "does not overwrite the input facts" in err
+    assert input_metrics.read_bytes() == metrics_content
+    assert not (metrics_dir / "facts.json").exists()
 
 
 def test_main_rejects_missing_variable_id(

@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         for ontology_key, value, unit in (
             ("perf.annual_return", ann_ret, "ratio_per_year"),
             ("perf.annual_volatility", vol, "ratio_per_year"),
-            ("perf.max_drawdown", max_drawdown_from_start(series), "ratio"),
+            ("perf.max_drawdown", _as_optional_float(max_drawdown_from_start(series)), "ratio"),
         ):
             key = f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}"
             variable_id = "var:" + sha256(key.encode("utf-8")).hexdigest()
