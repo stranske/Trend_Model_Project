@@ -350,9 +350,34 @@ def test_scenario_risk_free_default_applies_when_caller_has_no_risk_free_and_kee
     assert runner_custom.base_config["data"]["missing_policy"] == "zero"
 
 
+@pytest.fixture
+def risk_free_price_history():
+    import numpy as np
+    import pandas as pd
+
+    dates = pd.date_range("2020-01-31", periods=48, freq="ME")
+    monthly_returns = pd.DataFrame(
+        {
+            "FundA": np.tile([0.03, -0.01, 0.04, 0.01], 12),
+            "FundB": np.tile([0.01, 0.02, -0.02, 0.03], 12),
+            "TBILL": np.tile([0.002, 0.001, 0.002, 0.001], 12),
+        },
+        index=dates,
+    )
+    return (1.0 + monthly_returns).cumprod() * 100.0
+
+
 def test_scenario_overrides_preserve_consistent_risk_free_precedence_for_fallback_and_override(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    risk_free_price_history,
 ) -> None:
+    import pandas as pd
+
+    from trend_analysis.monte_carlo import runner as runner_module
+    from trend_analysis.monte_carlo.results import count_failed_evaluations
+    from trend_analysis.perf.rolling_cache import get_cache
+
     root = Path(__file__).resolve().parents[2]
     scenario_path = tmp_path / "scenario_conflict.yml"
     scenario_path.write_text(
@@ -389,14 +414,34 @@ def test_scenario_overrides_preserve_consistent_risk_free_precedence_for_fallbac
     fallback_cfg = yaml.safe_load((root / "config" / "defaults.yml").read_text(encoding="utf-8"))
     fallback_cfg["data"]["allow_risk_free_fallback"] = True
     fallback_cfg["data"].pop("risk_free_column", None)
-    runner_fallback = MonteCarloRunner(scenario, base_config=fallback_cfg)
+    fallback_cfg["data"]["frequency"] = "M"
+    fallback_cfg["sample_split"]["method"] = "ratio"
+    fallback_cfg.pop("multi_period")
+    runner_fallback = MonteCarloRunner(
+        scenario, base_config=fallback_cfg, price_history=risk_free_price_history
+    )
     assert runner_fallback.base_config["data"].get("risk_free_column") is None
     assert runner_fallback.base_config["data"]["allow_risk_free_fallback"] is True
     assert runner_fallback.base_config["data"]["missing_policy"] == "zero"
-    assert runner_fallback._should_resolve_risk_free(
-        runner_fallback.base_config["data"],
-        runner_fallback.base_config["metrics"],
-    )
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    run_simulation = runner_module.run_simulation
+    risk_free_outputs = []
+
+    def capture_risk_free_output(config, returns):
+        result = run_simulation(config, returns)
+        risk_free = result.details["risk_free_out_sample"]
+        expected = returns.set_index("Date")["TBILL"].reindex(risk_free.index)
+        risk_free_outputs.append((risk_free, expected))
+        return result
+
+    monkeypatch.setattr(runner_module, "run_simulation", capture_risk_free_output)
+    results = runner_fallback.run(jobs=1)
+    assert results.errors == []
+    assert count_failed_evaluations(results) == 0
+    assert risk_free_outputs
+    for risk_free, expected in risk_free_outputs:
+        assert not risk_free.empty
+        pd.testing.assert_series_equal(risk_free, expected, check_names=False)
 
     # Caller metrics.rf_override_enabled=True: scenario's data.risk_free_column
     # and metrics.rf_override_enabled=False must not drop the caller's override.
@@ -414,3 +459,41 @@ def test_scenario_overrides_preserve_consistent_risk_free_precedence_for_fallbac
         runner_override.base_config["data"],
         runner_override.base_config["metrics"],
     )
+
+    override_cfg["metrics"]["rf_rate_annual"] = None
+    runner_no_rate = MonteCarloRunner(scenario, base_config=override_cfg)
+    assert runner_no_rate.base_config["metrics"]["rf_override_enabled"] is True
+    assert runner_no_rate.base_config["metrics"]["rf_rate_annual"] is None
+
+
+def test_caller_risk_free_column_blocks_scenario_cash_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    risk_free_price_history,
+) -> None:
+    from trend_analysis.monte_carlo.results import count_failed_evaluations
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    scenario = _scenario(
+        tmp_path, {"metrics": {"rf_override_enabled": True, "rf_rate_annual": 0.05}}
+    ).scenario
+    base_config = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    base_config["data"].update(risk_free_column="TBILL", frequency="M")
+    base_config["metrics"]["rf_override_enabled"] = False
+    base_config["sample_split"]["method"] = "ratio"
+    base_config.pop("multi_period")
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    runner = MonteCarloRunner(
+        scenario, base_config=base_config, price_history=risk_free_price_history
+    )
+
+    assert runner.base_config["data"]["risk_free_column"] == "TBILL"
+    assert runner.base_config["metrics"]["rf_override_enabled"] is False
+    assert (
+        runner.base_config["metrics"]["rf_rate_annual"] == base_config["metrics"]["rf_rate_annual"]
+    )
+    returns = risk_free_price_history.pct_change().dropna()
+    assert "CASH" not in runner._apply_cash_handling(returns).columns
+    results = runner.run(jobs=1)
+    assert results.errors == []
+    assert count_failed_evaluations(results) == 0

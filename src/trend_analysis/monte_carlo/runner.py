@@ -2578,10 +2578,11 @@ class MonteCarloRunner:
                     for key, value in override.items()
                     if key not in {"risk_free_column", "allow_risk_free_fallback"}
                 }
-            elif caller_has_rf_override and section == "metrics":
+            elif caller_has_risk_free and section == "metrics":
                 drop_metrics_keys = {"rf_override_enabled"}
                 if (
-                    caller_metrics_map.get("rf_rate_annual") is not None
+                    not caller_has_rf_override
+                    or caller_metrics_map.get("rf_rate_annual") is not None
                     or override.get("rf_override_enabled") is False
                 ):
                     drop_metrics_keys.add("rf_rate_annual")
