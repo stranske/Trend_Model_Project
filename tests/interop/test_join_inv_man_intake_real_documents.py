@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from trend_analysis.io.fact_set_metrics import main
 from trend_analysis.io.fact_set_returns import (
     load_fact_set_returns_with_frequency,
     periods_per_year,
@@ -121,11 +122,30 @@ def test_real_document_facts_match_pins() -> None:
     assert seen_sources == set(sources)
 
 
+def test_trailing_one_year_matches_the_reports_stated_figure(tmp_path: Path) -> None:
+    out_dir = tmp_path / "metrics"
+    assert main([str(FACTS), "--out", str(out_dir)]) == 0
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    annual_facts = [
+        fact
+        for fact in facts
+        if fact["ontology_key"] == "perf.annual_return"
+        and fact["entity_ref"] == ENTITY
+        and fact["window_end"] == "2026-04-30"
+    ]
+    assert len(annual_facts) == 1
+    fact = annual_facts[0]
+    assert fact["window_start"] == "2025-05-01"
+    assert fact["return_basis"] == "net"
+    assert fact["currency"] == "USD"
+    assert fact["value"] == pytest.approx(0.3103, abs=0.00005)
+
+
 def test_joins_declare_r1_and_r1r() -> None:
     payload = json.loads(JOINS.read_text(encoding="utf-8"))
     joins = payload.get("joins")
     assert isinstance(joins, list)
-    assert [entry["id"] for entry in joins] == ["R1", "R1R"]
+    assert [entry["id"] for entry in joins] == ["R1", "R1R", "R2R"]
 
     r1r = joins[1]
     assert r1r["stage"] == "real_documents"
@@ -133,4 +153,12 @@ def test_joins_declare_r1_and_r1r() -> None:
     assert r1r["test"] == (
         "tests/interop/test_join_inv_man_intake_real_documents.py::"
         "test_real_documents_give_published_c_fund_returns_and_metrics"
+    )
+
+    r2r = joins[2]
+    assert r2r["stage"] == "real_documents"
+    assert r2r["upstream"] == "stranske/Inv-Man-Intake"
+    assert r2r["test"] == (
+        "tests/interop/test_join_inv_man_intake_real_documents.py::"
+        "test_trailing_one_year_matches_the_reports_stated_figure"
     )

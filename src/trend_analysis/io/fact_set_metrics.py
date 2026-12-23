@@ -9,6 +9,7 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Iterable
+from datetime import date, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +28,8 @@ from trend_analysis.metrics import annual_return, volatility
 METRICS_SCHEMA_VERSION = "trend-fact-set-metrics/v1"
 _DATE_COLUMN = "Date"
 _VAR_ID_RE = re.compile(r"^var:\S+$")
+_TRAILING_YEARS = (1, 3, 5, 10)
+_MISSING = object()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -69,6 +72,61 @@ def max_drawdown_from_start(values: Iterable[float]) -> float:
     return drawdown
 
 
+def window_start_for(first_period_end: date, frequency: str) -> date:
+    """Return the first calendar day of the return window for ``first_period_end``."""
+    if frequency == "M":
+        return date(first_period_end.year, first_period_end.month, 1)
+    if frequency == "W":
+        return first_period_end - timedelta(days=6)
+    if frequency == "D":
+        return first_period_end
+    ts = pd.Timestamp(first_period_end)
+    if frequency == "Q":
+        prev_month_end = (ts - pd.DateOffset(months=3)) + pd.offsets.MonthEnd(0)
+        next_day = prev_month_end + pd.Timedelta(days=1)
+        return date(next_day.year, next_day.month, next_day.day)
+    if frequency == "A":
+        prev_month_end = (ts - pd.DateOffset(months=12)) + pd.offsets.MonthEnd(0)
+        next_day = prev_month_end + pd.Timedelta(days=1)
+        return date(next_day.year, next_day.month, next_day.day)
+    raise ValueError(f"unsupported frequency: {frequency!r}")
+
+
+def _window_end_for_start(window_start: date, years: int) -> date:
+    end_ts = pd.Timestamp(window_start) + pd.DateOffset(years=years) - pd.Timedelta(days=1)
+    return date(end_ts.year, end_ts.month, end_ts.day)
+
+
+def _standard_window_sizes(periods_per_year_value: int) -> frozenset[int]:
+    return frozenset(years * periods_per_year_value for years in _TRAILING_YEARS)
+
+
+def _entity_windows(
+    period_end_labels: list[str],
+    frequency: str,
+    periods_per_year_value: int,
+) -> list[tuple[int, int]]:
+    """Return inclusive index ranges ``(start, end)`` for each emitted facts window."""
+    count = len(period_end_labels)
+    standard_sizes = _standard_window_sizes(periods_per_year_value)
+    windows: list[tuple[int, int]] = []
+    for years in _TRAILING_YEARS:
+        need = years * periods_per_year_value
+        if count < need:
+            continue
+        start_idx = count - need
+        end_idx = count - 1
+        first_period_end = date.fromisoformat(period_end_labels[start_idx])
+        last_period_end = date.fromisoformat(period_end_labels[end_idx])
+        window_start = window_start_for(first_period_end, frequency)
+        if _window_end_for_start(window_start, years) != last_period_end:
+            continue
+        windows.append((start_idx, end_idx))
+    if count not in standard_sizes:
+        windows.append((0, count - 1))
+    return windows
+
+
 def main(argv: list[str] | None = None) -> int:
     """Load return facts, write metrics and facts JSON, and print per-entity summaries."""
     args = _build_parser().parse_args(argv)
@@ -76,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out)
     metrics_path = out_dir / "metrics.json"
     facts_path = out_dir / "facts.json"
+
+    entity_return_basis: dict[str, str] = {}
+    entity_currency: dict[str, str] = {}
 
     try:
         if any(path.exists() and path.samefile(input_path) for path in (metrics_path, facts_path)):
@@ -98,6 +159,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         refs_by_entity: dict[str, list[str]] = defaultdict(list)
         seen_refs_by_entity: dict[str, set[str]] = defaultdict(set)
+        period_ref_by_entity: dict[str, dict[str, str]] = defaultdict(dict)
+        return_basis_values: dict[str, set[Any]] = defaultdict(set)
+        currency_values: dict[str, set[Any]] = defaultdict(set)
         for fact in return_facts:
             variable_id = fact.get("variable_id")
             if not isinstance(variable_id, str) or not variable_id.strip():
@@ -114,6 +178,34 @@ def main(argv: list[str] | None = None) -> int:
                 )
             seen_refs_by_entity[entity_ref].add(variable_id)
             refs_by_entity[entity_ref].append(variable_id)
+            period_ref_by_entity[entity_ref][fact["period_end"]] = variable_id
+            return_basis = fact.get("return_basis")
+            currency = fact.get("currency")
+            return_basis_values[entity_ref].add(
+                return_basis if isinstance(return_basis, str) else _MISSING
+            )
+            currency_values[entity_ref].add(currency if isinstance(currency, str) else _MISSING)
+        for entity_ref in refs_by_entity:
+            bases = return_basis_values[entity_ref]
+            if _MISSING in bases or len(bases) != 1:
+                found = sorted(value for value in bases if value is not _MISSING)
+                raise ValueError(
+                    f"{entity_ref} perf.period_return facts have inconsistent or missing "
+                    f"return_basis (found: {found})"
+                )
+            currencies = currency_values[entity_ref]
+            if _MISSING in currencies or len(currencies) != 1:
+                found = sorted(value for value in currencies if value is not _MISSING)
+                raise ValueError(
+                    f"{entity_ref} perf.period_return facts have inconsistent or missing "
+                    f"currency (found: {found})"
+                )
+            entity_return_basis[entity_ref] = next(
+                value for value in bases if value is not _MISSING
+            )
+            entity_currency[entity_ref] = next(
+                value for value in currencies if value is not _MISSING
+            )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -126,60 +218,95 @@ def main(argv: list[str] | None = None) -> int:
         valid_mask = frame[entity_ref].notna()
         series = frame.loc[valid_mask, entity_ref]
         valid_dates = frame.loc[valid_mask, _DATE_COLUMN]
+        period_end_labels = valid_dates.dt.strftime("%Y-%m-%d").tolist()
 
         ann_ret = _as_optional_float(annual_return(series, periods_per_year=ppy))
         vol = _as_optional_float(volatility(series, periods_per_year=ppy))
-        window_start = valid_dates.iloc[0].strftime("%Y-%m-%d")
-        window_end = valid_dates.iloc[-1].strftime("%Y-%m-%d")
+        first_period_end = period_end_labels[0]
+        last_period_end = period_end_labels[-1]
 
         entities.append(
             {
                 "entity_ref": entity_ref,
                 "periods": int(len(series)),
-                "first_period_end": window_start,
-                "last_period_end": window_end,
+                "first_period_end": first_period_end,
+                "last_period_end": last_period_end,
                 "annual_return": ann_ret,
                 "volatility": vol,
             }
         )
 
-        fact_refs = refs_by_entity[entity_ref]
-        for ontology_key, value, unit in (
-            ("perf.annual_return", ann_ret, "ratio_per_year"),
-            ("perf.annual_volatility", vol, "ratio_per_year"),
-            ("perf.max_drawdown", _as_optional_float(max_drawdown_from_start(series)), "ratio"),
-        ):
-            key = f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}"
-            variable_id = "var:" + sha256(key.encode("utf-8")).hexdigest()
-            evidence_hash = sha256(variable_id.encode("utf-8")).hexdigest()
-            facts.append(
-                {
-                    "schema_version": "tracked-variable/v1",
-                    "variable_id": variable_id,
-                    "ontology_key": ontology_key,
-                    "entity_ref": entity_ref,
-                    "document_id": f"document:{input_sha256}",
-                    "value": value,
-                    "unit": unit,
-                    "window_start": window_start,
-                    "window_end": window_end,
-                    "frequency": frequency,
-                    "status": "asserted",
-                    "evidence": {
-                        "schema_version": "evidence-object/v1",
-                        "evidence_id": f"evidence:sha256:{evidence_hash}",
-                        "fact_ref": variable_id,
-                        "source_id": input_sha256,
-                        "method": "computed",
-                        "excerpt": (
-                            f"{ontology_key} computed by trend_analysis.io.fact_set_metrics "
-                            f"from {len(fact_refs)} {RETURN_ONTOLOGY_KEY} facts"
+        return_basis = entity_return_basis[entity_ref]
+        currency = entity_currency[entity_ref]
+        entity_period_refs = period_ref_by_entity[entity_ref]
+
+        for start_idx, end_idx in _entity_windows(period_end_labels, frequency, ppy):
+            window_series = series.iloc[start_idx : end_idx + 1]
+            window_period_ends = period_end_labels[start_idx : end_idx + 1]
+            first_pe = date.fromisoformat(window_period_ends[0])
+            window_start = window_start_for(first_pe, frequency).strftime("%Y-%m-%d")
+            window_end = window_period_ends[-1]
+            fact_refs = [entity_period_refs[period_end] for period_end in window_period_ends]
+            emit_annual = len(window_series) >= ppy
+
+            metric_specs: list[tuple[str, float | None, str]] = []
+            if emit_annual:
+                metric_specs.extend(
+                    [
+                        (
+                            "perf.annual_return",
+                            _as_optional_float(annual_return(window_series, periods_per_year=ppy)),
+                            "ratio_per_year",
                         ),
-                        "locator": {"fact_refs": fact_refs},
-                    },
-                    "provenance": {"document": {"source_id": input_sha256}, "mirror": {}},
-                }
+                        (
+                            "perf.annual_volatility",
+                            _as_optional_float(volatility(window_series, periods_per_year=ppy)),
+                            "ratio_per_year",
+                        ),
+                    ]
+                )
+            metric_specs.append(
+                (
+                    "perf.max_drawdown",
+                    _as_optional_float(max_drawdown_from_start(window_series.tolist())),
+                    "ratio",
+                )
             )
+
+            for ontology_key, value, unit in metric_specs:
+                key = f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}"
+                variable_id = "var:" + sha256(key.encode("utf-8")).hexdigest()
+                evidence_hash = sha256(variable_id.encode("utf-8")).hexdigest()
+                facts.append(
+                    {
+                        "schema_version": "tracked-variable/v1",
+                        "variable_id": variable_id,
+                        "ontology_key": ontology_key,
+                        "entity_ref": entity_ref,
+                        "document_id": f"document:{input_sha256}",
+                        "value": value,
+                        "unit": unit,
+                        "window_start": window_start,
+                        "window_end": window_end,
+                        "frequency": frequency,
+                        "return_basis": return_basis,
+                        "currency": currency,
+                        "status": "asserted",
+                        "evidence": {
+                            "schema_version": "evidence-object/v1",
+                            "evidence_id": f"evidence:sha256:{evidence_hash}",
+                            "fact_ref": variable_id,
+                            "source_id": input_sha256,
+                            "method": "computed",
+                            "excerpt": (
+                                f"{ontology_key} computed by trend_analysis.io.fact_set_metrics "
+                                f"from {len(fact_refs)} {RETURN_ONTOLOGY_KEY} facts"
+                            ),
+                            "locator": {"fact_refs": fact_refs},
+                        },
+                        "provenance": {"document": {"source_id": input_sha256}, "mirror": {}},
+                    }
+                )
 
     payload = {
         "schema_version": METRICS_SCHEMA_VERSION,
