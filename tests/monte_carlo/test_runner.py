@@ -2830,6 +2830,55 @@ def _run_weighted_nav_scenario(
     return results, captured
 
 
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (pd.date_range("2024-01-31", periods=6, freq="ME"), pd.Timestamp("2023-12-31")),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timestamp("2024-01-07 12:00"),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.Timestamp("2024-05-30")),
+    ],
+)
+def test_nav_opening_timestamp_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.Timestamp
+) -> None:
+    assert MonteCarloRunner._nav_opening_timestamp(pd.DatetimeIndex(index)) == expected
+
+
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (
+            pd.date_range("2024-01-31", periods=6, freq="ME"),
+            pd.tseries.frequencies.to_offset("ME"),
+        ),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timedelta(days=2, hours=12),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.DateOffset(months=1)),
+    ],
+)
+def test_nav_period_offset_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.DateOffset | pd.Timedelta
+) -> None:
+    assert MonteCarloRunner._nav_period_offset(pd.DatetimeIndex(index)) == expected
+
+
 def _expected_nav_from_returns(user_returns: pd.Series) -> pd.Series:
     nav_index = pd.DatetimeIndex(pd.to_datetime(user_returns.index))
     nav = (1.0 + user_returns.astype(float)).cumprod()

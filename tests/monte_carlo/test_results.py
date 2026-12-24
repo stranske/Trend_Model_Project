@@ -760,8 +760,7 @@ def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPat
     for evaluation in (mild, severe):
         assert evaluation.nav_series is not None
         assert float(evaluation.nav_series.iloc[0]) == pytest.approx(1.0)
-        opening_ts = MonteCarloRunner._nav_opening_timestamp(pd.DatetimeIndex(_NAV_DATES))
-        assert evaluation.nav_series.index[0] == opening_ts
+        assert evaluation.nav_series.index[0] == pd.Timestamp("2023-12-31")
         assert len(evaluation.nav_series) == len(_NAV_DATES) + 1
 
 
