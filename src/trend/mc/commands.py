@@ -541,7 +541,7 @@ def _validate_risk_free_for_runner(
     )
     try:
         resolved_strategies = runner.resolve_strategies()
-    except (TypeError, ValueError):
+    except (OSError, TypeError, ValueError, RuntimeError):
         return errors
     for strategy in resolved_strategies:
         if not strategy.curated:
@@ -630,7 +630,7 @@ def validate_mc_scenario(
                 result.model_copy(update={"errors": config_issues}), include_warnings=False
             )
         )
-    if isinstance(price_history, pd.DataFrame):
+    if base_config is not None and isinstance(price_history, pd.DataFrame):
         errors.extend(_validate_risk_free_for_runner(runner, price_history))
     try:
         resolved_strategies = runner.resolve_strategies()
