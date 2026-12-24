@@ -615,6 +615,24 @@ def test_runner_net_nav_falls_with_costs() -> None:
         assert net.metrics["total_cost_drag"] > 0.0
 
 
+def test_opening_cost_lowers_terminal_wealth() -> None:
+    """Opening trade costs hit the first net return; terminal wealth scales by that factor only."""
+    free = _real_net_cost_run(0.0, custom_weights=True)
+    costly = _real_net_cost_run(100.0, custom_weights=True)
+    for free_eval, costly_eval in zip(free.evaluations, costly.evaluations, strict=True):
+        assert free_eval.path_hash == costly_eval.path_hash
+        costs = costly_eval.diagnostic["costs"]
+        gross_first = float(costs["gross_returns"].iloc[0])
+        net_first = float(costs["net_returns"].iloc[0])
+        opening_debit = float(costs["applied_debits"].iloc[0])
+        assert opening_debit > 0.0
+        assert net_first == pytest.approx(gross_first - opening_debit)
+        wealth_free = float(free_eval.metrics["terminal_wealth"])
+        wealth_costly = float(costly_eval.metrics["terminal_wealth"])
+        assert wealth_costly < wealth_free
+        assert wealth_costly == pytest.approx(wealth_free * (1.0 + net_first) / (1.0 + gross_first))
+
+
 def _regime_proxy_price_history() -> pd.DataFrame:
     dates = pd.date_range("2020-01-31", periods=24, freq="ME")
     proxy_levels = np.array(
@@ -772,8 +790,10 @@ def test_cost_debits_reconcile_to_turnover() -> None:
         assert float(expected.sum()) == pytest.approx(evaluation.metrics["total_cost_drag"])
         net_returns = costs["gross_returns"] - expected
         pd.testing.assert_series_equal(costs["net_returns"], net_returns)
+        nav_index = pd.DatetimeIndex(net_returns.index)
         nav = (1.0 + net_returns).cumprod()
-        nav = nav / nav.iloc[0]
+        opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+        nav = pd.concat([pd.Series([1.0], index=pd.DatetimeIndex([opening])), nav])
         nav.name = "NAV"
         pd.testing.assert_series_equal(evaluation.nav_series, nav)
         assert evaluation.metrics["cagr"] == pytest.approx(
@@ -1346,7 +1366,11 @@ def test_net_nav_preserves_actual_weighted_returns_between_rebalances(monkeypatc
         net = expected_gross - debits
         pd.testing.assert_series_equal(costs["net_returns"], net)
         expected_nav = (1.0 + net).cumprod()
-        expected_nav = expected_nav / expected_nav.iloc[0]
+        nav_index = pd.DatetimeIndex(net.index)
+        opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+        expected_nav = pd.concat(
+            [pd.Series([1.0], index=pd.DatetimeIndex([opening])), expected_nav]
+        )
         pd.testing.assert_series_equal(evaluation.nav_series, expected_nav.rename("NAV"))
         assert evaluation.metrics["cagr"] == pytest.approx(
             float((1 + net).prod() ** (12 / len(net)) - 1)

@@ -2113,6 +2113,28 @@ class MonteCarloRunner:
                 return None
         return None
 
+    @staticmethod
+    def _nav_period_offset(index: pd.DatetimeIndex) -> pd.DateOffset | pd.Timedelta:
+        inferred: str | None = None
+        if len(index) >= 3:
+            try:
+                inferred = pd.infer_freq(index)
+            except ValueError:
+                inferred = None
+        if inferred is not None:
+            return pd.tseries.frequencies.to_offset(inferred)
+        if len(index) >= 2:
+            diffs = np.diff(index.values.astype("datetime64[ns]").astype(np.int64))
+            median_ns = int(np.median(diffs))
+            if median_ns > 0:
+                return pd.Timedelta(nanoseconds=median_ns)
+        return pd.DateOffset(months=1)
+
+    @staticmethod
+    def _nav_opening_timestamp(index: pd.DatetimeIndex) -> pd.Timestamp:
+        offset = MonteCarloRunner._nav_period_offset(index)
+        return pd.Timestamp(index[0]) - offset
+
     def _extract_nav_series(
         self,
         run_result: Any,
@@ -2140,15 +2162,18 @@ class MonteCarloRunner:
         nav = nav.replace([np.inf, -np.inf], np.nan).dropna()
         if nav.empty:
             return None
-        first = float(nav.iloc[0])
-        if not np.isfinite(first) or first <= 0.0:
+        first_compounded = float(nav.iloc[0])
+        if not np.isfinite(first_compounded) or first_compounded <= 0.0:
             self._logger.debug(
                 "nav_paths: invalid starting NAV for path %s (value=%s)",
                 context.path_id,
-                first,
+                first_compounded,
             )
             return None
-        nav = nav / first
+        opening_ts = self._nav_opening_timestamp(nav_index)
+        nav = pd.concat(
+            [pd.Series([1.0], index=pd.DatetimeIndex([opening_ts])), nav],
+        )
         nav.name = "NAV"
         return nav
 
@@ -2156,9 +2181,10 @@ class MonteCarloRunner:
     def _nav_path_metrics(nav: pd.Series) -> dict[str, float]:
         """Return terminal wealth and time underwater for an evaluated NAV path.
 
-        ``terminal_wealth`` is the final NAV normalised by the first NAV so the
-        initial wealth is 1.0. ``time_underwater`` counts evaluation periods whose
-        NAV is strictly below the running peak (``nav.cummax()``).
+        The first NAV point is the opening value (1.0) before any return is applied.
+        ``terminal_wealth`` is the final NAV divided by that opening value.
+        ``time_underwater`` counts evaluation periods whose NAV is strictly below
+        the running peak (``nav.cummax()``).
         """
         values = nav.astype(float)
         terminal_wealth = float(values.iloc[-1] / values.iloc[0])

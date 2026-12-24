@@ -2742,9 +2742,7 @@ def test_audit_shared_scores_and_sampled_costs_reach_real_strategy_outputs(monke
         assert (costs["net_returns"] < costs["gross_returns"]).any()
         net = costs["gross_returns"] - costs["applied_debits"]
         pd.testing.assert_series_equal(costs["net_returns"], net)
-        expected_nav = (1.0 + net).cumprod()
-        expected_nav /= expected_nav.iloc[0]
-        expected_nav.name = "NAV"
+        expected_nav = _expected_nav_from_returns(net)
         pd.testing.assert_series_equal(evaluation.nav_series, expected_nav)
         pd.testing.assert_series_equal(
             three.metadata["nav_paths"].iloc[:, 0], expected_nav, check_names=False
@@ -2832,9 +2830,60 @@ def _run_weighted_nav_scenario(
     return results, captured
 
 
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (pd.date_range("2024-01-31", periods=6, freq="ME"), pd.Timestamp("2023-12-31")),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timestamp("2024-01-07 12:00"),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.Timestamp("2024-05-30")),
+    ],
+)
+def test_nav_opening_timestamp_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.Timestamp
+) -> None:
+    assert MonteCarloRunner._nav_opening_timestamp(pd.DatetimeIndex(index)) == expected
+
+
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (
+            pd.date_range("2024-01-31", periods=6, freq="ME"),
+            pd.tseries.frequencies.to_offset("ME"),
+        ),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timedelta(days=2, hours=12),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.DateOffset(months=1)),
+    ],
+)
+def test_nav_period_offset_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.DateOffset | pd.Timedelta
+) -> None:
+    assert MonteCarloRunner._nav_period_offset(pd.DatetimeIndex(index)) == expected
+
+
 def _expected_nav_from_returns(user_returns: pd.Series) -> pd.Series:
+    nav_index = pd.DatetimeIndex(pd.to_datetime(user_returns.index))
     nav = (1.0 + user_returns.astype(float)).cumprod()
-    nav = nav / nav.iloc[0]
+    opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+    nav = pd.concat([pd.Series([1.0], index=pd.DatetimeIndex([opening])), nav])
     nav.name = "NAV"
     return nav
 
