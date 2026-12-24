@@ -250,7 +250,11 @@ def count_failed_evaluations(results: MonteCarloResults) -> int:
     return count
 
 
-def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
+def build_summary_frame(
+    results_frame: pd.DataFrame,
+    *,
+    fold_calibration_observations: Mapping[int, int] | None = None,
+) -> pd.DataFrame:
     """Aggregate results per strategy."""
 
     fold_group_cols: list[str] = []
@@ -263,6 +267,8 @@ def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
         base_cols = ["strategy", "paths", "paths_usable", "paths_failed"]
         if fold_group_cols:
             base_cols = [*fold_group_cols, *base_cols]
+        if fold_calibration_observations is not None and fold_group_cols:
+            base_cols.insert(len(fold_group_cols), "calibration_observations")
         return pd.DataFrame(columns=base_cols)
     metric_cols = _metric_columns(results_frame)
     working = _coerce_metric_frame(results_frame, metric_cols)
@@ -289,7 +295,12 @@ def build_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:
     summary["paths"] = total_paths
     summary["paths_usable"] = (total_paths - failed_paths).astype(int)
     summary["paths_failed"] = failed_paths
-    return summary.reset_index()
+    summary_frame = summary.reset_index()
+    if fold_calibration_observations and "fold_id" in summary_frame.columns:
+        summary_frame["calibration_observations"] = summary_frame["fold_id"].map(
+            fold_calibration_observations
+        )
+    return summary_frame
 
 
 def build_pooled_summary_frame(results_frame: pd.DataFrame) -> pd.DataFrame:

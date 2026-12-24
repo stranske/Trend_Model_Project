@@ -502,6 +502,9 @@ folds:
   mode: explicit_dates  # Or: rolling, count_spaced
   fold_starts: ["2010-01", "2012-01", "2014-01", "2016-01", "2018-01"]
   calibration_lookback_years: 10
+  # Optional: minimum calibration observations before the first implicit fold start.
+  # Defaults to 36 for monthly history; never below twice the bootstrap mean block length.
+  min_calibration_observations: 36
 ```
 
 **Each fold changes:**

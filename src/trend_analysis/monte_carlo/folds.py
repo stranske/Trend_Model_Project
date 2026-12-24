@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -16,7 +17,11 @@ from typing import (
 
 import pandas as pd
 
-__all__ = ["Fold", "FoldGenerator"]
+__all__ = [
+    "Fold",
+    "FoldGenerator",
+    "count_calibration_observations",
+]
 
 
 _MODE_ALIASES = {
@@ -31,7 +36,9 @@ _MODE_ALIASES = {
 
 # Calculating returns for bootstrap calibration requires at least two distinct
 # price observations strictly before the forecast start date.
-_MIN_CALIBRATION_OBSERVATIONS = 2
+_MIN_RETURNS_CALIBRATION_OBSERVATIONS = 2
+_DEFAULT_IMPLICIT_MIN_CALIBRATION_OBSERVATIONS_MONTHLY = 36
+_MONTHLY_INFER_FREQS = frozenset({"M", "ME", "MS", "BM", "BME", "CBM", "CBME", "SM", "SME"})
 
 
 @dataclass(frozen=True)
@@ -44,6 +51,7 @@ class Fold:
     forecast_start: pd.Timestamp
     forecast_end: pd.Timestamp | None = None
     label: str | None = None
+    calibration_observations: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return a serializable mapping of fold metadata."""
@@ -55,6 +63,7 @@ class Fold:
             "forecast_start": self.forecast_start.isoformat(),
             "forecast_end": (self.forecast_end.isoformat() if self.forecast_end else None),
             "label": self.label,
+            "calibration_observations": self.calibration_observations,
         }
 
 
@@ -73,6 +82,8 @@ class FoldGenerator:
         end: object | None = None,
         step_years: float | None = None,
         step_months: int | None = None,
+        min_calibration_observations: int | None = None,
+        bootstrap_mean_block_len: float | None = None,
     ) -> None:
         self.enabled = bool(enabled)
         self.mode = _normalize_mode(mode)
@@ -85,9 +96,22 @@ class FoldGenerator:
         self.end = _coerce_optional_timestamp(end, "end")
         self.step_years = _coerce_optional_float(step_years, "step_years", minimum=0.0)
         self.step_months = _coerce_optional_int(step_months, "step_months", minimum=1)
+        self.min_calibration_observations = _coerce_optional_int(
+            min_calibration_observations,
+            "min_calibration_observations",
+            minimum=_MIN_RETURNS_CALIBRATION_OBSERVATIONS,
+        )
+        self.bootstrap_mean_block_len = _coerce_optional_float(
+            bootstrap_mean_block_len, "bootstrap_mean_block_len", minimum=0.0
+        )
 
     @classmethod
-    def from_config(cls, config: Mapping[str, Any] | None) -> "FoldGenerator | None":
+    def from_config(
+        cls,
+        config: Mapping[str, Any] | None,
+        *,
+        bootstrap_mean_block_len: float | None = None,
+    ) -> "FoldGenerator | None":
         """Build a fold generator from a raw config mapping."""
 
         if not config:
@@ -99,6 +123,9 @@ class FoldGenerator:
         if not enabled:
             return None
 
+        block_len = bootstrap_mean_block_len
+        if block_len is None:
+            block_len = config.get("bootstrap_mean_block_len")
         return cls(
             enabled=True,
             mode=_coerce_optional_str(config.get("mode")),
@@ -109,6 +136,27 @@ class FoldGenerator:
             end=config.get("end"),
             step_years=config.get("step_years"),
             step_months=config.get("step_months"),
+            min_calibration_observations=config.get("min_calibration_observations"),
+            bootstrap_mean_block_len=block_len,
+        )
+
+    def effective_min_calibration_observations(self, index: pd.DatetimeIndex) -> int:
+        """Minimum calibration observations required before the first implicit fold."""
+
+        configured = self.min_calibration_observations
+        if configured is None:
+            configured = (
+                _DEFAULT_IMPLICIT_MIN_CALIBRATION_OBSERVATIONS_MONTHLY
+                if _is_monthly_index(index)
+                else _MIN_RETURNS_CALIBRATION_OBSERVATIONS
+            )
+        block_floor = 0
+        if self.bootstrap_mean_block_len is not None:
+            block_floor = max(1, int(math.ceil(2.0 * self.bootstrap_mean_block_len)))
+        return max(
+            configured,
+            block_floor,
+            _MIN_RETURNS_CALIBRATION_OBSERVATIONS,
         )
 
     def generate(self, history_index: Iterable[object]) -> list[Fold]:
@@ -148,17 +196,18 @@ class FoldGenerator:
 
     def _default_start(self, index: pd.DatetimeIndex) -> pd.Timestamp:
         unique_dates = index.unique()
-        required_dates = _MIN_CALIBRATION_OBSERVATIONS + 1
+        min_calibration_obs = self.effective_min_calibration_observations(index)
+        required_dates = min_calibration_obs + 1
         if len(unique_dates) < required_dates:
             raise ValueError(
                 "Insufficient calibration history to derive default fold start: "
                 f"requires at least {required_dates} distinct history dates "
-                f"({_MIN_CALIBRATION_OBSERVATIONS} calibration observations before "
+                f"({min_calibration_obs} calibration observations before "
                 f"forecast start), got {len(unique_dates)} "
                 f"({unique_dates[0].date()} to {unique_dates[-1].date()})"
             )
 
-        earliest_feasible = pd.Timestamp(unique_dates[_MIN_CALIBRATION_OBSERVATIONS])
+        earliest_feasible = pd.Timestamp(unique_dates[min_calibration_obs])
         if self.calibration_lookback_years is None:
             return earliest_feasible
 
@@ -180,13 +229,13 @@ class FoldGenerator:
                 calibration_end, unique_dates, self.calibration_lookback_years
             )
             window_start_pos = int(unique_dates.searchsorted(calibration_start, side="left"))
-            if pos - window_start_pos >= _MIN_CALIBRATION_OBSERVATIONS:
+            if pos - window_start_pos >= min_calibration_obs:
                 return forecast_start
 
         raise ValueError(
             "Insufficient calibration history for "
             f"calibration_lookback_years={self.calibration_lookback_years}: "
-            f"no fold start has at least {_MIN_CALIBRATION_OBSERVATIONS} distinct "
+            f"no fold start has at least {min_calibration_obs} distinct "
             f"calibration observations within the {lookback_months}-month lookback window "
             f"(available history: {unique_dates[0].date()} to {unique_dates[-1].date()})"
         )
@@ -298,13 +347,41 @@ class FoldGenerator:
         )
 
         label = forecast_start.strftime("%Y-%m")
+        calibration_observations = count_calibration_observations(
+            calibration_start, calibration_end, index
+        )
         return Fold(
             fold_id=fold_id,
             calibration_start=calibration_start,
             calibration_end=calibration_end,
             forecast_start=forecast_start,
             label=label,
+            calibration_observations=calibration_observations,
         )
+
+
+def count_calibration_observations(
+    calibration_start: pd.Timestamp,
+    calibration_end: pd.Timestamp,
+    index: pd.DatetimeIndex,
+) -> int:
+    """Return inclusive observation count for a calibration window on ``index``."""
+
+    window = index[(index >= calibration_start) & (index <= calibration_end)]
+    return int(len(window))
+
+
+def _is_monthly_index(index: pd.DatetimeIndex) -> bool:
+    if len(index) < 2:
+        return True
+    inferred = pd.infer_freq(index)
+    if inferred in _MONTHLY_INFER_FREQS:
+        return True
+    deltas = index.to_series().diff().dropna()
+    if deltas.empty:
+        return False
+    median_days = float(deltas.dt.days.median())
+    return 25.0 <= median_days <= 35.0
 
 
 def _normalize_mode(mode: str | None) -> str:

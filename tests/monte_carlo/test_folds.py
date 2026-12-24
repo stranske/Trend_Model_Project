@@ -10,6 +10,7 @@ from trend_analysis.monte_carlo.folds import (
     FoldGenerator,
     _align_to_index,
     _previous_in_index,
+    count_calibration_observations,
 )
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models.bootstrap import StationaryBootstrapModel
@@ -363,8 +364,14 @@ def test_default_start_has_feasible_calibration_history() -> None:
         ):
             legacy_gen.generate(history.index)
 
-    # Both implicit-date modes derive the earliest start with >= 2 calibration observations.
-    rolling_cfg = {"enabled": True, "mode": "rolling", "step_months": 3}
+    # Both implicit-date modes derive the earliest start with >= 2 calibration observations
+    # when min_calibration_observations is pinned for short fixtures.
+    rolling_cfg = {
+        "enabled": True,
+        "mode": "rolling",
+        "step_months": 3,
+        "min_calibration_observations": 2,
+    }
     rolling_gen = FoldGenerator.from_config(rolling_cfg)
     assert rolling_gen is not None
     rolling_folds = rolling_gen.generate(history.index)
@@ -380,7 +387,12 @@ def test_default_start_has_feasible_calibration_history() -> None:
     assert len(rolling_window) == 2
     assert len(StationaryBootstrapModel().fit(rolling_window).historical_log_returns) == 1
 
-    spaced_cfg = {"enabled": True, "mode": "count_spaced", "n_folds": 2}
+    spaced_cfg = {
+        "enabled": True,
+        "mode": "count_spaced",
+        "n_folds": 2,
+        "min_calibration_observations": 2,
+    }
     spaced_gen = FoldGenerator.from_config(spaced_cfg)
     assert spaced_gen is not None
     spaced_folds = spaced_gen.generate(history.index)
@@ -394,12 +406,12 @@ def test_default_start_has_feasible_calibration_history() -> None:
     assert len(spaced_window) == 2
     assert len(StationaryBootstrapModel().fit(spaced_window).historical_log_returns) == 1
 
-    # Supported end-to-end Monte Carlo runner entry point executes both implicit-date modes.
+    # Runner passes bootstrap block size (block_size=2), raising the implicit minimum to 4 obs.
     for cfg in (rolling_cfg, spaced_cfg):
         results = _runner_for_folds(fixture_path, cfg).run(jobs=1)
         assert results.errors == []
         assert results.metadata["n_folds"] == 2
-        assert results.metadata["folds"][0]["forecast_start"].startswith("2020-03-31")
+        assert results.metadata["folds"][0]["forecast_start"].startswith("2020-05-31")
 
     # Compatibility controls: supported explicit dates and calibration windows are retained.
     explicit_cfg = {"enabled": True, "mode": "explicit", "fold_starts": ["2020-05-31"]}
@@ -465,7 +477,12 @@ def test_default_start_has_feasible_calibration_history() -> None:
             ("insufficient calibration history", "2021-01-31", "2020-08-31"),
         ),
         (
-            {"enabled": True, "mode": "rolling", "end": "2020-02-29"},
+            {
+                "enabled": True,
+                "mode": "rolling",
+                "end": "2020-02-29",
+                "min_calibration_observations": 2,
+            },
             ("insufficient calibration history", "2020-02-29", "2020-03-31"),
         ),
         (
@@ -478,6 +495,7 @@ def test_default_start_has_feasible_calibration_history() -> None:
                 "mode": "count_spaced",
                 "n_folds": 2,
                 "calibration_lookback_years": 2.0,
+                "min_calibration_observations": 2,
             },
             ("insufficient calibration history", "2022-01-31", "2020-01-31 to 2020-08-31"),
         ),
@@ -494,8 +512,13 @@ def test_default_start_has_feasible_calibration_history() -> None:
     # Runner entry point propagates the same actionable insufficient-history errors across modes.
     for runner_impossible_cfg, runner_pattern in (
         (
-            {"enabled": True, "mode": "rolling", "end": "2020-02-29"},
-            r"Insufficient calibration history.*2020-02-29.*2020-03-31",
+            {
+                "enabled": True,
+                "mode": "rolling",
+                "end": "2020-02-29",
+                "min_calibration_observations": 2,
+            },
+            r"Insufficient calibration history.*2020-02-29.*2020-05-31",
         ),
         (
             {"enabled": True, "mode": "count_spaced", "start": "2020-01-31", "n_folds": 2},
@@ -514,10 +537,11 @@ def test_default_start_on_minimal_three_point_checked_in_series() -> None:
     sample_path = Path("data/raw/managers/sample_manager.csv")
     history = load_price_history(sample_path)
 
+    min_two_obs = {"min_calibration_observations": 2}
     for cfg in (
-        {"enabled": True, "mode": "rolling"},
-        {"enabled": True, "mode": "count_spaced", "n_folds": 1},
-        {"enabled": True, "mode": "count_spaced", "n_folds": 2},
+        {"enabled": True, "mode": "rolling", **min_two_obs},
+        {"enabled": True, "mode": "count_spaced", "n_folds": 1, **min_two_obs},
+        {"enabled": True, "mode": "count_spaced", "n_folds": 2, **min_two_obs},
     ):
         gen = FoldGenerator.from_config(cfg)
         assert gen is not None
@@ -531,8 +555,8 @@ def test_default_start_on_minimal_three_point_checked_in_series() -> None:
 
     two_point_index = history.index[:2]
     for mode_cfg in (
-        {"enabled": True, "mode": "rolling"},
-        {"enabled": True, "mode": "count_spaced", "n_folds": 1},
+        {"enabled": True, "mode": "rolling", **min_two_obs},
+        {"enabled": True, "mode": "count_spaced", "n_folds": 1, **min_two_obs},
     ):
         gen = FoldGenerator.from_config(mode_cfg)
         assert gen is not None
@@ -549,6 +573,7 @@ def test_rolling_default_start_respects_calibration_lookback_years() -> None:
         mode="rolling",
         step_months=6,
         calibration_lookback_years=1.0,
+        min_calibration_observations=2,
     )
 
     folds = generator.generate(index)
@@ -571,9 +596,16 @@ def test_default_start_advances_past_single_observation_lookback_window() -> Non
         ]
     )
 
+    pin_min = {"min_calibration_observations": 2}
     for cfg in (
-        {"enabled": True, "mode": "rolling", "calibration_lookback_years": 0.25},
-        {"enabled": True, "mode": "count_spaced", "n_folds": 1, "calibration_lookback_years": 0.25},
+        {"enabled": True, "mode": "rolling", "calibration_lookback_years": 0.25, **pin_min},
+        {
+            "enabled": True,
+            "mode": "count_spaced",
+            "n_folds": 1,
+            "calibration_lookback_years": 0.25,
+            **pin_min,
+        },
     ):
         gen = FoldGenerator.from_config(cfg)
         assert gen is not None
@@ -617,3 +649,24 @@ def test_explicit_bounds_normalize_timezone_aware_timestamps() -> None:
         pd.Timestamp("2020-03-31"),
         pd.Timestamp("2020-06-30"),
     ]
+
+
+def test_first_implicit_fold_has_enough_calibration_history() -> None:
+    history = load_price_history(Path("demo/demo_returns.csv"))
+    index = history.index
+
+    for cfg in (
+        {"enabled": True, "mode": "count_spaced", "n_folds": 3},
+        {"enabled": True, "mode": "rolling", "step_years": 1.0, "n_folds": 3},
+    ):
+        gen = FoldGenerator.from_config(cfg)
+        assert gen is not None
+        folds = gen.generate(index)
+        assert folds, f"expected folds for config {cfg!r}"
+        fold_one = folds[0]
+        obs = count_calibration_observations(
+            fold_one.calibration_start,
+            fold_one.calibration_end,
+            index,
+        )
+        assert obs >= 36, f"fold 1 has {obs} calibration observations for {cfg!r}"
