@@ -121,10 +121,10 @@ def test_rank_select_honors_rf_series() -> None:
     assert selected_w2_inverted == expected_w2_inverted
 
 
-def test_pipeline_picks_match_score_table_sharpe() -> None:
-    df, rf_w1, *_ = _bundled_fixture()
+def _pipeline_rank_pick_for_in_sample_rf(rf_in_sample: pd.Series) -> tuple[list[str], pd.DataFrame]:
+    df, *_ = _bundled_fixture()
     dates = df.index
-    rf_col = pd.concat([rf_w1, pd.Series(0.0, index=dates[3:])])
+    rf_col = pd.concat([rf_in_sample, pd.Series(0.0, index=dates[3:])])
     panel = pd.DataFrame(
         {
             "Date": dates,
@@ -147,9 +147,24 @@ def test_pipeline_picks_match_score_table_sharpe() -> None:
         rank_kwargs={"inclusion_approach": "top_n", "n": 1, "score_by": "Sharpe"},
     )
     assert res is not None
-    score_frame = res["score_frame"]
+    return list(res["selected_funds"]), res["score_frame"]
+
+
+def test_pipeline_picks_match_score_table_sharpe() -> None:
+    df, rf_w1, rf_w1_inv, *_ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+
+    selected, score_frame = _pipeline_rank_pick_for_in_sample_rf(rf_w1)
     sharpe_leader = score_frame["Sharpe"].idxmax()
-    assert res["selected_funds"][0] == sharpe_leader
+    assert selected[0] == sharpe_leader
+    assert selected[0] == _sharpe_top_n(window_one, rf_w1, cfg)[0]
+
+    selected_inv, score_frame_inv = _pipeline_rank_pick_for_in_sample_rf(rf_w1_inv)
+    sharpe_leader_inv = score_frame_inv["Sharpe"].idxmax()
+    assert selected_inv[0] == sharpe_leader_inv
+    assert selected_inv[0] == _sharpe_top_n(window_one, rf_w1_inv, cfg)[0]
+    assert selected_inv[0] != selected[0]
 
 
 def test_rank_select_matches_manual_sharpe_for_rf_column_window() -> None:
