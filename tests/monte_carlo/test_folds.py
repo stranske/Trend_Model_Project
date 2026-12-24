@@ -673,6 +673,18 @@ def test_first_implicit_fold_has_enough_calibration_history() -> None:
         assert obs >= 36, f"fold 1 has {obs} calibration observations for {cfg!r}"
 
 
+def test_runner_summary_csv_includes_fold_calibration_observations() -> None:
+    demo_path = Path("demo/demo_returns.csv")
+    cfg = {"enabled": True, "mode": "count_spaced", "n_folds": 1}
+    results = _runner_for_folds(demo_path, cfg).run(jobs=1)
+
+    assert results.errors == []
+    summary = results.summary_frame
+    assert "calibration_observations" in summary.columns
+    fold_obs = summary.drop_duplicates(subset=["fold_id"])[["fold_id", "calibration_observations"]]
+    assert fold_obs.loc[fold_obs["fold_id"] == 1, "calibration_observations"].iloc[0] >= 36
+
+
 def test_runner_warns_when_explicit_fold_calibration_below_minimum(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
