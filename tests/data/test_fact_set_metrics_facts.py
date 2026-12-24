@@ -742,7 +742,7 @@ def test_mixed_currency_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture
                 "2025-12-15",
                 "2025-12-31",
             ],
-            [12],
+            [],
         ),
         (
             "M",
@@ -802,3 +802,220 @@ def test_trailing_windows_and_full_series(
         [f"var:p{i}" for i in range(len(period_ends) - count, len(period_ends))]
         for count in expected_counts
     ]
+
+
+def _write_contract_valid_return_fact_set(
+    path: Path,
+    *,
+    frequency: str,
+    period_ends: list[str],
+    values: list[float] | None = None,
+) -> None:
+    doc_hash = "a" * 64
+    series_values = (
+        values if values is not None else [0.01 + 0.002 * (i % 3) for i in range(len(period_ends))]
+    )
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Inv-Man-Intake",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": f"var:p{i}",
+                "ontology_key": "perf.period_return",
+                "entity_ref": "fund:test",
+                "document_id": f"document:{doc_hash}",
+                "value": value,
+                "unit": "ratio_per_period",
+                "period_end": period_end,
+                "frequency": frequency,
+                "return_basis": "net",
+                "currency": "USD",
+                "status": "asserted",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": f"evidence:sha256:{i:064x}",
+                    "fact_ref": f"var:p{i}",
+                    "source_id": doc_hash,
+                    "method": "table",
+                    "excerpt": f"period return {i}",
+                    "locator": {"page": 0},
+                },
+                "provenance": {"document": {"source_id": doc_hash}, "mirror": {}},
+            }
+            for i, (period_end, value) in enumerate(zip(period_ends, series_values, strict=True))
+        ],
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _validate_fact_set_contract(facts_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts/validate_run_contract.py"),
+            "--fact-set",
+            str(facts_path),
+            "--dictionary",
+            str(REPO_ROOT / "docs/contracts/dictionary/terms.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("frequency", "period_ends", "expected_trailing_refs"),
+    [
+        (
+            "M",
+            [
+                "2025-01-15",
+                "2025-01-31",
+                "2025-02-28",
+                "2025-03-31",
+                "2025-04-30",
+                "2025-05-31",
+                "2025-06-30",
+                "2025-07-31",
+                "2025-08-31",
+                "2025-09-30",
+                "2025-10-31",
+                "2025-11-30",
+                "2025-12-31",
+            ],
+            [f"var:p{i}" for i in range(1, 13)],
+        ),
+        (
+            "Q",
+            ["2025-03-15", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31"],
+            [f"var:p{i}" for i in range(1, 5)],
+        ),
+    ],
+    ids=["13-monthly-duplicate-first-month", "5-quarterly-duplicate-first-quarter"],
+)
+def test_duplicate_first_period_dates_deduplicate_by_resolved_window_bounds(
+    tmp_path: Path,
+    frequency: str,
+    period_ends: list[str],
+    expected_trailing_refs: list[str],
+) -> None:
+    input_path = tmp_path / "returns.json"
+    _write_contract_valid_return_fact_set(input_path, frequency=frequency, period_ends=period_ends)
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert [(fact["ontology_key"], fact["window_start"], fact["window_end"]) for fact in facts] == [
+        ("perf.annual_return", "2025-01-01", "2025-12-31"),
+        ("perf.annual_volatility", "2025-01-01", "2025-12-31"),
+        ("perf.max_drawdown", "2025-01-01", "2025-12-31"),
+    ]
+    assert len({fact["variable_id"] for fact in facts}) == 3
+    for fact in facts:
+        assert fact["evidence"]["locator"]["fact_refs"] == expected_trailing_refs
+
+
+@pytest.mark.parametrize(
+    ("frequency", "period_ends"),
+    [
+        (
+            "M",
+            [
+                "2025-01-31",
+                "2025-02-28",
+                "2025-03-31",
+                "2025-04-30",
+                "2025-05-31",
+                "2025-06-30",
+                "2025-07-31",
+                "2025-08-31",
+                "2025-09-30",
+                "2025-10-31",
+                "2025-12-15",
+                "2025-12-31",
+            ],
+        ),
+        (
+            "Q",
+            ["2025-03-31", "2025-06-30", "2025-12-15", "2025-12-31"],
+        ),
+    ],
+    ids=["gapped-12-monthly-1y-dates", "gapped-4-quarterly-1y-dates"],
+)
+def test_rejected_gapped_trailing_window_is_not_re_emitted_by_full_series_fallback(
+    tmp_path: Path, frequency: str, period_ends: list[str]
+) -> None:
+    input_path = tmp_path / "gapped.json"
+    _write_contract_valid_return_fact_set(input_path, frequency=frequency, period_ends=period_ends)
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert facts == []
+
+
+@pytest.mark.parametrize(
+    ("frequency", "period_ends", "expected_start", "expected_end"),
+    [
+        (
+            "M",
+            [
+                "2025-01-15",
+                "2025-01-31",
+                "2025-02-15",
+                "2025-02-28",
+                "2025-03-15",
+                "2025-03-31",
+                "2025-04-15",
+                "2025-04-30",
+                "2025-05-15",
+                "2025-05-31",
+                "2025-06-15",
+                "2025-06-30",
+            ],
+            "2025-01-01",
+            "2025-06-30",
+        ),
+        (
+            "Q",
+            ["2025-01-15", "2025-03-31", "2025-05-15", "2025-06-30"],
+            "2024-11-01",
+            "2025-06-30",
+        ),
+    ],
+    ids=["12-monthly-facts-across-6-months", "4-quarterly-facts-across-6-months"],
+)
+def test_sub_year_calendar_window_with_full_year_observation_count_is_never_annualised(
+    tmp_path: Path,
+    frequency: str,
+    period_ends: list[str],
+    expected_start: str,
+    expected_end: str,
+) -> None:
+    input_path = tmp_path / "sub_year.json"
+    _write_contract_valid_return_fact_set(input_path, frequency=frequency, period_ends=period_ends)
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert [(fact["ontology_key"], fact["window_start"], fact["window_end"]) for fact in facts] == [
+        ("perf.max_drawdown", expected_start, expected_end)
+    ]
+    assert "perf.annual_return" not in {fact["ontology_key"] for fact in facts}
+    assert "perf.annual_volatility" not in {fact["ontology_key"] for fact in facts}
