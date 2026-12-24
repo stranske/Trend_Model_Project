@@ -507,6 +507,8 @@ folds:
   min_calibration_observations: 36
 ```
 
+`min_calibration_observations` applies to **implicit** fold modes (`rolling`, `count_spaced`): the first fold start is placed only after at least that many distinct in-sample dates precede the forecast period. When omitted on a monthly index, the default is `36` month-ends. The effective minimum is never below `2` or below twice the stationary-bootstrap mean block length passed into fold generation (from the scenario’s bootstrap settings). **Explicit** `fold_starts` are not shifted, but the runner logs a warning when a fold’s calibration window contains fewer observations than the effective minimum.
+
 **Each fold changes:**
 - Calibration window end date (where return model is fit)
 - Forecast start date
@@ -704,6 +706,7 @@ outputs/monte_carlo/hf_equity_ls_10y/2026-01-03_143052/
 
 **summary.csv / pooled_summary.csv:**
 - Per-strategy (and per-fold for `summary.csv`) mean metrics plus path count columns: `paths` (total evaluated rows), `paths_usable` (rows with null `reason_code`), and `paths_failed` (rows with a non-null `reason_code`).
+- For fold runs, `summary.csv` also includes `calibration_observations`: the count of distinct history dates in that fold’s calibration window (`calibration_start` through `calibration_end`, inclusive).
 
 **manifest.json:**
 - `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0`, `trend mc run` prints a warning to `stderr` while keeping exit code `0`.

@@ -662,6 +662,19 @@ def test_effective_min_calibration_observations_defaults_on_monthly_demo() -> No
     assert effective_min >= 36
 
 
+def test_effective_min_calibration_observations_never_below_twice_block_length() -> None:
+    """Bootstrap mean block length raises the implicit-fold floor above a low configured minimum."""
+    history = load_price_history(Path("demo/demo_returns.csv"))
+    generator = FoldGenerator(
+        enabled=True,
+        mode="rolling",
+        min_calibration_observations=2,
+        bootstrap_mean_block_len=20.0,
+    )
+    effective_min = generator.effective_min_calibration_observations(history.index)
+    assert effective_min == 40
+
+
 def test_first_implicit_fold_has_enough_calibration_history() -> None:
     history = load_price_history(Path("demo/demo_returns.csv"))
     index = history.index
