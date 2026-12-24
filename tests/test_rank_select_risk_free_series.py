@@ -124,6 +124,25 @@ def test_rank_select_honors_rf_series() -> None:
     assert selected_w1_inverted == expected_w1_inverted
 
     window_two = df.iloc[3:]
+    rs.clear_window_metric_cache()
+    window_key_w2 = rs.make_window_key("2020-04", "2020-06", window_two.columns, cfg)
+    rs.rank_select_funds(
+        window_two,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key_w2,
+    )
+    bundle_w2 = rs.get_window_metric_bundle(window_key_w2)
+    assert bundle_w2 is not None
+    default_sharpe_w2 = bundle_w2.ensure_metric("Sharpe", cfg)
+    rf_sharpe_w2 = bundle_w2.ensure_metric("Sharpe", cfg, risk_free_override=rf_w2)
+    assert not default_sharpe_w2.equals(rf_sharpe_w2)
+    assert rf_sharpe_w2.equals(
+        rs._path_metric_series(window_two, "Sharpe", cfg, risk_free_override=rf_w2)
+    )
+
     expected_w2 = _sharpe_top_n(window_two, rf_w2, cfg)
     assert expected_w2 == ["FundA"]
     selected_w2 = _rank_with_primed_bundle(
