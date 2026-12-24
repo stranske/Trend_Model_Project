@@ -476,6 +476,32 @@ def _compute_weights_and_stats(
     groups_map = (
         {str(k): str(v) for k, v in raw_groups.items()} if isinstance(raw_groups, Mapping) else None
     )
+    if group_caps_map:
+        if not groups_map:
+            logger.error("Group cap constraints require portfolio.constraints.groups")
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message="Group mapping is required when group_caps is set.",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": None,
+                    "selected_funds": list(fund_cols),
+                },
+            )
+        missing_group_assets = [col for col in fund_cols if col not in groups_map]
+        if missing_group_assets:
+            listed = ", ".join(missing_group_assets)
+            logger.error("Missing group mapping for selected assets: %s", listed)
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Missing group mapping for assets: {listed}",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": dict(groups_map),
+                    "missing_assets": missing_group_assets,
+                    "selected_funds": list(fund_cols),
+                },
+            )
 
     base_series = pd.Series(
         {c: float(custom_weights.get(c, 0.0)) / 100.0 for c in fund_cols},
