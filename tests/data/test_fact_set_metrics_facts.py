@@ -20,9 +20,7 @@ from trend_analysis.io.fact_set_metrics import (
 from trend_analysis.metrics import annual_return, volatility
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = (
-    REPO_ROOT / "tests/fixtures/upstream/inv-man-intake-returns-reference/facts.json"
-)
+FIXTURE = REPO_ROOT / "tests/fixtures/upstream/inv-man-intake-returns-reference/facts.json"
 
 
 @pytest.fixture
@@ -68,15 +66,11 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
     return_values = [fact["value"] for fact in input_facts]
     trailing_values = return_values[-12:]
 
-    metrics_payload = json.loads(
-        (output_facts.parent / "metrics.json").read_text(encoding="utf-8")
-    )
+    metrics_payload = json.loads((output_facts.parent / "metrics.json").read_text(encoding="utf-8"))
     entity_metrics = metrics_payload["entities"][0]
     window_specs = [
         {
-            "window_start": window_start_for(
-                date.fromisoformat("2025-01-31"), "M"
-            ).isoformat(),
+            "window_start": window_start_for(date.fromisoformat("2025-01-31"), "M").isoformat(),
             "window_end": "2025-12-31",
             "fact_refs": trailing_refs,
             "ref_count": 12,
@@ -91,9 +85,7 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
             },
         },
         {
-            "window_start": window_start_for(
-                date.fromisoformat("2024-01-31"), "M"
-            ).isoformat(),
+            "window_start": window_start_for(date.fromisoformat("2024-01-31"), "M").isoformat(),
             "window_end": "2025-12-31",
             "fact_refs": all_refs,
             "ref_count": 24,
@@ -138,9 +130,7 @@ def test_facts_cite_every_input_return(output_facts: Path) -> None:
                     f"{entity_ref}|{ontology_key}|{window_start}|{window_end}|{input_sha256}".encode()
                 ).hexdigest()
             )
-            expected_ev_id = (
-                "evidence:sha256:" + sha256(expected_var_id.encode()).hexdigest()
-            )
+            expected_ev_id = "evidence:sha256:" + sha256(expected_var_id.encode()).hexdigest()
             assert fact["schema_version"] == "tracked-variable/v1"
             assert fact["variable_id"] == expected_var_id
             assert fact["document_id"] == f"document:{input_sha256}"
@@ -349,9 +339,7 @@ def test_main_emits_null_max_drawdown_for_extreme_finite_returns(
     assert facts_path.is_file()
 
     facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
-    dd_fact = next(
-        fact for fact in facts if fact["ontology_key"] == "perf.max_drawdown"
-    )
+    dd_fact = next(fact for fact in facts if fact["ontology_key"] == "perf.max_drawdown")
     assert dd_fact["value"] is None
 
     result = subprocess.run(
@@ -387,9 +375,7 @@ def test_main_rejects_output_overwriting_input(
     metrics_dir = tmp_path / "metrics_only"
     metrics_dir.mkdir()
     input_metrics = metrics_dir / "metrics.json"
-    metrics_content = (
-        b'{"schema_version": "trend-fact-set-metrics/v1", "entities": []}\n'
-    )
+    metrics_content = b'{"schema_version": "trend-fact-set-metrics/v1", "entities": []}\n'
     input_metrics.write_bytes(metrics_content)
     result = main([str(input_metrics), "--out", str(metrics_dir)])
     assert result == 2
@@ -427,9 +413,7 @@ def test_main_rejects_missing_variable_id(
     assert not (out_dir / "facts.json").exists()
 
 
-def test_main_rejects_blank_variable_id(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_main_rejects_blank_variable_id(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     input_facts = tmp_path / "facts.json"
     facts_content = {
         "schema_version": "fact-set/v1",
@@ -613,9 +597,7 @@ def test_missing_return_basis_is_refused(
     assert not (out_dir / "facts.json").exists()
 
 
-def test_mixed_return_basis_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_mixed_return_basis_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     facts_content = {
         "schema_version": "fact-set/v1",
         "facts": [
@@ -651,9 +633,7 @@ def test_mixed_return_basis_is_refused(
     assert not (out_dir / "facts.json").exists()
 
 
-def test_mixed_currency_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_mixed_currency_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     facts_content = {
         "schema_version": "fact-set/v1",
         "facts": [
