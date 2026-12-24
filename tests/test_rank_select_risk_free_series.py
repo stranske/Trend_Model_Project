@@ -72,6 +72,16 @@ def _rank_with_primed_bundle(
     return list(selected)
 
 
+def test_risk_free_cache_fingerprint_distinguishes_series_from_cfg_scalar() -> None:
+    """A zero RF series must not share the same bundle metric key as cfg.risk_free=0."""
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    zeros = pd.Series(0.0, index=pd.date_range("2020-01-31", periods=3, freq="ME"))
+    default_key = rs._risk_free_cache_fingerprint(None, cfg)
+    series_key = rs._risk_free_cache_fingerprint(zeros, cfg)
+    assert default_key != series_key
+    assert series_key.startswith("series:")
+
+
 def test_bundle_ensure_metric_rejects_stale_rf_sharpe_column() -> None:
     """Cached Sharpe must not be reused when the effective risk-free key changes."""
     df, rf_w1, rf_w1_inv, _, _ = _bundled_fixture()
