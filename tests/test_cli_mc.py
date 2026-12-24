@@ -2517,3 +2517,143 @@ strategy_set:
     assert summary_df.loc[0, "strategy"] == "DailyInputMonthlyEval"
     assert summary_df.loc[0, "cagr"] == pytest.approx(expected_cagr)
     assert summary_df.loc[0, "vol"] == pytest.approx(expected_vol)
+
+
+@pytest.mark.parametrize("extra_args", [[], ["--dry-run"]])
+def test_mc_run_exits_1_for_infeasible_sampled_top_n_draw(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra_args: list[str],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    scenario_path = tmp_path / "infeasible_top_n.yml"
+    _write_scenario(
+        scenario_path,
+        name="infeasible_top_n",
+        extra="""
+data:
+  risk_free_column: RF
+portfolio:
+  selection_mode: rank
+strategy_set:
+  sampled:
+    enabled: true
+    n_strategies: 1
+    max_rejection_attempts: 3
+    sampling:
+      portfolio.rank.n:
+        dist: categorical
+        values: [999]
+""".strip(),
+    )
+    output_dir = tmp_path / "bundle"
+
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(root / "demo/demo_returns.csv"),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+            *extra_args,
+        ]
+    )
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "999" in stderr
+    assert "20" in stderr
+    assert "universe" in stderr.lower()
+    assert not output_dir.exists()
+
+
+def test_mc_validate_exits_1_for_infeasible_sampled_top_n_with_csv_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    scenario_path = tmp_path / "infeasible_validate.yml"
+    _write_scenario(
+        scenario_path,
+        name="infeasible_validate",
+        extra=f"""
+data:
+  csv_path: {root / "demo/demo_returns.csv"}
+  risk_free_column: RF
+portfolio:
+  selection_mode: rank
+strategy_set:
+  sampled:
+    enabled: true
+    n_strategies: 1
+    max_rejection_attempts: 3
+    sampling:
+      portfolio.rank.n:
+        dist: categorical
+        values: [999]
+""".strip(),
+    )
+
+    rc = cli.main(["mc", "validate", str(scenario_path)])
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "999" in stderr
+    assert "20" in stderr
+    assert "universe" in stderr.lower()
+
+
+@pytest.mark.parametrize(
+    "argv_builder",
+    [
+        lambda scenario_path: ["mc", "validate", str(scenario_path)],
+        lambda scenario_path: ["mc", "run", "--scenario", str(scenario_path), "--dry-run"],
+    ],
+)
+def test_mc_validation_reports_unreadable_configured_csv_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv_builder: Any,
+) -> None:
+    from trend_analysis.monte_carlo import runner as mc_runner
+
+    csv_path = tmp_path / "unreadable.csv"
+    csv_path.write_text("Date,Mgr_01\n2020-01-31,0.01\n", encoding="utf-8")
+    scenario_path = tmp_path / "unreadable_csv_scenario.yml"
+    _write_scenario(
+        scenario_path,
+        name="unreadable_csv_scenario",
+        extra=f"""
+data:
+  csv_path: {csv_path}
+strategy_set:
+  sampled:
+    enabled: true
+    n_strategies: 1
+    sampling:
+      portfolio.rank.n:
+        dist: categorical
+        values: [8]
+""".strip(),
+    )
+
+    def _raise_permission_error(_path: Path) -> Any:
+        raise PermissionError("cannot read configured csv")
+
+    monkeypatch.setattr(mc_runner, "load_price_history", _raise_permission_error)
+
+    rc = cli.main(argv_builder(scenario_path))
+
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "strategy_set:" in stderr
+    assert "cannot read configured csv" in stderr

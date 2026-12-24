@@ -150,14 +150,21 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         print(f"Scenario {command} failed: {exc}", file=sys.stderr)
         return 1
     formats: list[str] = []
+    price_history: pd.DataFrame | None = None
     if command == "run":
         try:
             _apply_overrides(scenario, args)
             formats = _parse_formats(getattr(args, "formats", None)) or ["csv"]
-        except ValueError as exc:
+            if getattr(args, "data", None):
+                price_history = load_price_history(Path(args.data))
+        except (MarketDataValidationError, OSError, ValueError) as exc:
             print(f"Scenario run failed: {exc}", file=sys.stderr)
             return 1
-    errors = validate_mc_scenario(scenario)
+    errors = (
+        validate_mc_scenario(scenario, price_history=price_history)
+        if price_history is not None
+        else validate_mc_scenario(scenario)
+    )
     if errors:
         print(f"Scenario '{scenario.name}' failed validation:", file=sys.stderr)
         for error in errors:
@@ -171,7 +178,6 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         )
         return 0
     try:
-        price_history = load_price_history(Path(args.data)) if getattr(args, "data", None) else None
         settings = _resolved_mc_settings(scenario)
         progress_callback, close_progress = _build_progress_callback(
             total=int(settings.n_paths) if settings.n_paths is not None else 0,
@@ -482,8 +488,8 @@ def validate_mc_scenario(
             )
         )
     try:
-        resolved_strategies = runner.resolve_strategies()
-    except (TypeError, ValueError) as exc:
+        resolved_strategies = runner.resolve_strategies(history=price_history)
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
         errors.append(f"strategy_set: {exc}")
     else:
         for strategy in resolved_strategies:

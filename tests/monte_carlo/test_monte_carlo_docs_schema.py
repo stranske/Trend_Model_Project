@@ -203,8 +203,9 @@ def test_disabled_regime_preserves_dormant_settings_as_a_toggle(tmp_path, nested
 
 @pytest.mark.parametrize("section", ["curated", "sampled", "folds"])
 def test_published_configuration_fragments_reach_their_consumers(tmp_path, section):
-    from tests.monte_carlo.test_runner import _base_config, _price_history
+    from tests.monte_carlo.test_runner import _base_config
     from trend_analysis.monte_carlo.folds import FoldGenerator
+    from trend_analysis.monte_carlo.history import load_price_history
     from trend_analysis.monte_carlo.registry import load_scenario_from_path
     from trend_analysis.monte_carlo.runner import MonteCarloRunner
 
@@ -233,9 +234,12 @@ def test_published_configuration_fragments_reach_their_consumers(tmp_path, secti
         assert scenario.folds == fragment
         assert FoldGenerator.from_config(scenario.folds) is not None
     else:
-        runner = MonteCarloRunner(
-            scenario, base_config=_base_config(), price_history=_price_history()
-        )
+        base_config = _base_config()
+        base_config["benchmarks"] = {"spx": "SPX"}
+        base_config["data"]["risk_free_column"] = "RF"
+        base_config["data"]["allow_risk_free_fallback"] = False
+        history = load_price_history(Path("demo/demo_returns.csv"))
+        runner = MonteCarloRunner(scenario, base_config=base_config, price_history=history)
         strategies = runner._resolve_strategies()
         if section == "curated":
             assert [strategy.name for strategy in strategies] == [item["name"] for item in fragment]
@@ -253,7 +257,8 @@ def test_published_configuration_fragments_reach_their_consumers(tmp_path, secti
 
 
 def test_complete_published_scenario_reaches_actual_model_strategy_and_cost_consumers(tmp_path):
-    from tests.monte_carlo.test_runner import _base_config, _price_history
+    from tests.monte_carlo.test_runner import _base_config
+    from trend_analysis.monte_carlo.history import load_price_history
     from trend_analysis.monte_carlo.models import RegimeConditionedBootstrapModel
     from trend_analysis.monte_carlo.registry import load_scenario_from_path
     from trend_analysis.monte_carlo.runner import MonteCarloRunner
@@ -266,9 +271,12 @@ def test_complete_published_scenario_reaches_actual_model_strategy_and_cost_cons
     path = tmp_path / "published-complete.yml"
     path.write_text(yaml.safe_dump(payload))
     scenario = load_scenario_from_path(path)
-    history = _price_history()
-    history["SPX"] = history["AssetA"]
-    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=history)
+    history = load_price_history(Path("demo/demo_returns.csv"))
+    base_config = _base_config()
+    base_config["benchmarks"] = {"spx": "SPX"}
+    base_config["data"]["risk_free_column"] = "RF"
+    base_config["data"]["allow_risk_free_fallback"] = False
+    runner = MonteCarloRunner(scenario, base_config=base_config, price_history=history)
     model = runner._build_price_model()
     assert isinstance(model, RegimeConditionedBootstrapModel)
     assert (

@@ -44,7 +44,7 @@ from trend_analysis.config.models import Config, ConfigType
 from trend_analysis.constants import NUMERICAL_TOLERANCE_LOW
 from trend_analysis.core.path_metrics import MetricCache, use_metric_cache
 from trend_analysis.core.rank_selection import RiskStatsConfig, canonical_metric_list
-from trend_analysis.monte_carlo.config import resolve_risk_free_source
+from trend_analysis.monte_carlo.config import _resolve_indices_list, resolve_risk_free_source
 from trend_analysis.monte_carlo.costs import CostProcess, CostProcessOutput
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models import (
@@ -56,6 +56,7 @@ from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSe
 from trend_analysis.monte_carlo.seed import SeedManager
 from trend_analysis.monte_carlo.strategy import StrategyVariant
 from trend_analysis.monte_carlo.strategy.sampler import (
+    build_top_n_constraint,
     parse_distribution,
     sample_strategy_variants,
 )
@@ -70,6 +71,7 @@ from trend_analysis.stages.portfolio import _compute_stats
 from trend_analysis.stages.selection import single_period_run
 from trend_analysis.time_utils import resolve_period_bound
 from trend_analysis.util.frequency import detect_frequency
+from trend_analysis.util.risk_free import resolve_risk_free_settings
 
 from .aggregator import aggregate_monte_carlo_results
 from .cache import PathContextCache
@@ -237,8 +239,8 @@ class MonteCarloRunner:
 
         settings = self._settings()
         self._path_generation_mode = None
-        strategies = self._resolve_strategies()
         history = self._resolve_price_history()
+        strategies = self._resolve_strategies(history=history)
         folds = self._resolve_folds(history)
         n_periods = self._compute_n_periods()
         path_seeds, strategy_seeds = self._build_seeds()
@@ -375,10 +377,10 @@ class MonteCarloRunner:
 
         return self._base_config
 
-    def resolve_strategies(self) -> list[StrategyVariant]:
+    def resolve_strategies(self, *, history: pd.DataFrame | None = None) -> list[StrategyVariant]:
         """Return the resolved strategy variants for the scenario."""
 
-        return self._resolve_strategies()
+        return self._resolve_strategies(history=history)
 
     def _run_mode(
         self,
@@ -1162,7 +1164,103 @@ class MonteCarloRunner:
             return 1
         return max(count, 1)
 
-    def _resolve_strategies(self) -> list[StrategyVariant]:
+    def _effective_history_for_strategy_resolution(
+        self, history: pd.DataFrame | None = None
+    ) -> pd.DataFrame | None:
+        if history is not None:
+            return history
+        if self._price_history is not None:
+            return self._price_history
+        data_cfg = self._base_config.get("data", {})
+        csv_path = data_cfg.get("csv_path") if isinstance(data_cfg, Mapping) else None
+        if not csv_path:
+            return None
+        candidate = Path(str(csv_path))
+        if not candidate.is_file() and not candidate.is_absolute():
+            base_parent = self._base_config_path().parent
+            alt = base_parent / candidate
+            if alt.is_file():
+                candidate = alt
+        if not candidate.is_file():
+            return None
+        return self._load_history_from_path(candidate)
+
+    def _investable_column_count(self, history: pd.DataFrame | None) -> int | None:
+        """Compute investable fund column count from effective history.
+
+        Excludes the configured date column, benchmark/index columns, and the
+        risk-free column (explicitly configured or fallback-selected).
+        """
+        if history is None:
+            return None
+        columns = [str(col) for col in history.columns]
+        if not columns:
+            return 0
+
+        col_lut = {col.strip().lower(): col for col in columns}
+        excluded: set[str] = set()
+
+        data_cfg = self._base_config.get("data")
+        data_settings = data_cfg if isinstance(data_cfg, Mapping) else {}
+        date_col = str(data_settings.get("date_column") or "Date").strip()
+        if date_col:
+            matched_date = col_lut.get(date_col.lower())
+            if matched_date is not None:
+                excluded.add(matched_date)
+
+        portfolio_cfg = self._base_config.get("portfolio")
+        portfolio_settings = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
+        indices_raw = portfolio_settings.get("indices_list")
+        if indices_raw is None:
+            indices_raw = data_settings.get("indices_list")
+        indices_list = (
+            [str(item) for item in indices_raw]
+            if isinstance(indices_raw, (list, tuple, set))
+            else None
+        )
+        benchmarks = self._base_config.get("benchmarks")
+        for bench_col in _resolve_indices_list(history, indices_list, benchmarks):
+            excluded.add(bench_col)
+
+        risk_free_column, allow_fallback = resolve_risk_free_settings(data_settings)
+        if risk_free_column:
+            matched_rf = col_lut.get(str(risk_free_column).strip().lower())
+            if matched_rf is not None:
+                excluded.add(matched_rf)
+        elif allow_fallback and not self._should_inject_cash(self._base_metrics_settings()):
+            try:
+                returns_probe = history.drop(columns=list(excluded), errors="ignore")
+                numeric_probe = returns_probe.select_dtypes("number")
+                if not numeric_probe.empty:
+                    pct = numeric_probe.pct_change().dropna(how="all")
+                    probe_df = (pct if not pct.empty else numeric_probe).copy()
+                    if date_col:
+                        matched_date = col_lut.get(date_col.lower())
+                        if matched_date is not None and matched_date in history.columns:
+                            date_values = history.loc[probe_df.index, matched_date]
+                        else:
+                            date_values = probe_df.index
+                        probe_df = probe_df.reset_index(drop=True)
+                        probe_df.insert(0, date_col, pd.Series(date_values).reset_index(drop=True))
+                    resolution = resolve_risk_free_source(
+                        probe_df,
+                        self._base_config,
+                        indices_list=indices_list,
+                        allow_risk_free_fallback=True,
+                    )
+                    if resolution.column and resolution.column in col_lut.values():
+                        excluded.add(resolution.column)
+            except Exception as exc:
+                self._logger.warning(
+                    "Risk-free fallback probe failed while computing investable column count: %s",
+                    exc,
+                )
+
+        numeric_cols = [str(col) for col in history.select_dtypes("number").columns]
+        candidate_columns = numeric_cols if numeric_cols or not history.empty else columns
+        return sum(1 for col in candidate_columns if col not in excluded)
+
+    def _resolve_strategies(self, *, history: pd.DataFrame | None = None) -> list[StrategyVariant]:
         strategy_set = self._strategy_set()
         variants: list[StrategyVariant] = []
         curated = strategy_set.get("curated")
@@ -1172,7 +1270,16 @@ class MonteCarloRunner:
                     variants.append(item)
                 elif isinstance(item, str):
                     variants.append(StrategyVariant(name=item))
-        sampled = self._resolve_sampled_strategies(strategy_set, existing=variants)
+        sampled_cfg = strategy_set.get("sampled")
+        investable_count: int | None = None
+        if isinstance(sampled_cfg, Mapping) and sampled_cfg.get("enabled", True) is True:
+            effective_history = self._effective_history_for_strategy_resolution(history)
+            investable_count = self._investable_column_count(effective_history)
+        sampled = self._resolve_sampled_strategies(
+            strategy_set,
+            existing=variants,
+            investable_count=investable_count,
+        )
         if sampled:
             variants.extend(sampled)
         if not variants:
@@ -1180,7 +1287,11 @@ class MonteCarloRunner:
         return variants
 
     def _resolve_sampled_strategies(
-        self, strategy_set: Mapping[str, Any], *, existing: Sequence[StrategyVariant]
+        self,
+        strategy_set: Mapping[str, Any],
+        *,
+        existing: Sequence[StrategyVariant],
+        investable_count: int | None = None,
     ) -> list[StrategyVariant]:
         sampled = strategy_set.get("sampled")
         if not isinstance(sampled, Mapping):
@@ -1227,14 +1338,21 @@ class MonteCarloRunner:
             raise ValueError("strategy_set.sampled.max_rejection_attempts must be >= 0")
 
         existing_names = [variant.name for variant in existing]
-        return sample_strategy_variants(
-            sampling,
-            n_strategies,
-            seed=seed,
-            max_rejection_attempts=max_rejection_attempts,
-            name_prefix=str(name_prefix),
-            existing_names=existing_names,
+        top_n_constraint = (
+            build_top_n_constraint(investable_count) if investable_count is not None else None
         )
+        try:
+            return sample_strategy_variants(
+                sampling,
+                n_strategies,
+                seed=seed,
+                top_n_constraint=top_n_constraint,
+                max_rejection_attempts=max_rejection_attempts,
+                name_prefix=str(name_prefix),
+                existing_names=existing_names,
+            )
+        except RuntimeError as exc:
+            raise ValueError(str(exc)) from exc
 
     def _build_price_model(
         self,

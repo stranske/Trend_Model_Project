@@ -9,6 +9,7 @@ from trend_analysis.monte_carlo.strategy.sampler import (
     CategoricalDistribution,
     DiscreteDistribution,
     UniformDistribution,
+    build_top_n_constraint,
     parse_distribution,
     parse_sampling_config,
     sample_strategy_variants,
@@ -182,6 +183,107 @@ def test_sample_strategy_variants_max_rejection_attempts(caplog: pytest.LogCaptu
 
     assert "Rejected sampled config" in caplog.text
     assert "overrides=" in caplog.text
+
+
+def test_sample_strategy_variants_top_n_constraint_mixed_distribution_seeded_replay(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sampling = {
+        "portfolio.rank.n": {"dist": "categorical", "values": [8, 12, 999]},
+    }
+    top_n_constraint = build_top_n_constraint(20)
+
+    caplog.set_level(logging.INFO, logger="trend_analysis.monte_carlo.strategy.sampler")
+    first = sample_strategy_variants(
+        sampling,
+        1,
+        seed=5,
+        top_n_constraint=top_n_constraint,
+        max_rejection_attempts=10,
+    )
+    second = sample_strategy_variants(
+        sampling,
+        1,
+        seed=5,
+        top_n_constraint=top_n_constraint,
+        max_rejection_attempts=10,
+    )
+
+    assert [variant.overrides for variant in first] == [variant.overrides for variant in second]
+    selected_n = first[0].overrides["portfolio"]["rank"]["n"]
+    assert selected_n == 12
+    assert selected_n <= 20
+    assert "Rejected sampled config" in caplog.text
+    assert "999" in caplog.text
+    assert "20" in caplog.text
+
+
+def test_sample_strategy_variants_top_n_constraint_exhaustion_names_count_and_universe() -> None:
+    sampling = {
+        "portfolio.rank.n": {"dist": "categorical", "values": [999]},
+    }
+    top_n_constraint = build_top_n_constraint(20)
+
+    with pytest.raises(RuntimeError, match=r"max_rejection_attempts.*999.*20"):
+        sample_strategy_variants(
+            sampling,
+            1,
+            seed=1,
+            top_n_constraint=top_n_constraint,
+            max_rejection_attempts=3,
+        )
+
+
+def test_build_top_n_constraint_validation_and_numeric_edge_cases() -> None:
+    from fractions import Fraction
+    import numpy as np
+
+    for bad_universe in (-1, True, "20", 3.5):
+        with pytest.raises(ValueError, match="non-negative integer"):
+            build_top_n_constraint(bad_universe)  # type: ignore[arg-type]
+
+    constraint = build_top_n_constraint(np.int64(20))  # type: ignore[arg-type]
+    assert constraint({}) is True
+    assert constraint({"portfolio": {"rank": {"n": None}}}) is True
+    assert constraint({"portfolio": {"rank": {"n": np.int64(20)}}}) is True
+
+    over = constraint({"portfolio": {"rank": {"n": np.int64(21)}}})
+    assert isinstance(over, tuple) and over[0] is False
+    assert "21" in over[1] and "20" in over[1]
+
+    huge_int = 10**400
+    huge_over = constraint({"portfolio": {"rank": {"n": huge_int}}})
+    assert isinstance(huge_over, tuple) and huge_over[0] is False
+    assert str(huge_int) in huge_over[1] and "20" in huge_over[1]
+
+    huge_neg = -(10**400)
+    huge_neg_result = constraint({"portfolio": {"rank": {"n": huge_neg}}})
+    assert isinstance(huge_neg_result, tuple) and huge_neg_result[0] is False
+    assert "positive integer" in huge_neg_result[1] and "20" in huge_neg_result[1]
+
+    huge_frac = Fraction(10**400, 3)
+    huge_frac_result = constraint({"portfolio": {"rank": {"n": huge_frac}}})
+    assert isinstance(huge_frac_result, tuple) and huge_frac_result[0] is False
+    assert "exceeds investable universe size (20)" in huge_frac_result[1]
+
+    huge_neg_frac = Fraction(-(10**400), 3)
+    huge_neg_frac_result = constraint({"portfolio": {"rank": {"n": huge_neg_frac}}})
+    assert isinstance(huge_neg_frac_result, tuple) and huge_neg_frac_result[0] is False
+    assert "positive integer" in huge_neg_frac_result[1] and "20" in huge_neg_frac_result[1]
+
+    for invalid_n in (0, -3, 2.5, True, "10", float("inf")):
+        result = constraint({"portfolio": {"rank": {"n": invalid_n}}})
+        assert isinstance(result, tuple) and result[0] is False
+        assert "20" in result[1]
+
+    with pytest.raises(RuntimeError, match=r"max_rejection_attempts.*20"):
+        sample_strategy_variants(
+            {"portfolio.rank.n": {"dist": "categorical", "values": [huge_int]}},
+            1,
+            seed=1,
+            top_n_constraint=constraint,
+            max_rejection_attempts=2,
+        )
 
 
 def test_sample_strategy_variants_duplicate_rejection_logging(
