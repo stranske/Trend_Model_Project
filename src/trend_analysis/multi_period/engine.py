@@ -354,9 +354,13 @@ def _resolve_pipeline_monthly_cost(
     run_cfg: Mapping[str, Any],
     portfolio_cfg: Mapping[str, Any],
 ) -> float:
-    """Return decimal per-period cost for delegated non-threshold analysis."""
+    """Return decimal per-period cost for delegated non-threshold analysis.
 
-    return _shared_resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg)
+    Multi-period runs keep the bps-to-monthly equivalence; single-period runs
+    use ``resolve_single_period_monthly_cost`` instead.
+    """
+
+    return _shared_resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg, allow_bps_monthly=True)
 
 
 def _period_turnover_cost(

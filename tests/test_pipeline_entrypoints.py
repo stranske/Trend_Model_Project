@@ -50,7 +50,7 @@ def test_run_requires_csv_path() -> None:
 
 
 def test_same_config_same_numbers_across_entrypoints() -> None:
-    """Single-period config resolution matches the multi-period cost contract."""
+    """Single-period weighting matches multi-period; turnover bps are multi-period-only."""
 
     portfolio = {
         "cost_model": {"per_trade_bps": 12, "half_spread_bps": 3},
@@ -58,7 +58,8 @@ def test_same_config_same_numbers_across_entrypoints() -> None:
     }
 
     assert _resolve_single_period_weighting_scheme(portfolio, dict.get) == "score_prop_bayes"
-    assert _resolve_single_period_monthly_cost(portfolio, {}) == pytest.approx(0.0015)
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        assert _resolve_single_period_monthly_cost(portfolio, {}) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -76,7 +77,7 @@ def test_single_period_costs_reject_non_finite_and_negative_values(
         _resolve_single_period_monthly_cost({}, {"monthly_cost": invalid})
 
 
-def test_single_period_cost_model_honours_canonical_fields() -> None:
+def test_single_period_cost_model_bps_not_charged_as_monthly_cost() -> None:
     portfolio = {
         "cost_model": {
             "per_trade_bps": 12,
@@ -84,7 +85,10 @@ def test_single_period_cost_model_honours_canonical_fields() -> None:
         }
     }
 
-    assert _resolve_single_period_monthly_cost(portfolio, {}) == pytest.approx(0.0015)
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        assert _resolve_single_period_monthly_cost(
+            portfolio, {"monthly_cost": 0.001}
+        ) == pytest.approx(0.001)
 
 
 def test_zero_cost_model_preserves_configured_flat_monthly_cost() -> None:
@@ -431,13 +435,15 @@ def test_run_full_propagates_analysis_payload(
         captured_kwargs.update(kwargs)
         return payload
 
-    result = run_full_from_config(
-        base_config,
-        bindings=_bindings_with_analysis(fake_run_analysis),
-    )
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        result = run_full_from_config(
+            base_config,
+            bindings=_bindings_with_analysis(fake_run_analysis),
+        )
     assert result.unwrap() is payload
     assert captured_kwargs["weighting_scheme"] == "score_prop_bayes"
-    assert captured_args[6] == pytest.approx(0.0015)
+    # Turnover-based cost-model bps are multi-period-only; run.monthly_cost is unset.
+    assert captured_args[6] == 0.0
 
 
 def test_run_full_returns_empty_when_analysis_none(

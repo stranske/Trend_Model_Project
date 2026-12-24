@@ -339,6 +339,9 @@ realistic implementation:
 - `portfolio.cost_model.half_spread_bps` – optional extra spread per turnover
    event to mimic fill slippage. Defaults to `0`. Positive values reduce the
    first post-rebalance return by the specified number of basis points.
+   Like `per_trade_bps`, it is charged only by the multi-period engine; a
+   single-period run ignores it, emits a `UserWarning`, and records a
+   `single_period_turnover_cost_ignored` entry in `RunResult.warnings`.
 - `run.monthly_cost` – flat decimal per-period fee subtracted from every fund
    return before portfolio statistics are calculated. For example, `0.001`
    subtracts 10 bps from each monthly return. This is not scaled by turnover or

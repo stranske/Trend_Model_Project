@@ -2929,8 +2929,10 @@ def test_nav_uses_user_weighted_returns_without_scenario_costs(tmp_path: Path) -
         assert baseline.strategy_name == adjusted.strategy_name
         pd.testing.assert_series_equal(baseline.nav_series, adjusted.nav_series)
 
-    base_free, _ = _run_weighted_nav_scenario(base_bps=0.0)
-    base_costly, _ = _run_weighted_nav_scenario(base_bps=40.0)
+    # Single-period engine costs come from run.monthly_cost; cost-model bps are
+    # multi-period-only (issue #6362).
+    base_free, _ = _run_weighted_nav_scenario(monthly_cost=0.0)
+    base_costly, _ = _run_weighted_nav_scenario(monthly_cost=0.004)
     for free, costly in zip(base_free.evaluations, base_costly.evaluations, strict=True):
         assert free.nav_series is not None and costly.nav_series is not None
         assert costly.nav_series.iloc[-1] < free.nav_series.iloc[-1]
