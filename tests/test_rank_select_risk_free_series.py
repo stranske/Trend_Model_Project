@@ -72,6 +72,30 @@ def _rank_with_primed_bundle(
     return list(selected)
 
 
+def test_bundle_ensure_metric_rejects_stale_rf_sharpe_column() -> None:
+    """Cached Sharpe must not be reused when the effective risk-free key changes."""
+    df, rf_w1, rf_w1_inv, _, _ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    bundle = rs.WindowMetricBundle(
+        key=None,
+        start="2020-01",
+        end="2020-03",
+        freq="M",
+        stats_cfg_hash=rs._stats_cfg_hash(cfg),
+        universe=tuple(window_one.columns),
+        in_sample_df=window_one.copy(),
+        _metrics=pd.DataFrame(index=window_one.columns, dtype=float),
+    )
+    default_sharpe = bundle.ensure_metric("Sharpe", cfg)
+    rf_sharpe = bundle.ensure_metric("Sharpe", cfg, risk_free_override=rf_w1)
+    inverted_sharpe = bundle.ensure_metric("Sharpe", cfg, risk_free_override=rf_w1_inv)
+    assert not default_sharpe.equals(rf_sharpe)
+    assert not rf_sharpe.equals(inverted_sharpe)
+    assert inverted_sharpe.idxmax() == "FundB"
+    assert rf_sharpe.idxmax() == "FundA"
+
+
 def test_rank_select_honors_rf_series() -> None:
     df, rf_w1, rf_w1_inv, rf_w2, rf_w2_inv = _bundled_fixture()
     cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)

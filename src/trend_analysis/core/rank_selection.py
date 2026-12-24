@@ -1119,6 +1119,7 @@ def blended_score(
                 cov_cache=cov_cache,
                 enable_cov_cache=enable_cov_cache,
                 incremental_cov=incremental_cov,
+                risk_free_override=risk_free_override,
             )
         else:
             raw = batch[metric]
