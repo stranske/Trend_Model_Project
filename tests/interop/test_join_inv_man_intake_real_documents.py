@@ -181,8 +181,14 @@ def test_trailing_one_year_deliberate_break_and_restore(
         fsm, "window_start_for", lambda first_period_end, _frequency: first_period_end
     )
     assert real_main([str(FACTS), "--out", str(out_dir_bad_start)]) == 0
-    with pytest.raises(AssertionError, match="2025-05-01"):
+    with pytest.raises(AssertionError):
         _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir_bad_start))
+    bad_start_facts = json.loads((out_dir_bad_start / "facts.json").read_text(encoding="utf-8"))[
+        "facts"
+    ]
+    assert [(fact["ontology_key"], fact["window_start"]) for fact in bad_start_facts] == [
+        ("perf.max_drawdown", "2025-05-31")
+    ]
 
     monkeypatch.setattr(fsm, "window_start_for", real_window_start_for)
     out_dir_restored = tmp_path / "metrics-restored"

@@ -99,6 +99,49 @@ def _window_end_for_start(window_start: date, years: int) -> date:
     return date(end_ts.year, end_ts.month, end_ts.day)
 
 
+def _window_bounds(
+    period_end_labels: list[str],
+    start_idx: int,
+    end_idx: int,
+    frequency: str,
+) -> tuple[date, date]:
+    first_period_end = date.fromisoformat(period_end_labels[start_idx])
+    last_period_end = date.fromisoformat(period_end_labels[end_idx])
+    return window_start_for(first_period_end, frequency), last_period_end
+
+
+def _has_contiguous_periods(
+    period_end_labels: list[str],
+    start_idx: int,
+    end_idx: int,
+    frequency: str,
+) -> bool:
+    if frequency not in {"M", "Q"}:
+        return True
+    months_per_period = 1 if frequency == "M" else 3
+    dates = map(date.fromisoformat, period_end_labels[start_idx : end_idx + 1])
+    month_numbers = [period_end.year * 12 + period_end.month for period_end in dates]
+    return all(
+        current == previous + months_per_period
+        for previous, current in zip(month_numbers, month_numbers[1:])
+    )
+
+
+def _is_non_contiguous_trailing_span(
+    period_end_labels: list[str],
+    frequency: str,
+    periods_per_year_value: int,
+    full_bounds: tuple[date, date],
+) -> bool:
+    count = len(period_end_labels)
+    full_start, full_end = full_bounds
+    return any(
+        count >= years * periods_per_year_value
+        and _window_end_for_start(full_start, years) == full_end
+        for years in _TRAILING_YEARS
+    ) and not _has_contiguous_periods(period_end_labels, 0, count - 1, frequency)
+
+
 def _entity_windows(
     period_end_labels: list[str],
     frequency: str,
@@ -107,33 +150,27 @@ def _entity_windows(
     """Return inclusive index ranges ``(start, end)`` for each emitted facts window."""
     count = len(period_end_labels)
     windows: list[tuple[int, int]] = []
+    seen_bounds: set[tuple[date, date]] = set()
     for years in _TRAILING_YEARS:
         need = years * periods_per_year_value
         if count < need:
             continue
         start_idx = count - need
         end_idx = count - 1
-        first_period_end = date.fromisoformat(period_end_labels[start_idx])
-        last_period_end = date.fromisoformat(period_end_labels[end_idx])
-        window_start = window_start_for(first_period_end, frequency)
+        bounds = _window_bounds(period_end_labels, start_idx, end_idx, frequency)
+        window_start, last_period_end = bounds
         if _window_end_for_start(window_start, years) != last_period_end:
             continue
-        if frequency in {"M", "Q"}:
-            months_per_period = 1 if frequency == "M" else 3
-            dates = map(date.fromisoformat, period_end_labels[start_idx : end_idx + 1])
-            period_numbers = [
-                period_end.year * periods_per_year_value
-                + (period_end.month - 1) // months_per_period
-                for period_end in dates
-            ]
-            if any(
-                current != previous + 1
-                for previous, current in zip(period_numbers, period_numbers[1:])
-            ):
-                continue
-        windows.append((start_idx, end_idx))
+        if not _has_contiguous_periods(period_end_labels, start_idx, end_idx, frequency):
+            continue
+        if bounds not in seen_bounds:
+            seen_bounds.add(bounds)
+            windows.append((start_idx, end_idx))
     full_series = (0, count - 1)
-    if full_series not in windows:
+    full_bounds = _window_bounds(period_end_labels, 0, count - 1, frequency)
+    if full_bounds not in seen_bounds and not _is_non_contiguous_trailing_span(
+        period_end_labels, frequency, periods_per_year_value, full_bounds
+    ):
         windows.append(full_series)
     return windows
 
@@ -261,10 +298,14 @@ def main(argv: list[str] | None = None) -> int:
             window_series = series.iloc[start_idx : end_idx + 1]
             window_period_ends = period_end_labels[start_idx : end_idx + 1]
             first_pe = date.fromisoformat(window_period_ends[0])
-            window_start = window_start_for(first_pe, frequency).strftime("%Y-%m-%d")
+            window_start_date = window_start_for(first_pe, frequency)
+            window_start = window_start_date.strftime("%Y-%m-%d")
             window_end = window_period_ends[-1]
+            window_end_date = date.fromisoformat(window_end)
             fact_refs = [entity_period_refs[period_end] for period_end in window_period_ends]
-            emit_annual = len(window_series) >= ppy
+            emit_annual = len(window_series) >= ppy and window_end_date >= _window_end_for_start(
+                window_start_date, 1
+            )
 
             metric_specs: list[tuple[str, float | None, str]] = []
             if emit_annual:
