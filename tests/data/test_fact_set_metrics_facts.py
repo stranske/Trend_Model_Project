@@ -630,7 +630,9 @@ def test_mixed_return_basis_is_refused(tmp_path: Path, capsys: pytest.CaptureFix
     input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
-    assert "return_basis" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "return_basis" in err
+    assert "gross" in err and "net" in err
     assert not (out_dir / "facts.json").exists()
 
 
