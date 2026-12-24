@@ -14,6 +14,7 @@ from trend import cli as trend_cli
 from trend_analysis import pipeline as pipeline_mod
 from trend_analysis.api import run_simulation
 from trend_analysis.config import load, validate_config
+from trend_analysis.config.validation import collect_group_constraint_errors
 from trend_analysis.config.schema_generator import generate_schema
 from trend_analysis.config.schema_validation import load_schema, validate_config_data
 from trend_analysis.diagnostics import PipelineReasonCode
@@ -200,6 +201,27 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
     assert any(
         issue.path == "portfolio.constraints.groups.GhostFund" for issue in res_unknown_asset.errors
     )
+
+
+def test_collect_group_constraint_errors_blank_group_name(tmp_path: Path) -> None:
+    """load() uses collect_group_constraint_errors; blank group names must fail pre-run."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "Trend", "FundB": "   "},
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert any(issue.path == "portfolio.constraints.groups.FundB" for issue in issues)
+    cfg_path = tmp_path / "blank_group.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.groups.FundB"):
+        load(cfg_path)
 
 
 def test_schema_declares_groups_as_string_mapping() -> None:
