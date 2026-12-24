@@ -116,6 +116,19 @@ def _entity_windows(
         window_start = window_start_for(first_period_end, frequency)
         if _window_end_for_start(window_start, years) != last_period_end:
             continue
+        if frequency in {"M", "Q"}:
+            months_per_period = 1 if frequency == "M" else 3
+            dates = map(date.fromisoformat, period_end_labels[start_idx : end_idx + 1])
+            period_numbers = [
+                period_end.year * periods_per_year_value
+                + (period_end.month - 1) // months_per_period
+                for period_end in dates
+            ]
+            if any(
+                current != previous + 1
+                for previous, current in zip(period_numbers, period_numbers[1:])
+            ):
+                continue
         windows.append((start_idx, end_idx))
     full_series = (0, count - 1)
     if full_series not in windows:

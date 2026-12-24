@@ -670,3 +670,81 @@ def test_mixed_currency_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
     assert "currency" in capsys.readouterr().err
     assert not (out_dir / "facts.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("frequency", "period_ends", "expected_counts"),
+    [
+        (
+            "M",
+            pd.date_range("2014-12-31", periods=121, freq=pd.offsets.MonthEnd()),
+            [12, 36, 60, 120, 121],
+        ),
+        ("M", pd.date_range("2025-01-31", periods=13, freq=pd.offsets.MonthEnd()).delete(5), [12]),
+        (
+            "M",
+            [
+                *pd.date_range("2025-01-31", periods=10, freq=pd.offsets.MonthEnd()),
+                "2025-12-15",
+                "2025-12-31",
+            ],
+            [12],
+        ),
+        (
+            "M",
+            [
+                *pd.date_range("2024-12-31", periods=11, freq=pd.offsets.MonthEnd()),
+                "2025-12-15",
+                "2025-12-31",
+            ],
+            [13],
+        ),
+        ("Q", ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31"], [4, 5]),
+        ("Q", ["2024-12-31", "2025-03-31", "2025-06-30", "2025-12-15", "2025-12-31"], [5]),
+    ],
+    ids=[
+        "long-history",
+        "13-month-span",
+        "12-month-span",
+        "interior-month",
+        "quarters",
+        "interior-quarter",
+    ],
+)
+def test_trailing_windows_and_full_series(
+    tmp_path: Path, frequency: str, period_ends: list[str], expected_counts: list[int]
+) -> None:
+    input_path = tmp_path / "returns.json"
+    input_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "facts": [
+                    {
+                        "ontology_key": "perf.period_return",
+                        "variable_id": f"var:p{i}",
+                        "entity_ref": "fund:test",
+                        "period_end": pd.Timestamp(period_end).date().isoformat(),
+                        "value": 0.01,
+                        "unit": "ratio_per_period",
+                        "frequency": frequency,
+                        "return_basis": "net",
+                        "currency": "USD",
+                    }
+                    for i, period_end in enumerate(period_ends)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert [
+        fact["evidence"]["locator"]["fact_refs"]
+        for fact in facts
+        if fact["ontology_key"] == "perf.annual_return"
+    ] == [
+        [f"var:p{i}" for i in range(len(period_ends) - count, len(period_ends))]
+        for count in expected_counts
+    ]
