@@ -1,0 +1,192 @@
+"""Regression tests for rank selection with a risk-free rate series (issue #6363)."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from tests._pipeline_test_utils import run_analysis_payload
+from trend_analysis.core import rank_selection as rs
+from trend_analysis.core.rank_selection import RiskStatsConfig
+from trend_analysis.stages import portfolio as portfolio_stage
+
+
+def _bundled_fixture() -> tuple[pd.DataFrame, pd.Series, pd.Series, pd.Series, pd.Series]:
+    """Returns frame, RF for window 1, inverted RF for window 1, RF for window 2, inverted RF for w2."""
+
+    dates = pd.date_range("2020-01-31", periods=6, freq="ME")
+    df = pd.DataFrame(
+        {
+            "FundA": [0.02, 0.025, 0.015, 0.02, 0.025, 0.015],
+            "FundB": [0.04, 0.01, 0.04, 0.01, 0.04, 0.01],
+        },
+        index=dates,
+    )
+    rf_w1 = pd.Series([0.02, 0.02, 0.0], index=dates[:3])
+    rf_w1_inverted = pd.Series([0.0, 0.0, 0.02], index=dates[:3])
+    rf_w2 = pd.Series([0.0, 0.0, 0.02], index=dates[3:])
+    rf_w2_inverted = pd.Series([0.02, 0.02, 0.0], index=dates[3:])
+    return df, rf_w1, rf_w1_inverted, rf_w2, rf_w2_inverted
+
+
+def _sharpe_top_n(
+    frame: pd.DataFrame,
+    rf: pd.Series,
+    cfg: RiskStatsConfig,
+    n: int = 1,
+) -> list[str]:
+    scores = rs._path_metric_series(frame, "Sharpe", cfg, risk_free_override=rf)
+    return scores.sort_values(ascending=False).head(n).index.tolist()
+
+
+def _rank_with_primed_bundle(
+    frame: pd.DataFrame,
+    rf: pd.Series,
+    cfg: RiskStatsConfig,
+    *,
+    window_start: str,
+    window_end: str,
+) -> list[str]:
+    rs.clear_window_metric_cache()
+    window_key = rs.make_window_key(window_start, window_end, frame.columns, cfg)
+    rs.rank_select_funds(
+        frame,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    bundle = rs.get_window_metric_bundle(window_key)
+    assert bundle is not None
+    selected = rs.rank_select_funds(
+        frame,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        bundle=bundle,
+        window_key=window_key,
+        risk_free=rf,
+    )
+    return list(selected)
+
+
+def test_rank_select_honors_rf_series() -> None:
+    df, rf_w1, rf_w1_inv, rf_w2, rf_w2_inv = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+
+    window_one = df.iloc[:3]
+    expected_w1 = _sharpe_top_n(window_one, rf_w1, cfg)
+    assert expected_w1 == ["FundA"]
+    selected_w1 = _rank_with_primed_bundle(
+        window_one,
+        rf_w1,
+        cfg,
+        window_start="2020-01",
+        window_end="2020-03",
+    )
+    assert selected_w1 == expected_w1
+
+    expected_w1_inverted = _sharpe_top_n(window_one, rf_w1_inv, cfg)
+    assert expected_w1_inverted == ["FundB"]
+    selected_w1_inverted = _rank_with_primed_bundle(
+        window_one,
+        rf_w1_inv,
+        cfg,
+        window_start="2020-01",
+        window_end="2020-03",
+    )
+    assert selected_w1_inverted == expected_w1_inverted
+
+    window_two = df.iloc[3:]
+    expected_w2 = _sharpe_top_n(window_two, rf_w2, cfg)
+    selected_w2 = _rank_with_primed_bundle(
+        window_two,
+        rf_w2,
+        cfg,
+        window_start="2020-04",
+        window_end="2020-06",
+    )
+    assert selected_w2 == expected_w2
+
+    expected_w2_inverted = _sharpe_top_n(window_two, rf_w2_inv, cfg)
+    selected_w2_inverted = _rank_with_primed_bundle(
+        window_two,
+        rf_w2_inv,
+        cfg,
+        window_start="2020-04",
+        window_end="2020-06",
+    )
+    assert selected_w2_inverted == expected_w2_inverted
+
+
+def test_pipeline_picks_match_score_table_sharpe() -> None:
+    df, rf_w1, *_ = _bundled_fixture()
+    dates = df.index
+    rf_col = pd.concat([rf_w1, pd.Series(0.0, index=dates[3:])])
+    panel = pd.DataFrame(
+        {
+            "Date": dates,
+            "RF": rf_col.values,
+            "FundA": df["FundA"].values,
+            "FundB": df["FundB"].values,
+        }
+    )
+    res = run_analysis_payload(
+        panel,
+        "2020-01",
+        "2020-03",
+        "2020-04",
+        "2020-06",
+        1.0,
+        0.0,
+        risk_free_column="RF",
+        allow_risk_free_fallback=False,
+        selection_mode="rank",
+        rank_kwargs={"inclusion_approach": "top_n", "n": 1, "score_by": "Sharpe"},
+    )
+    assert res is not None
+    score_frame = res["score_frame"]
+    sharpe_leader = score_frame["Sharpe"].idxmax()
+    assert res["selected_funds"][0] == sharpe_leader
+
+
+def test_rank_select_matches_manual_sharpe_for_rf_column_window() -> None:
+    df, rf_w1, *_ = _bundled_fixture()
+    dates = df.index
+    rf_col = pd.concat([rf_w1, pd.Series(0.0, index=dates[3:])])
+    panel = pd.DataFrame(
+        {
+            "Date": dates,
+            "RF": rf_col.values,
+            "FundA": df["FundA"].values,
+            "FundB": df["FundB"].values,
+        }
+    )
+    rf = rf_w1
+    res = run_analysis_payload(
+        panel,
+        "2020-01",
+        "2020-03",
+        "2020-04",
+        "2020-06",
+        1.0,
+        0.0,
+        risk_free_column="RF",
+        allow_risk_free_fallback=False,
+        selection_mode="rank",
+        rank_kwargs={"inclusion_approach": "top_n", "n": 1, "score_by": "Sharpe"},
+    )
+    assert res is not None
+    in_mask = (panel["Date"] >= pd.Timestamp("2020-01-31")) & (
+        panel["Date"] <= pd.Timestamp("2020-03-31")
+    )
+    window = panel.loc[in_mask].set_index("Date")[["FundA", "FundB"]]
+    rf_aligned = rf.reindex(window.index).fillna(0.0)
+    manual_sharpe = {
+        col: portfolio_stage.sharpe_ratio(window[col], risk_free=rf_aligned, periods_per_year=12)
+        for col in window.columns
+    }
+    assert res["selected_funds"][0] == max(manual_sharpe, key=manual_sharpe.get)
+    assert res["score_frame"].loc["FundA", "Sharpe"] == pytest.approx(manual_sharpe["FundA"])
