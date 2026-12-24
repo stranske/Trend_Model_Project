@@ -26,9 +26,11 @@ from trend.validation import (
 )
 
 from .config_contract import (
-    resolve_pipeline_monthly_cost,
+    SINGLE_PERIOD_IGNORED_COST_WARNING_CODE,
     resolve_portfolio_weighting_name,
     resolve_portfolio_weighting_params,
+    resolve_single_period_monthly_cost,
+    single_period_ignored_cost_bps,
 )
 from .diagnostics import PipelineReasonCode, coerce_pipeline_result
 from .llm.analysis_fleet import record_analysis_run
@@ -575,7 +577,10 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
 
     portfolio_cfg = getattr(config, "portfolio", {}) or {}
     run_cfg = getattr(config, "run", {}) or {}
-    monthly_cost = resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg)
+    # Turnover-based cost-model bps are charged only by the multi-period engine;
+    # the single-period pipeline charges ``run.monthly_cost`` alone.
+    ignored_cost_bps = single_period_ignored_cost_bps(portfolio_cfg)
+    monthly_cost = resolve_single_period_monthly_cost(run_cfg, portfolio_cfg)
 
     validation_frame = validate_prices_frame(build_validation_frame(returns))
 
@@ -808,6 +813,14 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
     if policy_summary:
         collected_warnings.append(
             {"code": "missing_data_policy", "summary": _normalise_for_json(policy_summary)}
+        )
+    if ignored_cost_bps:
+        collected_warnings.append(
+            {
+                "code": SINGLE_PERIOD_IGNORED_COST_WARNING_CODE,
+                "ignored": dict(ignored_cost_bps),
+                "charged_monthly_cost": float(monthly_cost),
+            }
         )
     # Granular logging (best-effort; keys may vary by configuration)
     try:  # pragma: no cover - observational logging

@@ -14,7 +14,9 @@ def _make_df() -> pd.DataFrame:
     return pd.DataFrame({"Date": dates, "RF": 0.0, "A": 0.01, "B": 0.012})
 
 
-def _make_single_period_cfg(transaction_cost_bps: float | None) -> Config:
+def _make_single_period_cfg(
+    transaction_cost_bps: float | None, monthly_cost: float = 0.0
+) -> Config:
     portfolio: dict[str, object] = {}
     if transaction_cost_bps is not None:
         portfolio["cost_model"] = {
@@ -40,19 +42,23 @@ def _make_single_period_cfg(transaction_cost_bps: float | None) -> Config:
         portfolio=portfolio,
         metrics={},
         export={},
-        run={},
+        run={"monthly_cost": monthly_cost},
     )
 
 
-def test_single_period_transaction_cost_bps_reduces_net_returns() -> None:
-    """The public single-period API charges configured portfolio costs."""
+def test_single_period_monthly_cost_reduces_net_returns() -> None:
+    """The public single-period API charges run.monthly_cost, not turnover bps."""
     df = _make_df()
     zero_cost = api.run_simulation(_make_single_period_cfg(0.0), df)
-    charged = api.run_simulation(_make_single_period_cfg(25.0), df)
+    charged = api.run_simulation(_make_single_period_cfg(0.0, monthly_cost=0.0025), df)
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        bps_only = api.run_simulation(_make_single_period_cfg(25.0), df)
 
     assert charged.portfolio is not None
     assert zero_cost.portfolio is not None
+    assert bps_only.portfolio is not None
     assert charged.portfolio.mean() < zero_cost.portfolio.mean()
+    pd.testing.assert_series_equal(bps_only.portfolio, zero_cost.portfolio)
 
 
 def test_single_period_public_api_preserves_phase1_score_frame_contract() -> None:

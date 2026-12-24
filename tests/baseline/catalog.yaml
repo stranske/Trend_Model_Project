@@ -62,6 +62,10 @@ scenarios:
   - id: cost_up
     tier: 1
     param: portfolio.cost_model.per_trade_bps
+    # The harness forces the single-period path, where turnover-based
+    # per_trade_bps is ignored with a UserWarning (issue #6362), so the golden
+    # pins vary == control. Multi-period charging is covered by
+    # tests/baseline/test_threshold_hold_scenarios.py.
     description: Higher transaction costs should not increase net annual return.
     base: {}
     control: {portfolio.cost_model.per_trade_bps: 0}
