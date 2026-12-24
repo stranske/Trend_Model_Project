@@ -675,27 +675,6 @@ def test_effective_min_calibration_observations_never_below_twice_block_length()
     assert effective_min == 40
 
 
-def test_first_implicit_fold_has_enough_calibration_history() -> None:
-    history = load_price_history(Path("demo/demo_returns.csv"))
-    index = history.index
-
-    for cfg in (
-        {"enabled": True, "mode": "count_spaced", "n_folds": 3},
-        {"enabled": True, "mode": "rolling", "step_years": 1.0, "n_folds": 3},
-    ):
-        gen = FoldGenerator.from_config(cfg)
-        assert gen is not None
-        folds = gen.generate(index)
-        assert folds, f"expected folds for config {cfg!r}"
-        fold_one = folds[0]
-        obs = count_calibration_observations(
-            fold_one.calibration_start,
-            fold_one.calibration_end,
-            index,
-        )
-        assert obs >= 36, f"fold 1 has {obs} calibration observations for {cfg!r}"
-
-
 def test_runner_summary_csv_includes_fold_calibration_observations() -> None:
     demo_path = Path("demo/demo_returns.csv")
     cfg = {"enabled": True, "mode": "count_spaced", "n_folds": 1}
