@@ -72,6 +72,37 @@ def _rank_with_primed_bundle(
     return list(selected)
 
 
+def _rank_with_primed_window_cache(
+    frame: pd.DataFrame,
+    rf: pd.Series,
+    cfg: RiskStatsConfig,
+    *,
+    window_start: str,
+    window_end: str,
+) -> list[str]:
+    """Prime the window metric cache, then rank using only ``window_key`` (no explicit bundle)."""
+    rs.clear_window_metric_cache()
+    window_key = rs.make_window_key(window_start, window_end, frame.columns, cfg)
+    rs.rank_select_funds(
+        frame,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    selected = rs.rank_select_funds(
+        frame,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+        risk_free=rf,
+    )
+    return list(selected)
+
+
 def test_risk_free_cache_fingerprint_distinguishes_series_from_cfg_scalar() -> None:
     """A zero RF series must not share the same bundle metric key as cfg.risk_free=0."""
     cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
@@ -104,6 +135,27 @@ def test_bundle_ensure_metric_rejects_stale_rf_sharpe_column() -> None:
     assert not rf_sharpe.equals(inverted_sharpe)
     assert inverted_sharpe.idxmax() == "FundB"
     assert rf_sharpe.idxmax() == "FundA"
+
+
+def test_rank_select_honors_rf_series_from_window_cache_only() -> None:
+    """Cached bundles resolved via window_key must not reuse default-RF Sharpe."""
+    df, rf_w1, rf_w1_inv, rf_w2, rf_w2_inv = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    window_two = df.iloc[3:]
+
+    assert _rank_with_primed_window_cache(
+        window_one, rf_w1, cfg, window_start="2020-01", window_end="2020-03"
+    ) == _sharpe_top_n(window_one, rf_w1, cfg)
+    assert _rank_with_primed_window_cache(
+        window_one, rf_w1_inv, cfg, window_start="2020-01", window_end="2020-03"
+    ) == _sharpe_top_n(window_one, rf_w1_inv, cfg)
+    assert _rank_with_primed_window_cache(
+        window_two, rf_w2, cfg, window_start="2020-04", window_end="2020-06"
+    ) == _sharpe_top_n(window_two, rf_w2, cfg)
+    assert _rank_with_primed_window_cache(
+        window_two, rf_w2_inv, cfg, window_start="2020-04", window_end="2020-06"
+    ) == _sharpe_top_n(window_two, rf_w2_inv, cfg)
 
 
 def test_rank_select_honors_rf_series() -> None:
