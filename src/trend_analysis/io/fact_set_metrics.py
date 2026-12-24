@@ -127,6 +127,21 @@ def _has_contiguous_periods(
     )
 
 
+def _is_non_contiguous_trailing_span(
+    period_end_labels: list[str],
+    frequency: str,
+    periods_per_year_value: int,
+    full_bounds: tuple[date, date],
+) -> bool:
+    count = len(period_end_labels)
+    full_start, full_end = full_bounds
+    return any(
+        count >= years * periods_per_year_value
+        and _window_end_for_start(full_start, years) == full_end
+        for years in _TRAILING_YEARS
+    ) and not _has_contiguous_periods(period_end_labels, 0, count - 1, frequency)
+
+
 def _entity_windows(
     period_end_labels: list[str],
     frequency: str,
@@ -136,7 +151,6 @@ def _entity_windows(
     count = len(period_end_labels)
     windows: list[tuple[int, int]] = []
     seen_bounds: set[tuple[date, date]] = set()
-    rejected_trailing_bounds: set[tuple[date, date]] = set()
     for years in _TRAILING_YEARS:
         need = years * periods_per_year_value
         if count < need:
@@ -148,14 +162,15 @@ def _entity_windows(
         if _window_end_for_start(window_start, years) != last_period_end:
             continue
         if not _has_contiguous_periods(period_end_labels, start_idx, end_idx, frequency):
-            rejected_trailing_bounds.add(bounds)
             continue
         if bounds not in seen_bounds:
             seen_bounds.add(bounds)
             windows.append((start_idx, end_idx))
     full_series = (0, count - 1)
     full_bounds = _window_bounds(period_end_labels, 0, count - 1, frequency)
-    if full_bounds not in seen_bounds and full_bounds not in rejected_trailing_bounds:
+    if full_bounds not in seen_bounds and not _is_non_contiguous_trailing_span(
+        period_end_labels, frequency, periods_per_year_value, full_bounds
+    ):
         windows.append(full_series)
     return windows
 
