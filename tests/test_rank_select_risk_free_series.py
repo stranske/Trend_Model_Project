@@ -125,6 +125,7 @@ def test_rank_select_honors_rf_series() -> None:
 
     window_two = df.iloc[3:]
     expected_w2 = _sharpe_top_n(window_two, rf_w2, cfg)
+    assert expected_w2 == ["FundA"]
     selected_w2 = _rank_with_primed_bundle(
         window_two,
         rf_w2,
@@ -135,6 +136,10 @@ def test_rank_select_honors_rf_series() -> None:
     assert selected_w2 == expected_w2
 
     expected_w2_inverted = _sharpe_top_n(window_two, rf_w2_inv, cfg)
+    assert expected_w2_inverted == ["FundA"]
+    w2_sharpe = rs._path_metric_series(window_two, "Sharpe", cfg, risk_free_override=rf_w2)
+    w2_inv_sharpe = rs._path_metric_series(window_two, "Sharpe", cfg, risk_free_override=rf_w2_inv)
+    assert not w2_sharpe.equals(w2_inv_sharpe)
     selected_w2_inverted = _rank_with_primed_bundle(
         window_two,
         rf_w2_inv,
