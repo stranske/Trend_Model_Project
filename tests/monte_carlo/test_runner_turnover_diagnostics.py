@@ -2431,7 +2431,9 @@ def test_single_period_scenario_costs_preserve_gross_and_debit_opening_once() ->
         check_freq=False,
     )
     expected_nav = (1.0 + net).cumprod()
-    expected_nav = expected_nav / expected_nav.iloc[0]
+    nav_index = pd.DatetimeIndex(net.index)
+    opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+    expected_nav = pd.concat([pd.Series([1.0], index=pd.DatetimeIndex([opening])), expected_nav])
     pdt.assert_series_equal(evaluation.nav_series, expected_nav.rename("NAV"), check_freq=False)
 
 

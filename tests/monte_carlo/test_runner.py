@@ -2742,9 +2742,7 @@ def test_audit_shared_scores_and_sampled_costs_reach_real_strategy_outputs(monke
         assert (costs["net_returns"] < costs["gross_returns"]).any()
         net = costs["gross_returns"] - costs["applied_debits"]
         pd.testing.assert_series_equal(costs["net_returns"], net)
-        expected_nav = (1.0 + net).cumprod()
-        expected_nav /= expected_nav.iloc[0]
-        expected_nav.name = "NAV"
+        expected_nav = _expected_nav_from_returns(net)
         pd.testing.assert_series_equal(evaluation.nav_series, expected_nav)
         pd.testing.assert_series_equal(
             three.metadata["nav_paths"].iloc[:, 0], expected_nav, check_names=False
@@ -2833,8 +2831,10 @@ def _run_weighted_nav_scenario(
 
 
 def _expected_nav_from_returns(user_returns: pd.Series) -> pd.Series:
+    nav_index = pd.DatetimeIndex(pd.to_datetime(user_returns.index))
     nav = (1.0 + user_returns.astype(float)).cumprod()
-    nav = nav / nav.iloc[0]
+    opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+    nav = pd.concat([pd.Series([1.0], index=pd.DatetimeIndex([opening])), nav])
     nav.name = "NAV"
     return nav
 

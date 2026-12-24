@@ -703,18 +703,18 @@ def test_results_frame_includes_terminal_wealth_and_time_underwater(
     frame = build_results_frame([drawdown, monotone]).set_index("strategy")
 
     assert {"terminal_wealth", "time_underwater"} <= set(frame.columns)
-    # Normalised NAV: 1.0, 1.10, 0.88, 0.924, 1.155, 1.1781. The peak of 1.10 is
-    # breached for exactly two periods (0.88, 0.924) before recovering to 1.155.
+    # Opening NAV 1.0, then compounded path. Peak 1.155 is breached for two periods
+    # (0.924, 0.9702) before recovering.
     assert frame.loc["drawdown", "time_underwater"] == 2
     assert frame.loc["drawdown", "terminal_wealth"] == pytest.approx(
-        1.10 * 0.80 * 1.05 * 1.25 * 1.02
+        1.05 * 1.10 * 0.80 * 1.05 * 1.25 * 1.02
     )
     assert drawdown.nav_series is not None
     assert frame.loc["drawdown", "terminal_wealth"] == pytest.approx(
         drawdown.nav_series.iloc[-1] / drawdown.nav_series.iloc[0]
     )
     assert frame.loc["monotone", "time_underwater"] == 0
-    assert frame.loc["monotone", "terminal_wealth"] == pytest.approx(1.01**5)
+    assert frame.loc["monotone", "terminal_wealth"] == pytest.approx(1.01**6)
 
 
 @pytest.mark.parametrize("fmt", ["csv", "json", "parquet"])
@@ -740,7 +740,22 @@ def test_export_results_round_trips_terminal_wealth_and_time_underwater(
     summary = readers[fmt](exported[f"summary_{fmt}"])
     for frame in (loaded, summary):
         assert frame.loc[0, "time_underwater"] == 2
-        assert frame.loc[0, "terminal_wealth"] == pytest.approx(1.1781)
+        assert frame.loc[0, "terminal_wealth"] == pytest.approx(1.237005)
+
+
+def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPatch) -> None:
+    tail = [0.01, 0.01, 0.01, 0.01, 0.01]
+    mild_first = pd.Series([0.005, *tail], index=_NAV_DATES)
+    severe_first = pd.Series([-0.50, *tail], index=_NAV_DATES)
+
+    mild = _evaluate_with_user_returns(monkeypatch, mild_first, "mild")
+    severe = _evaluate_with_user_returns(monkeypatch, severe_first, "severe")
+
+    mild_product = float((1.0 + mild_first).prod())
+    severe_product = float((1.0 + severe_first).prod())
+    assert mild.metrics["terminal_wealth"] == pytest.approx(mild_product)
+    assert severe.metrics["terminal_wealth"] == pytest.approx(severe_product)
+    assert severe.metrics["time_underwater"] > 0
 
 
 def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
