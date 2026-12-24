@@ -616,12 +616,17 @@ def test_runner_net_nav_falls_with_costs() -> None:
 
 
 def test_opening_cost_lowers_terminal_wealth() -> None:
+    """Opening trade costs hit the first net return; terminal wealth scales by that factor only."""
     free = _real_net_cost_run(0.0, custom_weights=True)
     costly = _real_net_cost_run(100.0, custom_weights=True)
     for free_eval, costly_eval in zip(free.evaluations, costly.evaluations, strict=True):
+        assert free_eval.path_hash == costly_eval.path_hash
         costs = costly_eval.diagnostic["costs"]
         gross_first = float(costs["gross_returns"].iloc[0])
         net_first = float(costs["net_returns"].iloc[0])
+        opening_debit = float(costs["applied_debits"].iloc[0])
+        assert opening_debit > 0.0
+        assert net_first == pytest.approx(gross_first - opening_debit)
         wealth_free = float(free_eval.metrics["terminal_wealth"])
         wealth_costly = float(costly_eval.metrics["terminal_wealth"])
         assert wealth_costly < wealth_free
