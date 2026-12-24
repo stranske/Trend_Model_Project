@@ -429,11 +429,19 @@ def validate_effective_mc_scenario(
 ) -> MonteCarloPreflightResult:
     """Validate an effective scenario using the same preflight path as ``trend mc validate``."""
 
-    errors = validate_mc_scenario(
-        scenario,
-        base_config=base_config,
-        price_history=price_history,
-    )
+    if validate_mc_scenario is _DEFAULT_VALIDATE_MC_SCENARIO:
+        errors = validate_mc_scenario(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+            check_risk_free=True,
+        )
+    else:
+        errors = validate_mc_scenario(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
     return {"errors": errors, "warnings": [], "ok": not errors}
 
 
@@ -487,6 +495,7 @@ def validate_mc_scenario(
     *,
     base_config: Mapping[str, Any] | None = None,
     price_history: pd.DataFrame | None = None,
+    check_risk_free: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     try:
@@ -522,7 +531,7 @@ def validate_mc_scenario(
                 result.model_copy(update={"errors": config_issues}), include_warnings=False
             )
         )
-    if isinstance(price_history, pd.DataFrame):
+    if check_risk_free and isinstance(price_history, pd.DataFrame):
         errors.extend(runner.validate_risk_free_preflight(price_history))
     try:
         resolved_strategies = runner.resolve_strategies()
@@ -537,6 +546,9 @@ def validate_mc_scenario(
             except (TypeError, ValueError) as exc:
                 errors.append(f"strategy_set.curated[{strategy.name}]: {exc}")
     return errors
+
+
+_DEFAULT_VALIDATE_MC_SCENARIO = validate_mc_scenario
 
 
 def write_mc_manifest(
