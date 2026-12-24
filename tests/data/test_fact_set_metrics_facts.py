@@ -565,8 +565,9 @@ def test_no_annual_figures_for_a_window_under_one_year(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 0
     facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert len(facts) == 1
+    assert facts[0]["ontology_key"] == "perf.max_drawdown"
     ontology_keys = {fact["ontology_key"] for fact in facts}
-    assert "perf.max_drawdown" in ontology_keys
     assert "perf.annual_return" not in ontology_keys
     assert "perf.annual_volatility" not in ontology_keys
 
