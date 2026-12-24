@@ -572,30 +572,81 @@ def test_no_annual_figures_for_a_window_under_one_year(tmp_path: Path) -> None:
     assert "perf.annual_volatility" not in ontology_keys
 
 
-def test_missing_return_basis_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("return_basis", None),
+        ("currency", None),
+        ("return_basis", ""),
+        ("return_basis", " "),
+        ("return_basis", "NET"),
+        ("currency", ""),
+        ("currency", " "),
+        ("currency", "usd"),
+    ],
+)
+def test_missing_or_invalid_metadata_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str, value: str | None
 ) -> None:
-    facts_content = {
-        "schema_version": "fact-set/v1",
-        "facts": [
-            {
-                "ontology_key": "perf.period_return",
-                "variable_id": "var:no_basis",
-                "entity_ref": "fund:missing",
-                "period_end": "2025-01-31",
-                "value": 0.01,
-                "unit": "ratio_per_period",
-                "frequency": "M",
-                "currency": "USD",
-            },
-        ],
-    }
-    input_facts = tmp_path / "missing_basis.json"
-    input_facts.write_text(json.dumps(facts_content) + "\n", encoding="utf-8")
+    fact = next(
+        fact
+        for fact in json.loads(FIXTURE.read_text(encoding="utf-8"))["facts"]
+        if fact["ontology_key"] == "perf.period_return"
+    )
+    if value is None:
+        del fact[field]
+    else:
+        fact[field] = value
+
+    input_facts = tmp_path / "invalid_metadata.json"
+    input_facts.write_text(
+        json.dumps({"schema_version": "fact-set/v1", "facts": [fact]}), encoding="utf-8"
+    )
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
-    assert "return_basis" in capsys.readouterr().err
+    assert f"{field} (found: [])" in capsys.readouterr().err
     assert not (out_dir / "facts.json").exists()
+    assert not (out_dir / "metrics.json").exists()
+
+
+def test_entities_retain_distinct_return_metadata(tmp_path: Path) -> None:
+    fact = next(
+        fact
+        for fact in json.loads(FIXTURE.read_text(encoding="utf-8"))["facts"]
+        if fact["ontology_key"] == "perf.period_return"
+    )
+    input_facts = tmp_path / "distinct_metadata.json"
+    input_facts.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "facts": [
+                    dict(
+                        fact,
+                        variable_id="var:net",
+                        entity_ref="fund:net",
+                        return_basis="net",
+                        currency="USD",
+                    ),
+                    dict(
+                        fact,
+                        variable_id="var:gross",
+                        entity_ref="fund:gross",
+                        return_basis="gross",
+                        currency="EUR",
+                    ),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    assert main([str(input_facts), "--out", str(out_dir)]) == 0
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert [(fact["entity_ref"], fact["return_basis"], fact["currency"]) for fact in facts] == [
+        ("fund:gross", "gross", "EUR"),
+        ("fund:net", "net", "USD"),
+    ]
 
 
 def test_mixed_return_basis_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -30,6 +30,8 @@ _DATE_COLUMN = "Date"
 _VAR_ID_RE = re.compile(r"^var:\S+$")
 _TRAILING_YEARS = (1, 3, 5, 10)
 _MISSING = object()
+_RETURN_BASIS_VALUES = frozenset({"net", "gross"})
+_CURRENCY_RE = re.compile(r"[A-Z]{3}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -191,9 +193,15 @@ def main(argv: list[str] | None = None) -> int:
             return_basis = fact.get("return_basis")
             currency = fact.get("currency")
             return_basis_values[entity_ref].add(
-                return_basis if isinstance(return_basis, str) else _MISSING
+                return_basis
+                if isinstance(return_basis, str) and return_basis in _RETURN_BASIS_VALUES
+                else _MISSING
             )
-            currency_values[entity_ref].add(currency if isinstance(currency, str) else _MISSING)
+            currency_values[entity_ref].add(
+                currency
+                if isinstance(currency, str) and _CURRENCY_RE.fullmatch(currency)
+                else _MISSING
+            )
         for entity_ref in refs_by_entity:
             bases = return_basis_values[entity_ref]
             if _MISSING in bases or len(bases) != 1:
