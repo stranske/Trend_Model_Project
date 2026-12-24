@@ -758,6 +758,51 @@ def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPat
     assert severe.metrics["time_underwater"] > 0
 
 
+def test_terminal_wealth_first_period_regression_fails_with_legacy_nav_division(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: dividing by the first compounded value drops the first return."""
+    import numpy as np
+
+    def legacy_nav_extract(
+        self: MonteCarloRunner,
+        run_result: Any,
+        context: _PathContext,
+        *,
+        returns: pd.Series | None = None,
+    ) -> pd.Series | None:
+        if returns is None:
+            returns = self._resolve_nav_return_series(run_result)
+        if not isinstance(returns, pd.Series) or returns.empty:
+            return None
+        returns = returns.astype(float)
+        returns = returns.replace([np.inf, -np.inf], np.nan).dropna()
+        if returns.empty:
+            return None
+        nav_index = self._coerce_nav_index(returns.index, run_result, context, len(returns))
+        if nav_index is None:
+            return None
+        returns = pd.Series(returns.to_numpy(), index=nav_index, name=returns.name)
+        nav = (1.0 + returns.fillna(0.0)).cumprod()
+        nav = nav.replace([np.inf, -np.inf], np.nan).dropna()
+        if nav.empty:
+            return None
+        first = float(nav.iloc[0])
+        if not np.isfinite(first) or first <= 0.0:
+            return None
+        nav = nav / first
+        nav.name = "NAV"
+        return nav
+
+    monkeypatch.setattr(MonteCarloRunner, "_extract_nav_series", legacy_nav_extract)
+    tail = [0.01, 0.01, 0.01, 0.01, 0.01]
+    mild_first = pd.Series([0.005, *tail], index=_NAV_DATES)
+    mild = _evaluate_with_user_returns(monkeypatch, mild_first, "mild-legacy")
+    expected = float((1.0 + mild_first).prod())
+    with pytest.raises(AssertionError):
+        assert mild.metrics["terminal_wealth"] == pytest.approx(expected)
+
+
 def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
