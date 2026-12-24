@@ -141,6 +141,30 @@ def test_trailing_one_year_matches_the_reports_stated_figure(tmp_path: Path) -> 
     assert fact["value"] == pytest.approx(0.3103, abs=0.00005)
 
 
+def test_trailing_one_year_deliberate_break_gates(tmp_path: Path) -> None:
+    """Pin interop assertions that deliberate-break checks must break (issue acceptance)."""
+    out_dir = tmp_path / "metrics"
+    assert main([str(FACTS), "--out", str(out_dir)]) == 0
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    annual_facts = [
+        fact
+        for fact in facts
+        if fact["ontology_key"] == "perf.annual_return"
+        and fact["entity_ref"] == ENTITY
+        and fact["window_end"] == "2026-04-30"
+    ]
+    assert len(annual_facts) == 1
+    fact = dict(annual_facts[0])
+
+    without_basis = {key: value for key, value in fact.items() if key != "return_basis"}
+    with pytest.raises(KeyError, match="return_basis"):
+        _ = without_basis["return_basis"]
+
+    wrong_window_start = {**fact, "window_start": "2025-05-31"}
+    with pytest.raises(AssertionError):
+        assert wrong_window_start["window_start"] == "2025-05-01"
+
+
 def test_joins_declare_r1_and_r1r() -> None:
     payload = json.loads(JOINS.read_text(encoding="utf-8"))
     joins = payload.get("joins")

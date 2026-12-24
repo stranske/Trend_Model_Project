@@ -567,6 +567,10 @@ def test_no_annual_figures_for_a_window_under_one_year(tmp_path: Path) -> None:
     facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
     assert len(facts) == 1
     assert facts[0]["ontology_key"] == "perf.max_drawdown"
+    assert facts[0]["window_start"] == "2025-01-01"
+    assert facts[0]["window_end"] == "2025-06-30"
+    assert facts[0]["return_basis"] == "net"
+    assert facts[0]["currency"] == "USD"
     ontology_keys = {fact["ontology_key"] for fact in facts}
     assert "perf.annual_return" not in ontology_keys
     assert "perf.annual_volatility" not in ontology_keys
@@ -682,8 +686,7 @@ def test_mixed_return_basis_is_refused(tmp_path: Path, capsys: pytest.CaptureFix
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
     err = capsys.readouterr().err
-    assert "return_basis" in err
-    assert "gross" in err and "net" in err
+    assert "inconsistent or missing return_basis (found: ['gross', 'net'])" in err
     assert not (out_dir / "facts.json").exists()
 
 
