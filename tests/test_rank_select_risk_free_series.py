@@ -208,6 +208,51 @@ def _pipeline_rank_pick_for_in_sample_rf(rf_in_sample: pd.Series) -> tuple[list[
     return list(res["selected_funds"]), res["score_frame"]
 
 
+def test_blended_rank_honors_rf_series_on_primed_bundle() -> None:
+    """Blended scores must pass risk_free_override through bundle.ensure_metric."""
+    df, rf_w1, rf_w1_inv, *_ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    rs.clear_window_metric_cache()
+    window_key = rs.make_window_key("2020-01", "2020-03", window_one.columns, cfg)
+    rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    bundle = rs.get_window_metric_bundle(window_key)
+    assert bundle is not None
+
+    selected_rf = rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="blended",
+        blended_weights={"Sharpe": 1.0},
+        bundle=bundle,
+        window_key=window_key,
+        risk_free=rf_w1,
+    )
+    selected_inv = rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="blended",
+        blended_weights={"Sharpe": 1.0},
+        bundle=bundle,
+        window_key=window_key,
+        risk_free=rf_w1_inv,
+    )
+    assert selected_rf == _sharpe_top_n(window_one, rf_w1, cfg)
+    assert selected_inv == _sharpe_top_n(window_one, rf_w1_inv, cfg)
+    assert selected_rf != selected_inv
+
+
 def test_pipeline_picks_match_score_table_sharpe() -> None:
     df, rf_w1, rf_w1_inv, *_ = _bundled_fixture()
     cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)

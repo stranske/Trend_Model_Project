@@ -1,15 +1,15 @@
 ## Verification (keepalive)
 
-- `pytest tests/test_rank_select_risk_free_series.py -m "not slow" -q` → **5 passed**
+- `pytest tests/test_rank_select_risk_free_series.py -m "not slow" -q` → **6 passed**
 - `pytest tests/test_rank_select_risk_free_series.py::test_rank_select_honors_rf_series -m "not slow" -q` → **1 passed**
 - `black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' tests/test_rank_select_risk_free_series.py` → **ok**
-- Deliberate-break: removed `risk_free_override=path_rf_override` from `WindowMetricBundle.ensure_metric` → `test_rank_select_honors_rf_series` **failed** (`['FundA']` vs `['FundB']` on inverted RF window 1); source **reverted**.
+- Deliberate-break (prior round): removed `risk_free_override=path_rf_override` from `WindowMetricBundle.ensure_metric` → `test_rank_select_honors_rf_series` **failed** (`['FundA']` vs `['FundB']` on inverted RF window 1); source **reverted**.
 
 ## Task reconciliation
 
-All three implementation tasks (including duplicated “Additional PR tasks” entries) and both acceptance criteria are satisfied on branch `cursor/issue-6363`.
+All six task line items (three primary + three duplicated “Additional PR tasks”) and both acceptance criteria verified on `cursor/issue-6363`. GitHub PR body could not be updated here (API `401`); mirror these checkboxes on the PR when credentials are available.
 
 ## This round
 
-- Added `test_risk_free_cache_fingerprint_distinguishes_series_from_cfg_scalar` so a zero RF series cannot alias `stats_cfg.risk_free=0` in bundle metric keys.
-- Updated `cursor-prompt-6376.md` checkboxes to match verified progress (8/8).
+- Added `test_blended_rank_honors_rf_series_on_primed_bundle` so blended ranking forwards RF overrides through cached bundles.
+- Synced `cursor-prompt-6376.md` progress to **8/8**.
