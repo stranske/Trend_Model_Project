@@ -86,7 +86,7 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
     csv_path = tmp_path / "returns.csv"
     returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
 
-    # 1. Exact documented constraints snippet from docs/UserGuide.md (Section 17)
+    # 1. Exact documented constraints snippet from docs/UserGuide.md (portfolio constraints)
     documented_constraints = {
         "long_only": True,
         "max_weight": 0.25,

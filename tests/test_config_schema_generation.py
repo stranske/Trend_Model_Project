@@ -86,6 +86,26 @@ def test_checked_in_schemas_match_generator() -> None:
     )
 
 
+def test_portfolio_constraints_groups_is_string_mapping_in_schema() -> None:
+    """Issue #6365: groups must be mapping(str,str) under portfolio.constraints."""
+    schema = generate_schema()
+    groups = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]["groups"]
+    group_types = groups["type"] if isinstance(groups["type"], list) else [groups["type"]]
+    assert "object" in group_types
+    assert groups["additionalProperties"] == {"type": "string"}
+
+    payload = {
+        "portfolio": {
+            "cost_model": _COST_MODEL,
+            "constraints": {
+                "group_caps": {"Alpha": 0.6},
+                "groups": {"FundA": "Alpha", "FundB": "Alpha"},
+            },
+        }
+    }
+    assert validate_config_data(payload, schema) == []
+
+
 def test_schema_matches_volatility_window_runtime_bounds() -> None:
     schema = generate_schema()
     window_schema = schema["properties"]["vol_adjust"]["properties"]["window"]
