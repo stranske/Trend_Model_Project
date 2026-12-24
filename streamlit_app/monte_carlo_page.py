@@ -27,7 +27,11 @@ from trend_analysis.monte_carlo.registry import (
     list_scenarios,
     load_scenario,
 )
-from trend.mc.commands import validate_effective_mc_scenario, validate_mc_risk_free_history
+from trend.mc.commands import (
+    runner_generates_cash_column,
+    validate_effective_mc_scenario,
+    validate_mc_risk_free_history,
+)
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
 from trend_analysis.viz.adapters import (
@@ -213,15 +217,31 @@ def _config_section(config: Any, section: str) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _clone_config_with_risk_free(base_config: Any, risk_free_column: str) -> Any:
+def _clone_config_with_risk_free(
+    base_config: Any,
+    risk_free_column: str,
+    *,
+    preset_metrics: Mapping[str, Any] | None = None,
+) -> Any:
     updated_data = dict(_config_section(base_config, "data"))
     updated_data["risk_free_column"] = risk_free_column
     updated_data["allow_risk_free_fallback"] = False
+    updates: dict[str, Any] = {"data": updated_data}
+    if (
+        risk_free_column == "CASH"
+        and isinstance(preset_metrics, Mapping)
+        and bool(preset_metrics.get("rf_override_enabled", False))
+    ):
+        updated_metrics = dict(_config_section(base_config, "metrics"))
+        updated_metrics["rf_override_enabled"] = True
+        if preset_metrics.get("rf_rate_annual") is not None:
+            updated_metrics["rf_rate_annual"] = preset_metrics["rf_rate_annual"]
+        updates["metrics"] = updated_metrics
     if hasattr(base_config, "model_copy"):
-        return base_config.model_copy(update={"data": updated_data})
+        return base_config.model_copy(update=updates)
     if isinstance(base_config, Mapping):
         updated = dict(base_config)
-        updated["data"] = updated_data
+        updated.update(updates)
         return updated
     return base_config
 
@@ -234,24 +254,30 @@ def _reconcile_session_risk_free(
     raw = getattr(scenario, "raw", None)
     raw_data = raw.get("data") if isinstance(raw, Mapping) else None
     preset_data = raw_data if isinstance(raw_data, Mapping) else {}
+    raw_metrics = raw.get("metrics") if isinstance(raw, Mapping) else None
+    preset_metrics = raw_metrics if isinstance(raw_metrics, Mapping) else {}
     preset_rf = str(preset_data.get("risk_free_column") or "").strip() or None
     preset_allow_fallback = preset_data.get("allow_risk_free_fallback") is True
 
     effective_kwargs = dict(runner_kwargs)
     base_config = effective_kwargs.get("base_config")
     price_history = effective_kwargs.get("price_history")
+    history_df = price_history if isinstance(price_history, pd.DataFrame) else None
     history_columns = (
-        tuple(str(col) for col in price_history.columns)
-        if isinstance(price_history, pd.DataFrame)
-        else ()
+        tuple(str(col) for col in history_df.columns) if history_df is not None else ()
     )
 
     if base_config is None:
         winner = "preset" if preset_rf else ("fallback" if preset_allow_fallback else "none")
+        generates_cash = preset_rf == "CASH" and runner_generates_cash_column(
+            preset_metrics,
+            history_df,
+        )
         missing = bool(
             preset_rf
-            and isinstance(price_history, pd.DataFrame)
-            and preset_rf not in price_history.columns
+            and history_df is not None
+            and preset_rf not in history_df.columns
+            and not generates_cash
         )
         return effective_kwargs, RiskFreeReconciliation(
             effective_column=preset_rf,
@@ -281,7 +307,11 @@ def _reconcile_session_risk_free(
         effective_column = preset_rf
         winner = "preset"
         overrode_preset = False
-        effective_kwargs["base_config"] = _clone_config_with_risk_free(base_config, preset_rf)
+        effective_kwargs["base_config"] = _clone_config_with_risk_free(
+            base_config,
+            preset_rf,
+            preset_metrics=preset_metrics,
+        )
     elif session_allow_fallback or preset_allow_fallback:
         effective_column = None
         winner = "fallback"
@@ -291,10 +321,16 @@ def _reconcile_session_risk_free(
         winner = "none"
         overrode_preset = False
 
+    effective_metrics = _config_section(effective_kwargs.get("base_config"), "metrics")
+    generates_cash = effective_column == "CASH" and runner_generates_cash_column(
+        effective_metrics,
+        history_df,
+    )
     missing = bool(
         effective_column
-        and isinstance(price_history, pd.DataFrame)
-        and effective_column not in price_history.columns
+        and history_df is not None
+        and effective_column not in history_df.columns
+        and not generates_cash
     )
     return effective_kwargs, RiskFreeReconciliation(
         effective_column=effective_column,

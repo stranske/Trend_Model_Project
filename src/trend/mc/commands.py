@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import numbers
 import sys
 from datetime import datetime, timezone
@@ -441,11 +442,32 @@ def _config_for_mc_preflight(config: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in dict(config).items() if value is not None}
 
 
+def runner_generates_cash_column(
+    metrics_cfg: Mapping[str, Any] | None,
+    price_history: pd.DataFrame | None,
+) -> bool:
+    """Return True when ``MonteCarloRunner._apply_cash_handling`` will inject ``CASH``."""
+    if not isinstance(price_history, pd.DataFrame) or price_history.empty:
+        return False
+    if any(str(col).upper() == "CASH" for col in price_history.columns):
+        return False
+    metrics_map = metrics_cfg if isinstance(metrics_cfg, Mapping) else {}
+    if not bool(metrics_map.get("rf_override_enabled", False)):
+        return False
+    raw_rate = metrics_map.get("rf_rate_annual", 0.0)
+    try:
+        rate = float(raw_rate or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(rate) and rate > -1.0
+
+
 def _validate_risk_free_against_history(
     config: Mapping[str, Any],
     price_history: pd.DataFrame,
     *,
     prefix: str = "data.risk_free_column",
+    generates_cash: bool = False,
 ) -> list[str]:
     """Mirror ``stages.selection._resolve_risk_free_column`` checks against history."""
     data_cfg = config.get("data")
@@ -472,15 +494,16 @@ def _validate_risk_free_against_history(
     if configured_rf:
         if configured_rf == date_col:
             return [f"{prefix}: Risk-free column cannot reuse the date column"]
-        if configured_rf not in price_history.columns:
-            available = ", ".join(str(col) for col in price_history.columns)
-            return [
-                f"{prefix}: Configured risk-free column '{configured_rf}' "
-                f"was not found in the dataset (available columns: {available})"
-            ]
-        numeric_cols = price_history.select_dtypes("number").columns
-        if configured_rf not in numeric_cols:
-            return [f"{prefix}: Configured risk-free column '{configured_rf}' must be numeric"]
+        if not (configured_rf == "CASH" and generates_cash):
+            if configured_rf not in price_history.columns:
+                available = ", ".join(str(col) for col in price_history.columns)
+                return [
+                    f"{prefix}: Configured risk-free column '{configured_rf}' "
+                    f"was not found in the dataset (available columns: {available})"
+                ]
+            numeric_cols = price_history.select_dtypes("number").columns
+            if configured_rf not in numeric_cols:
+                return [f"{prefix}: Configured risk-free column '{configured_rf}' must be numeric"]
         if configured_rf in idx_set:
             return [
                 f"{prefix}: Risk-free column '{configured_rf}' cannot also be "
@@ -500,7 +523,16 @@ def _validate_risk_free_for_runner(
     runner: MonteCarloRunner,
     price_history: pd.DataFrame,
 ) -> list[str]:
-    errors = _validate_risk_free_against_history(runner.base_config, price_history)
+    base_metrics = runner.base_config.get("metrics")
+    generates_cash = runner_generates_cash_column(
+        base_metrics if isinstance(base_metrics, Mapping) else None,
+        price_history,
+    )
+    errors = _validate_risk_free_against_history(
+        runner.base_config,
+        price_history,
+        generates_cash=generates_cash,
+    )
     base_data = runner.base_config.get("data")
     base_rf_col = (
         str(base_data.get("risk_free_column") or "").strip() or None
@@ -532,6 +564,7 @@ def _validate_risk_free_for_runner(
                     applied,
                     price_history,
                     prefix=f"strategy_set.curated[{strategy.name}].data.risk_free_column",
+                    generates_cash=generates_cash,
                 )
             )
     return errors

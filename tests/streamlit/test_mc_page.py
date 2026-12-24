@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import importlib
 import sys
 import zipfile
@@ -689,6 +690,7 @@ def test_tbill_original_rf_control_validates_and_yields_finite_cagr(
     [
         (None, "RF", "preset"),
         ("MissingRF", "MissingRF", "session"),
+        ("CASH", "CASH", "session"),
     ],
 )
 def test_tbill_missing_effective_rf_blocks_run_before_simulation(
@@ -726,6 +728,90 @@ def test_tbill_missing_effective_rf_blocks_run_before_simulation(
     assert stub.session_state.get(page.MC_RESULTS_KEY) is None
     assert "Simulation completed." not in stub.success_messages
     assert any(expected_missing in msg for msg in stub.error_messages)
+
+
+def test_tbill_cash_override_allows_runner_generated_cash_column(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    _cap_paths_to_one(page, monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    state = _demo_session_state(rename_rf_to="TBill", selected_risk_free="CASH")
+    state["model_state"]["rf_override_enabled"] = True
+    state["model_state"]["rf_rate_annual"] = 0.03
+    stub.session_state.update(state)
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == "session"
+    assert resolution["effective_column"] == "CASH"
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+
+    results = stub.session_state[page.MC_RESULTS_KEY]
+    assert results is not None
+    assert results.errors == []
+    assert not results.results_frame.empty
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    assert stub.error_messages == []
+    assert stub.success_messages[-1] == "Simulation completed."
+
+
+def test_tbill_preset_cash_override_reconciles_and_allows_generated_cash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, stub = _load_page(monkeypatch)
+    base_scenario = page.load_scenario("hf_equity_ls_10y")
+    cash_raw = copy.deepcopy(base_scenario.raw)
+    cash_raw["data"] = {"risk_free_column": "CASH", "allow_risk_free_fallback": False}
+    cash_raw["metrics"] = {"rf_override_enabled": True, "rf_rate_annual": 0.03}
+    cash_scenario = copy.copy(base_scenario)
+    cash_scenario.raw = cash_raw
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name=cash_scenario.name,
+                path=Path("config/scenarios/monte_carlo/hf_equity_ls_10y.yml"),
+                description="Cash override preset",
+                tags=("equity",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: cash_scenario)
+
+    stub.session_state.update(_demo_session_state(rename_rf_to="TBill", selected_risk_free=None))
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == "preset"
+    assert resolution["effective_column"] == "CASH"
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+    assert stub.error_messages == []
+    assert "Validation completed successfully." in stub.success_messages
 
 
 def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
