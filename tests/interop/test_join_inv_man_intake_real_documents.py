@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from trend_analysis.io.fact_set_metrics import main
 from trend_analysis.io.fact_set_returns import (
     load_fact_set_returns_with_frequency,
     periods_per_year,
@@ -121,11 +122,79 @@ def test_real_document_facts_match_pins() -> None:
     assert seen_sources == set(sources)
 
 
+def _trailing_one_year_annual_fact(out_dir: Path) -> dict:
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    annual_facts = [
+        fact
+        for fact in facts
+        if fact["ontology_key"] == "perf.annual_return"
+        and fact["entity_ref"] == ENTITY
+        and fact["window_end"] == "2026-04-30"
+    ]
+    assert len(annual_facts) == 1
+    return annual_facts[0]
+
+
+def _assert_trailing_one_year_report_match(fact: dict) -> None:
+    assert fact["window_start"] == "2025-05-01"
+    assert fact["return_basis"] == "net"
+    assert fact["currency"] == "USD"
+    assert fact["value"] == pytest.approx(0.3103, abs=0.00005)
+
+
+def test_trailing_one_year_matches_the_reports_stated_figure(tmp_path: Path) -> None:
+    out_dir = tmp_path / "metrics"
+    assert main([str(FACTS), "--out", str(out_dir)]) == 0
+    _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir))
+
+
+def test_trailing_one_year_deliberate_break_and_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Acceptance deliberate-break: strip return_basis or revert window_start, then restore."""
+    import trend_analysis.io.fact_set_metrics as fsm
+
+    real_main = fsm.main
+    real_window_start_for = fsm.window_start_for
+
+    def main_without_return_basis(argv: list[str]) -> int:
+        code = real_main(argv)
+        if code != 0:
+            return code
+        out_index = argv.index("--out")
+        facts_path = Path(argv[out_index + 1]) / "facts.json"
+        payload = json.loads(facts_path.read_text(encoding="utf-8"))
+        for fact in payload["facts"]:
+            fact.pop("return_basis", None)
+        facts_path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+        return 0
+
+    out_dir = tmp_path / "metrics-no-basis"
+    monkeypatch.setattr(fsm, "main", main_without_return_basis)
+    assert fsm.main([str(FACTS), "--out", str(out_dir)]) == 0
+    with pytest.raises(KeyError, match="return_basis"):
+        _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir))
+
+    out_dir_bad_start = tmp_path / "metrics-bad-start"
+    monkeypatch.setattr(fsm, "main", real_main)
+    monkeypatch.setattr(
+        fsm, "window_start_for", lambda first_period_end, _frequency: first_period_end
+    )
+    assert real_main([str(FACTS), "--out", str(out_dir_bad_start)]) == 0
+    with pytest.raises(AssertionError, match="2025-05-01"):
+        _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir_bad_start))
+
+    monkeypatch.setattr(fsm, "window_start_for", real_window_start_for)
+    out_dir_restored = tmp_path / "metrics-restored"
+    assert real_main([str(FACTS), "--out", str(out_dir_restored)]) == 0
+    _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir_restored))
+
+
 def test_joins_declare_r1_and_r1r() -> None:
     payload = json.loads(JOINS.read_text(encoding="utf-8"))
     joins = payload.get("joins")
     assert isinstance(joins, list)
-    assert [entry["id"] for entry in joins] == ["R1", "R1R"]
+    assert [entry["id"] for entry in joins] == ["R1", "R1R", "R2R"]
 
     r1r = joins[1]
     assert r1r["stage"] == "real_documents"
@@ -133,4 +202,12 @@ def test_joins_declare_r1_and_r1r() -> None:
     assert r1r["test"] == (
         "tests/interop/test_join_inv_man_intake_real_documents.py::"
         "test_real_documents_give_published_c_fund_returns_and_metrics"
+    )
+
+    r2r = joins[2]
+    assert r2r["stage"] == "real_documents"
+    assert r2r["upstream"] == "stranske/Inv-Man-Intake"
+    assert r2r["test"] == (
+        "tests/interop/test_join_inv_man_intake_real_documents.py::"
+        "test_trailing_one_year_matches_the_reports_stated_figure"
     )
