@@ -755,6 +755,7 @@ def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPat
     severe_product = float((1.0 + severe_first).prod())
     assert mild.metrics["terminal_wealth"] == pytest.approx(mild_product)
     assert severe.metrics["terminal_wealth"] == pytest.approx(severe_product)
+    assert mild.metrics["time_underwater"] == 0
     assert severe.metrics["time_underwater"] > 0
     for evaluation in (mild, severe):
         assert evaluation.nav_series is not None
