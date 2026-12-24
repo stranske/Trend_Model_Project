@@ -597,7 +597,6 @@ def test_tbill_selected_risk_free_reconciles_with_preset_and_runs_real_runner(
     from trend_analysis.perf.rolling_cache import get_cache
 
     page, stub = _load_page(monkeypatch)
-    _cap_paths_to_one(page, monkeypatch)
     monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
     monkeypatch.chdir(tmp_path)
 
@@ -638,8 +637,10 @@ def test_tbill_selected_risk_free_reconciles_with_preset_and_runs_real_runner(
     assert results is not None
     # Guard against validation succeeding followed by a missing-RF path error.
     assert results.errors == []
-    assert not results.results_frame.empty
-    assert np.isfinite(results.results_frame["cagr"]).all()
+    frame = results.results_frame
+    assert frame["path_id"].nunique() == 100
+    assert frame["metric_source"].eq("scenario_cost_net").all()
+    assert np.isfinite(frame["cagr"]).all()
     assert stub.success_messages[-1] == "Simulation completed."
     assert stub.error_messages == []
     assert observed_rf_configs and set(observed_rf_configs) == {"TBill"}
