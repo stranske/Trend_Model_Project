@@ -652,6 +652,16 @@ def test_explicit_bounds_normalize_timezone_aware_timestamps() -> None:
     ]
 
 
+def test_effective_min_calibration_observations_defaults_on_monthly_demo() -> None:
+    """Default implicit-fold floor is 36 month-ends on the demo index (monthly)."""
+    history = load_price_history(Path("demo/demo_returns.csv"))
+    generator = FoldGenerator.from_config({"enabled": True, "mode": "rolling"})
+    assert generator is not None
+
+    effective_min = generator.effective_min_calibration_observations(history.index)
+    assert effective_min >= 36
+
+
 def test_first_implicit_fold_has_enough_calibration_history() -> None:
     history = load_price_history(Path("demo/demo_returns.csv"))
     index = history.index
