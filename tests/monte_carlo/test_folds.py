@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -670,3 +671,29 @@ def test_first_implicit_fold_has_enough_calibration_history() -> None:
             index,
         )
         assert obs >= 36, f"fold 1 has {obs} calibration observations for {cfg!r}"
+
+
+def test_runner_warns_when_explicit_fold_calibration_below_minimum(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    demo_path = Path("demo/demo_returns.csv")
+    history = load_price_history(demo_path)
+    early_start = str(history.index[2].date())
+    runner = _runner_for_folds(
+        demo_path,
+        {
+            "enabled": True,
+            "mode": "explicit",
+            "fold_starts": [early_start],
+        },
+    )
+
+    caplog.set_level(logging.WARNING, logger="trend_analysis.monte_carlo")
+
+    folds = runner._resolve_folds(history)
+
+    assert len(folds) == 1
+    assert any(
+        "calibration observations" in record.message and "minimum" in record.message
+        for record in caplog.records
+    )
