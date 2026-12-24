@@ -24,7 +24,7 @@ metrics:
 signals:
     kind: tsmom
     window: 42           # ≈2 months of trading days
-    min_periods: 30      # Require at least ~1.5 months of history
+    min_periods: 2       # Monthly periods: ~1.5 months of history, rounded up
     lag: 1
     vol_adjust: true
     vol_target: 0.15

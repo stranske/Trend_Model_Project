@@ -49,7 +49,7 @@ def test_trend_spec_preset_as_signal_config_includes_optional_fields() -> None:
         "lag": 1,
         "vol_adjust": True,
         "zscore": True,
-        "min_periods": 90,
+        "min_periods": 5,
         "vol_target": 0.08,
     }
 
