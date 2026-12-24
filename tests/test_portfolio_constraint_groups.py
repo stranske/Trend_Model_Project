@@ -1,0 +1,383 @@
+"""Tests for portfolio.constraints.groups schema, validation, and fail-closed enforcement."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+import yaml
+
+from trend import cli as trend_cli
+from trend_analysis import pipeline as pipeline_mod
+from trend_analysis.api import run_simulation
+from trend_analysis.config import load, validate_config
+from trend_analysis.config.schema_generator import generate_schema
+from trend_analysis.config.schema_validation import load_schema, validate_config_data
+from trend_analysis.diagnostics import PipelineReasonCode
+
+
+def _write_returns_csv(path: Path, columns: list[str], *, include_rf: bool = True) -> pd.DataFrame:
+    dates = pd.date_range("2020-01-31", periods=12, freq="ME")
+    data: dict[str, Any] = {"Date": dates}
+    for idx, col in enumerate(columns):
+        # Deterministic, non-constant monthly returns per fund
+        base = 0.01 + 0.002 * idx
+        data[col] = [base + ((m % 3) - 1) * 0.004 for m in range(len(dates))]
+    if include_rf:
+        data["RF"] = [0.001] * len(dates)
+    frame = pd.DataFrame(data)
+    frame.to_csv(path, index=False)
+    return frame
+
+
+def _documented_config_payload(
+    csv_path: Path,
+    *,
+    constraints: dict[str, Any],
+    custom_weights: dict[str, float] | None = None,
+    selection_mode: str = "all",
+    manual_list: list[str] | None = None,
+    risk_free_column: str | None = "RF",
+    allow_risk_free_fallback: bool = False,
+) -> dict[str, Any]:
+    portfolio: dict[str, Any] = {
+        "selection_mode": selection_mode,
+        "weighting": {"name": "equal", "params": {}},
+        "rebalance_calendar": "NYSE",
+        "cost_model": {"per_trade_bps": 0, "half_spread_bps": 0},
+        "max_turnover": 1.0,
+        "constraints": constraints,
+    }
+    if custom_weights is not None:
+        portfolio["custom_weights"] = custom_weights
+    if manual_list is not None:
+        portfolio["manual_list"] = manual_list
+    return {
+        "version": "1",
+        "data": {
+            "csv_path": str(csv_path),
+            "date_column": "Date",
+            "frequency": "M",
+            "risk_free_column": risk_free_column,
+            "allow_risk_free_fallback": allow_risk_free_fallback,
+        },
+        "preprocessing": {},
+        "vol_adjust": {"enabled": False, "target_vol": 0.10},
+        "sample_split": {
+            "method": "date",
+            "in_start": "2020-01",
+            "in_end": "2020-06",
+            "out_start": "2020-07",
+            "out_end": "2020-12",
+        },
+        "portfolio": portfolio,
+        "metrics": {"registry": ["annual_return", "volatility", "sharpe_ratio"]},
+        "export": {},
+        "run": {"seed": 42},
+    }
+
+
+def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
+    """Documented example loads cleanly, caps are enforced, and missing mappings fail pre-run."""
+    csv_path = tmp_path / "returns.csv"
+    returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+
+    # 1. Exact documented constraints snippet from docs/UserGuide.md (Section 17)
+    documented_constraints = {
+        "long_only": True,
+        "max_weight": 0.25,
+        "group_caps": {"Trend": 0.55, "Macro": 0.60},
+        "groups": {
+            "FundA": "Trend",
+            "FundB": "Trend",
+            "FundC": "Macro",
+            "FundD": "Macro",
+        },
+        "cash_weight": 0.10,
+    }
+    doc_payload = _documented_config_payload(csv_path, constraints=documented_constraints)
+    doc_validation = validate_config(doc_payload, base_path=tmp_path)
+    assert doc_validation.valid, [issue.model_dump() for issue in doc_validation.errors]
+
+    doc_cfg_path = tmp_path / "documented.yml"
+    doc_cfg_path.write_text(yaml.safe_dump(doc_payload, sort_keys=False), encoding="utf-8")
+    loaded_doc = load(doc_cfg_path)
+    assert loaded_doc.portfolio["constraints"]["groups"] == documented_constraints["groups"]
+    assert loaded_doc.portfolio["constraints"]["group_caps"] == documented_constraints["group_caps"]
+
+    # 2. Arbitrary asset identifiers (mapping(str, str)) are accepted by schema & validation
+    alt_csv = tmp_path / "alt_returns.csv"
+    _write_returns_csv(alt_csv, ["Mgr_01", "Mgr_02", "Mgr_03", "Mgr_04"])
+    alt_payload = _documented_config_payload(
+        alt_csv,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.50,
+            "group_caps": {"Equity": 0.55, "Rates": 0.60},
+            "groups": {
+                "Mgr_01": "Equity",
+                "Mgr_02": "Equity",
+                "Mgr_03": "Rates",
+                "Mgr_04": "Rates",
+            },
+        },
+    )
+    alt_validation = validate_config(alt_payload, base_path=tmp_path)
+    assert alt_validation.valid, [issue.model_dump() for issue in alt_validation.errors]
+
+    # 3. Binding group cap is enforced during simulation (Trend starts at 80%, capped to 55%)
+    binding_payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.50,
+            "group_caps": {"Trend": 0.55, "Macro": 0.60},
+            "groups": {
+                "FundA": "Trend",
+                "FundB": "Trend",
+                "FundC": "Macro",
+                "FundD": "Macro",
+            },
+        },
+        custom_weights={"FundA": 40.0, "FundB": 40.0, "FundC": 10.0, "FundD": 10.0},
+    )
+    binding_cfg_path = tmp_path / "binding.yml"
+    binding_cfg_path.write_text(yaml.safe_dump(binding_payload, sort_keys=False), encoding="utf-8")
+    binding_cfg = load(binding_cfg_path)
+
+    sim_result = run_simulation(binding_cfg, returns_df)
+    assert sim_result.diagnostic is None
+    assert sim_result.details
+    weights = sim_result.details["fund_weights"]
+    trend_weight = weights["FundA"] + weights["FundB"]
+    macro_weight = weights["FundC"] + weights["FundD"]
+    assert trend_weight == pytest.approx(0.55, abs=1e-6)
+    assert macro_weight == pytest.approx(0.45, abs=1e-6)
+    assert trend_weight <= 0.55 + 1e-6
+    assert macro_weight <= 0.60 + 1e-6
+
+    # 4. Reject missing mappings BEFORE run (validate_config + load)
+    missing_groups_payload = copy.deepcopy(binding_payload)
+    missing_groups_payload["portfolio"]["constraints"].pop("groups")
+    res_no_groups = validate_config(missing_groups_payload, base_path=tmp_path)
+    assert not res_no_groups.valid
+    assert any(issue.path == "portfolio.constraints.groups" for issue in res_no_groups.errors)
+    missing_cfg_path = tmp_path / "missing_groups.yml"
+    missing_cfg_path.write_text(
+        yaml.safe_dump(missing_groups_payload, sort_keys=False), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="portfolio.constraints.groups"):
+        load(missing_cfg_path)
+
+    # Partial groups mapping (missing universe asset FundD)
+    partial_groups_payload = copy.deepcopy(binding_payload)
+    partial_groups_payload["portfolio"]["constraints"]["groups"].pop("FundD")
+    res_partial = validate_config(partial_groups_payload, base_path=tmp_path)
+    assert not res_partial.valid
+    assert any(
+        issue.path == "portfolio.constraints.groups" and "FundD" in issue.message
+        for issue in res_partial.errors
+    )
+
+    # Capped group absent from groups values
+    unknown_cap_group_payload = copy.deepcopy(binding_payload)
+    unknown_cap_group_payload["portfolio"]["constraints"]["group_caps"]["Credit"] = 0.20
+    res_unknown_group = validate_config(unknown_cap_group_payload, base_path=tmp_path)
+    assert not res_unknown_group.valid
+    assert any(
+        issue.path == "portfolio.constraints.group_caps.Credit"
+        for issue in res_unknown_group.errors
+    )
+
+    # Mapped asset absent from universe
+    unknown_asset_payload = copy.deepcopy(binding_payload)
+    unknown_asset_payload["portfolio"]["constraints"]["groups"]["GhostFund"] = "Macro"
+    res_unknown_asset = validate_config(unknown_asset_payload, base_path=tmp_path)
+    assert not res_unknown_asset.valid
+    assert any(
+        issue.path == "portfolio.constraints.groups.GhostFund" for issue in res_unknown_asset.errors
+    )
+
+
+def test_schema_declares_groups_as_string_mapping() -> None:
+    generated = generate_schema()
+    checked_in = load_schema()
+    for schema in (generated, checked_in):
+        groups_node = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"][
+            "groups"
+        ]
+        assert groups_node["additionalProperties"] == {"type": "string"}
+        assert "object" in (
+            groups_node["type"] if isinstance(groups_node["type"], list) else [groups_node["type"]]
+        )
+
+    valid_payload = {
+        "portfolio": {
+            "cost_model": {"per_trade_bps": 0, "half_spread_bps": 0},
+            "constraints": {
+                "group_caps": {"Alpha": 0.6, "Beta": 0.6},
+                "groups": {"CustomAsset1": "Alpha", "CustomAsset2": "Beta"},
+            },
+        }
+    }
+    assert validate_config_data(valid_payload, checked_in) == []
+
+    invalid_value_payload = {
+        "portfolio": {
+            "cost_model": {"per_trade_bps": 0, "half_spread_bps": 0},
+            "constraints": {
+                "groups": {"CustomAsset1": 123},
+            },
+        }
+    }
+    errors = validate_config_data(invalid_value_payload, checked_in)
+    assert errors
+    assert any("groups" in err for err in errors)
+
+
+def test_pipeline_fails_closed_when_group_caps_cannot_be_applied(tmp_path: Path) -> None:
+    csv_path = tmp_path / "returns.csv"
+    returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+    common_kwargs: dict[str, Any] = {
+        "target_vol": None,
+        "monthly_cost": 0.0,
+        "risk_free_column": "RF",
+        "allow_risk_free_fallback": False,
+        "custom_weights": {"FundA": 40.0, "FundB": 40.0, "FundC": 10.0, "FundD": 10.0},
+    }
+
+    # Case 1: missing groups mapping entirely
+    res_no_groups = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={"group_caps": {"Trend": 0.55, "Macro": 0.60}},
+        **common_kwargs,
+    )
+    assert res_no_groups.value is None
+    assert res_no_groups.diagnostic is not None
+    assert res_no_groups.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+
+    # Case 2: missing asset in groups mapping
+    res_missing_asset = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={
+            "group_caps": {"Trend": 0.55, "Macro": 0.60},
+            "groups": {"FundA": "Trend", "FundB": "Trend", "FundC": "Macro"},
+        },
+        **common_kwargs,
+    )
+    assert res_missing_asset.value is None
+    assert res_missing_asset.diagnostic is not None
+    assert res_missing_asset.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+
+    # Case 3: infeasible group caps (caps sum to 0.60 < 1.0)
+    res_infeasible = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={
+            "group_caps": {"Trend": 0.30, "Macro": 0.30},
+            "groups": {
+                "FundA": "Trend",
+                "FundB": "Trend",
+                "FundC": "Macro",
+                "FundD": "Macro",
+            },
+        },
+        **common_kwargs,
+    )
+    assert res_infeasible.value is None
+    assert res_infeasible.diagnostic is not None
+    assert res_infeasible.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+
+
+def test_cli_fails_closed_for_missing_mapping_and_infeasible_group_caps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+
+    # Missing groups rejected before run
+    missing_payload = _documented_config_payload(
+        csv_path,
+        constraints={"long_only": True, "group_caps": {"Trend": 0.55, "Macro": 0.60}},
+    )
+    missing_cfg = tmp_path / "cli_missing.yml"
+    missing_cfg.write_text(yaml.safe_dump(missing_payload, sort_keys=False), encoding="utf-8")
+    rc_missing = trend_cli.main(["run", "--config", str(missing_cfg), "--no-structured-log"])
+    assert rc_missing != 0
+    err_missing = capsys.readouterr().err
+    assert "portfolio.constraints.groups" in err_missing
+
+    # Runtime-infeasible group caps (sum < 1.0) exit non-zero instead of silent fallback
+    infeasible_payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "group_caps": {"Trend": 0.30, "Macro": 0.30},
+            "groups": {
+                "FundA": "Trend",
+                "FundB": "Trend",
+                "FundC": "Macro",
+                "FundD": "Macro",
+            },
+        },
+    )
+    infeasible_cfg = tmp_path / "cli_infeasible.yml"
+    infeasible_cfg.write_text(yaml.safe_dump(infeasible_payload, sort_keys=False), encoding="utf-8")
+    rc_infeasible = trend_cli.main(["run", "--config", str(infeasible_cfg), "--no-structured-log"])
+    assert rc_infeasible != 0
+    err_infeasible = capsys.readouterr().err
+    assert "Group cap constraints could not be applied" in err_infeasible
+
+
+def test_validation_respects_manual_selection_and_rf_fallback(tmp_path: Path) -> None:
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"], include_rf=True)
+
+    # Manual selection only requires assets in manual_list to be mapped
+    manual_payload = _documented_config_payload(
+        csv_path,
+        selection_mode="manual",
+        manual_list=["FundA", "FundC"],
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60, "Macro": 0.60},
+            "groups": {"FundA": "Trend", "FundC": "Macro"},
+        },
+    )
+    res_manual = validate_config(manual_payload, base_path=tmp_path)
+    assert res_manual.valid, [issue.model_dump() for issue in res_manual.errors]
+
+    # Heuristic RF fallback with RF column present should not require RF in groups
+    rf_fallback_payload = _documented_config_payload(
+        csv_path,
+        risk_free_column=None,
+        allow_risk_free_fallback=True,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.50,
+            "group_caps": {"Trend": 0.55, "Macro": 0.60},
+            "groups": {
+                "FundA": "Trend",
+                "FundB": "Trend",
+                "FundC": "Macro",
+                "FundD": "Macro",
+            },
+        },
+    )
+    res_rf = validate_config(rf_fallback_payload, base_path=tmp_path)
+    assert res_rf.valid, [issue.model_dump() for issue in res_rf.errors]

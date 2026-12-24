@@ -1065,6 +1065,7 @@ def load_config(cfg: Mapping[str, Any] | str | Path) -> ConfigProtocol:
                 validated = validate_trend_config(cfg_dict, base_path=proj_path())
             except Exception:
                 pass
+    _validate_group_constraints_on_load(cfg_dict, base_path=proj_path())
     return _config_from_validated(cfg_dict, validated)
 
 
@@ -1115,8 +1116,29 @@ def load(path: str | Path | None = None) -> ConfigProtocol:
                 validated = validate_trend_config(data, base_path=base_dir)
             except Exception:
                 validated = None
+    _validate_group_constraints_on_load(data, base_path=base_dir)
 
     return _config_from_validated(data, validated)
+
+
+def _validate_group_constraints_on_load(data: Mapping[str, Any], *, base_path: Path) -> None:
+    """Validate group_caps / groups consistency at config load time."""
+    portfolio = data.get("portfolio")
+    if not isinstance(portfolio, Mapping):
+        return
+    constraints = portfolio.get("constraints")
+    if not isinstance(constraints, Mapping):
+        return
+    if not constraints.get("group_caps") and not constraints.get("groups"):
+        return
+    try:
+        from trend_analysis.config.validation import collect_group_constraint_errors
+    except Exception:  # pragma: no cover - pydantic-free fallback
+        return
+    issues = collect_group_constraint_errors(data, base_path=base_path)
+    if issues:
+        first = issues[0]
+        raise ValueError(f"{first.path}: {first.message}")
 
 
 __all__ = [

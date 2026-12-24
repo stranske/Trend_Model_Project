@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from trend_analysis.diagnostics import PipelineReasonCode
+
 ErrorFactory = Callable[[str], Exception]
 
 
@@ -192,6 +194,15 @@ def run_analysis_command(
         structured_log=not args.no_structured_log,
         bundle=Path(args.bundle) if args.bundle else None,
     )
+    diagnostic = getattr(result, "diagnostic", None)
+    if (
+        diagnostic is not None
+        and getattr(diagnostic, "reason_code", None) == PipelineReasonCode.GROUP_CAPS_FAILED.value
+        and not getattr(result, "details", None)
+    ):
+        finish_structured_log(not args.no_structured_log, run_id, log_path, result)
+        finalize_coverage()
+        raise error(diagnostic.message)
     write_artifacts(
         cfg=cfg,
         result=result,
@@ -242,6 +253,14 @@ def run_report_command(
         structured_log=False,
         bundle=None,
     )
+    diagnostic = getattr(result, "diagnostic", None)
+    if (
+        diagnostic is not None
+        and getattr(diagnostic, "reason_code", None) == PipelineReasonCode.GROUP_CAPS_FAILED.value
+        and not getattr(result, "details", None)
+    ):
+        finalize_coverage()
+        raise error(diagnostic.message)
     print_summary(cfg, result)
     if export_dir is not None:
         write_report_files(export_dir, cfg, result, run_id=run_id)

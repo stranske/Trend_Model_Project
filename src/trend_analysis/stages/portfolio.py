@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from analysis.results import build_metadata
 
 from ..config_contract import normalise_weighting_name
-from ..diagnostics import PipelineResult, pipeline_success
+from ..diagnostics import PipelineReasonCode, PipelineResult, pipeline_failure, pipeline_success
 from ..metrics import (
     annual_return,
     information_ratio,
@@ -261,7 +261,7 @@ def _compute_weights_and_stats(
     stats_cfg: Any,
     weight_engine_params: Mapping[str, Any] | None,
     risk_free_override: float | pd.Series | None = None,
-) -> _ComputationStage:
+) -> _ComputationStage | PipelineResult:
     fund_cols = selection.fund_cols
 
     def _enforce_window_bounds(
@@ -456,11 +456,22 @@ def _compute_weights_and_stats(
     if max_active_val is not None and max_active_val <= 0:
         max_active_val = None
     raw_group_caps = constraints_cfg.get("group_caps")
-    group_caps_map = (
-        {str(k): float(v) for k, v in raw_group_caps.items()}
-        if isinstance(raw_group_caps, Mapping)
-        else None
-    )
+    group_caps_map: dict[str, float] | None = None
+    if isinstance(raw_group_caps, Mapping):
+        try:
+            group_caps_map = {str(k): float(v) for k, v in raw_group_caps.items()}
+        except (TypeError, ValueError) as exc:
+            logger.error("Group cap constraints could not be parsed: %s", exc, exc_info=True)
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group cap constraints could not be applied: {exc}",
+                context={
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "group_caps": dict(raw_group_caps),
+                    "selected_funds": list(fund_cols),
+                },
+            )
     raw_groups = constraints_cfg.get("groups")
     groups_map = (
         {str(k): str(v) for k, v in raw_groups.items()} if isinstance(raw_groups, Mapping) else None
@@ -555,6 +566,23 @@ def _compute_weights_and_stats(
             groups=groups_map,
         )
     except Exception as exc:  # pragma: no cover - defensive fallback
+        if group_caps_map:
+            logger.error(
+                "Group cap constraints could not be applied: %s",
+                exc,
+                exc_info=True,
+            )
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group cap constraints could not be applied: {exc}",
+                context={
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "group_caps": dict(group_caps_map),
+                    "groups": dict(groups_map) if groups_map is not None else None,
+                    "selected_funds": list(fund_cols),
+                },
+            )
         logger.warning("Risk controls failed; falling back to base weights: %s", exc, exc_info=True)
         weights_series = base_series.copy()
         asset_vol = realised_volatility(

@@ -1055,10 +1055,12 @@
               "type": "object"
             },
             "groups": {
-              "additionalProperties": false,
+              "additionalProperties": {
+                "type": "string"
+              },
               "constraints": {},
               "default": null,
-              "description": "Config option for portfolio.constraints.groups.",
+              "description": "Asset-to-group mapping for group-level exposure caps.",
               "nl_editable": true,
               "properties": {
                 "FundA": {
@@ -1239,17 +1241,17 @@
         },
         "max_turnover": {
           "additionalProperties": {
-            "maximum": 2,
+            "maximum": 2.0,
             "minimum": 0,
             "type": "number"
           },
           "constraints": {
-            "maximum": 2,
+            "maximum": 2.0,
             "minimum": 0
           },
           "default": 1.0,
           "description": "optional turnover cap (1.0 = no cap)",
-          "maximum": 2,
+          "maximum": 2.0,
           "minimum": 0,
           "nl_editable": true,
           "type": [

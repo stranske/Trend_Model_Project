@@ -9,8 +9,10 @@ import pytest
 
 from tests._pipeline_test_utils import run_analysis_payload
 from trend.config_schema import CoreConfigError
+from trend_analysis import pipeline as pipeline_mod
 from trend_analysis.core import rank_selection as rank_selection_mod
 from trend_analysis.core.rank_selection import RiskStatsConfig
+from trend_analysis.diagnostics import PipelineReasonCode
 from trend_analysis.engine import optimizer as optimizer_mod
 from trend_analysis.pipeline_helpers import (
     _apply_regime_overrides,
@@ -722,7 +724,7 @@ def test_run_analysis_constraint_violation_fallback(
     assert weights["FundB"] == pytest.approx(0.3)
 
 
-def test_run_analysis_constraint_missing_groups_fallback(
+def test_run_analysis_constraint_missing_groups_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     df = _clean_returns_frame()
@@ -734,7 +736,7 @@ def test_run_analysis_constraint_missing_groups_fallback(
     monkeypatch.setattr(optimizer_mod, "apply_constraints", raise_key_error)
 
     custom_weights = {"FundA": 55.0, "FundB": 45.0}
-    result = run_analysis_payload(
+    result = pipeline_mod.run_analysis(
         df,
         "2020-01",
         "2020-02",
@@ -750,10 +752,10 @@ def test_run_analysis_constraint_missing_groups_fallback(
         **RUN_KWARGS,
     )
 
-    assert result is not None
-    weights = result["fund_weights"]
-    assert weights["FundA"] == pytest.approx(0.55)
-    assert weights["FundB"] == pytest.approx(0.45)
+    assert result.value is None
+    assert result.diagnostic is not None
+    assert result.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+    assert "Missing group mapping" in result.diagnostic.message
 
 
 def test_run_analysis_benchmark_ir_best_effort(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -903,13 +905,13 @@ def test_run_analysis_benchmark_ir_handles_scalar_response(
     assert "Series" in calls
 
 
-def test_run_analysis_constraints_missing_groups_fallbacks() -> None:
+def test_run_analysis_constraints_missing_groups_fails_closed() -> None:
     df = _clean_returns_frame()
     stats_cfg = RiskStatsConfig()
 
     custom_weights = {"FundA": 70.0, "FundB": 30.0}
 
-    result = run_analysis_payload(
+    result = pipeline_mod.run_analysis(
         df,
         "2020-01",
         "2020-02",
@@ -925,11 +927,10 @@ def test_run_analysis_constraints_missing_groups_fallbacks() -> None:
         **RUN_KWARGS,
     )
 
-    assert result is not None
-    weights = result["fund_weights"]
-    # Missing group mapping triggers the fallback branch so original weights survive.
-    assert weights["FundA"] == pytest.approx(0.7)
-    assert weights["FundB"] == pytest.approx(0.3)
+    assert result.value is None
+    assert result.diagnostic is not None
+    assert result.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+    assert "Group mapping required" in result.diagnostic.message
 
 
 def test_run_analysis_benchmark_ir_non_numeric_enrichment(
