@@ -756,6 +756,12 @@ def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPat
     assert mild.metrics["terminal_wealth"] == pytest.approx(mild_product)
     assert severe.metrics["terminal_wealth"] == pytest.approx(severe_product)
     assert severe.metrics["time_underwater"] > 0
+    for evaluation in (mild, severe):
+        assert evaluation.nav_series is not None
+        assert float(evaluation.nav_series.iloc[0]) == pytest.approx(1.0)
+        opening_ts = MonteCarloRunner._nav_opening_timestamp(pd.DatetimeIndex(_NAV_DATES))
+        assert evaluation.nav_series.index[0] == opening_ts
+        assert len(evaluation.nav_series) == len(_NAV_DATES) + 1
 
 
 def test_terminal_wealth_first_period_regression_fails_with_legacy_nav_division(
