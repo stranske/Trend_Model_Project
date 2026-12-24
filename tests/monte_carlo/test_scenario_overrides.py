@@ -497,3 +497,109 @@ def test_caller_risk_free_column_blocks_scenario_cash_override(
     results = runner.run(jobs=1)
     assert results.errors == []
     assert count_failed_evaluations(results) == 0
+
+
+def test_runner_validate_risk_free_preflight_surfaces_selection_errors(
+    tmp_path: Path,
+    risk_free_price_history,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.monte_carlo.registry import load_scenario
+
+    scenario = load_scenario("hf_equity_ls_10y")
+
+    # Standalone scenario overlays preset data.risk_free_column='RF'; missing from TBILL history.
+    standalone_runner = MonteCarloRunner(scenario, price_history=risk_free_price_history)
+    standalone_errors = standalone_runner.validate_risk_free_preflight()
+    assert len(standalone_errors) == 1
+    assert "Configured risk-free column 'RF' was not found in the dataset" in standalone_errors[0]
+    assert "TBILL" in standalone_errors[0]
+
+    # Caller base_config with TBILL succeeds in preflight.
+    defaults = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    tbill_cfg = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    tbill_cfg["data"]["risk_free_column"] = "TBILL"
+    tbill_runner = MonteCarloRunner(
+        scenario, base_config=tbill_cfg, price_history=risk_free_price_history
+    )
+    assert tbill_runner.validate_risk_free_preflight() == []
+
+    # Non-numeric configured risk-free column surfaces selection.py error.
+    bad_type_history = risk_free_price_history.copy()
+    bad_type_history["TBILL"] = "not-numeric"
+    non_numeric_errors = tbill_runner.validate_risk_free_preflight(bad_type_history)
+    assert any(
+        "Configured risk-free column 'TBILL' must be numeric" in err for err in non_numeric_errors
+    )
+
+    # Configured risk-free column that collides with benchmarks/indices is rejected.
+    bench_cfg = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    bench_cfg["data"]["risk_free_column"] = "TBILL"
+    bench_cfg["benchmarks"] = {"TBILL": "TBILL"}
+    bench_runner = MonteCarloRunner(
+        scenario, base_config=bench_cfg, price_history=risk_free_price_history
+    )
+    bench_errors = bench_runner.validate_risk_free_preflight()
+    assert any(
+        "Risk-free column 'TBILL' cannot also be listed as an index/benchmark" in err
+        for err in bench_errors
+    )
+
+    # Sparse configured risk-free column surfaces coverage failure from selection.py.
+    sparse_history = risk_free_price_history.copy()
+    sparse_history.loc[sparse_history.index[1:-1], "TBILL"] = np.nan
+    sparse_errors = tbill_runner.validate_risk_free_preflight(sparse_history)
+    assert any(
+        "Configured risk-free column 'TBILL' has insufficient coverage" in err
+        for err in sparse_errors
+    )
+
+    # Lowercase 'cash' prevents _apply_cash_handling from injecting uppercase 'CASH'.
+    cash_cfg = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    cash_cfg["data"]["risk_free_column"] = "CASH"
+    cash_cfg["metrics"]["rf_override_enabled"] = True
+    cash_cfg["metrics"]["rf_rate_annual"] = 0.03
+    lowercase_cash_history = risk_free_price_history.rename(columns={"TBILL": "cash"})
+    cash_runner = MonteCarloRunner(
+        scenario, base_config=cash_cfg, price_history=lowercase_cash_history
+    )
+    cash_errors = cash_runner.validate_risk_free_preflight()
+    assert any(
+        "Configured risk-free column 'CASH' was not found in the dataset" in err
+        for err in cash_errors
+    )
+
+    # Curated strategy disabling fallback when base relies on fallback is caught.
+    fallback_cfg = dict(defaults)
+    fallback_cfg["data"] = {
+        **dict(defaults["data"]),
+        "risk_free_column": None,
+        "allow_risk_free_fallback": True,
+    }
+    curated_runner = _scenario(
+        tmp_path,
+        {
+            "strategy_set": {
+                "curated": [
+                    {
+                        "name": "NoFallbackStrategy",
+                        "overrides": {
+                            "data": {"allow_risk_free_fallback": False},
+                        },
+                    }
+                ]
+            }
+        },
+    )
+    curated_with_base = MonteCarloRunner(
+        curated_runner.scenario,
+        base_config=fallback_cfg,
+        price_history=risk_free_price_history,
+    )
+    curated_errors = curated_with_base.validate_risk_free_preflight()
+    assert any(
+        "strategy_set.curated[NoFallbackStrategy].data.risk_free_column" in err
+        and "allow_risk_free_fallback" in err
+        for err in curated_errors
+    )

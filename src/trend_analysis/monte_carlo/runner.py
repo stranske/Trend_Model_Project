@@ -67,9 +67,10 @@ from trend_analysis.regime_utils import alias_regime_key, normalize_regime_key
 from trend_analysis.regimes import compute_regimes, normalise_settings
 from trend_analysis.risk import periods_per_year_from_code
 from trend_analysis.stages.portfolio import _compute_stats
-from trend_analysis.stages.selection import single_period_run
+from trend_analysis.stages.selection import _resolve_risk_free_column, single_period_run
 from trend_analysis.time_utils import resolve_period_bound
 from trend_analysis.util.frequency import detect_frequency
+from trend_analysis.util.risk_free import resolve_risk_free_settings
 
 from .aggregator import aggregate_monte_carlo_results
 from .cache import PathContextCache
@@ -379,6 +380,165 @@ class MonteCarloRunner:
         """Return the resolved strategy variants for the scenario."""
 
         return self._resolve_strategies()
+
+    def validate_risk_free_preflight(
+        self,
+        price_history: pd.DataFrame | None = None,
+    ) -> list[str]:
+        """Validate effective risk-free settings against ``price_history``.
+
+        Delegates directly to ``stages.selection._resolve_risk_free_column`` using
+        the runner's merged ``base_config`` (after scenario overrides) and
+        ``CASH`` injection rules so runtime missing-RF errors surface during
+        preflight.
+        """
+        history = price_history if isinstance(price_history, pd.DataFrame) else self._price_history
+        if not isinstance(history, pd.DataFrame):
+            return []
+
+        available_cols = [str(col) for col in history.columns]
+        probe_df = history.copy()
+        if self._will_inject_cash(probe_df):
+            probe_df["CASH"] = 0.0
+
+        errors = self._validate_risk_free_config(
+            self._base_config,
+            probe_df,
+            available_cols=available_cols,
+            prefix="data.risk_free_column",
+        )
+        base_sig = self._risk_free_config_signature(self._base_config)
+        try:
+            resolved_strategies = self._resolve_strategies()
+        except (OSError, TypeError, ValueError, RuntimeError):
+            return errors
+        for strategy in resolved_strategies:
+            if not strategy.curated:
+                continue
+            try:
+                applied = strategy.apply_to(self._base_config)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(applied, Mapping):
+                continue
+            if self._risk_free_config_signature(applied) != base_sig:
+                errors.extend(
+                    self._validate_risk_free_config(
+                        applied,
+                        probe_df,
+                        available_cols=available_cols,
+                        prefix=f"strategy_set.curated[{strategy.name}].data.risk_free_column",
+                    )
+                )
+        return errors
+
+    def _will_inject_cash(self, frame: pd.DataFrame) -> bool:
+        """Return True when ``_apply_cash_handling`` will inject ``CASH``."""
+        if frame.empty:
+            return False
+        if any(str(col).upper() == "CASH" for col in frame.columns):
+            return False
+        metrics_settings = self._base_metrics_settings()
+        if not self._should_inject_cash(metrics_settings):
+            return False
+        raw_rate = metrics_settings.get("rf_rate_annual", 0.0)
+        try:
+            rate = float(raw_rate or 0.0)
+        except (TypeError, ValueError):
+            return False
+        if not (math.isfinite(rate) and rate > -1.0):
+            return False
+        try:
+            Config(**self._base_config)
+        except Exception:
+            return False
+        return True
+
+    @staticmethod
+    def _risk_free_indices_from_config(config: Mapping[str, Any]) -> list[str]:
+        portfolio_cfg = config.get("portfolio")
+        portfolio_map = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
+        benchmarks_cfg = config.get("benchmarks")
+        benchmarks_map = benchmarks_cfg if isinstance(benchmarks_cfg, Mapping) else {}
+        indices: list[str] = []
+        seen: set[str] = set()
+        raw_indices = portfolio_map.get("indices_list")
+        if isinstance(raw_indices, (list, tuple, set)):
+            for item in raw_indices:
+                if item is not None:
+                    text = str(item)
+                    if text not in seen:
+                        seen.add(text)
+                        indices.append(text)
+        for key, value in benchmarks_map.items():
+            for item in (key, value):
+                if item is not None:
+                    text = str(item)
+                    if text not in seen:
+                        seen.add(text)
+                        indices.append(text)
+        return indices
+
+    @classmethod
+    def _risk_free_config_signature(
+        cls, config: Mapping[str, Any]
+    ) -> tuple[str | None, bool, str, tuple[str, ...]]:
+        data_cfg = config.get("data")
+        data_map = data_cfg if isinstance(data_cfg, Mapping) else {}
+        risk_free_col, allow_fallback = resolve_risk_free_settings(data_map)
+        cleaned_rf = (risk_free_col or "").strip() or None
+        date_col = str(data_map.get("date_column") or "Date")
+        indices = tuple(cls._risk_free_indices_from_config(config))
+        return (cleaned_rf, allow_fallback, date_col, indices)
+
+    @classmethod
+    def _prepare_preflight_frame(cls, probe_df: pd.DataFrame, date_col: str) -> pd.DataFrame:
+        frame = probe_df.copy()
+        if date_col not in frame.columns:
+            if pd.api.types.is_integer_dtype(frame.index):
+                dates: Any = pd.date_range("2020-01-31", periods=len(frame), freq="ME")
+            else:
+                parsed = pd.to_datetime(frame.index, errors="coerce")
+                if parsed.isna().any():
+                    dates = pd.date_range("2020-01-31", periods=len(frame), freq="ME")
+                else:
+                    dates = parsed
+            frame = frame.reset_index(drop=True)
+            frame.insert(0, date_col, dates)
+        elif frame.index.name == date_col:
+            frame = frame.reset_index(drop=True)
+        return frame
+
+    @classmethod
+    def _validate_risk_free_config(
+        cls,
+        config: Mapping[str, Any],
+        probe_df: pd.DataFrame,
+        *,
+        available_cols: Sequence[str],
+        prefix: str,
+    ) -> list[str]:
+        data_cfg = config.get("data")
+        data_map = data_cfg if isinstance(data_cfg, Mapping) else {}
+        date_col = str(data_map.get("date_column") or "Date")
+        risk_free_col, allow_fallback = resolve_risk_free_settings(data_map)
+        indices_list = cls._risk_free_indices_from_config(config)
+        frame = cls._prepare_preflight_frame(probe_df, date_col)
+        try:
+            _resolve_risk_free_column(
+                frame,
+                date_col=date_col,
+                indices_list=indices_list,
+                risk_free_column=risk_free_col,
+                allow_risk_free_fallback=allow_fallback,
+            )
+        except ValueError as exc:
+            message = str(exc)
+            if "was not found in the dataset" in message and available_cols:
+                available = ", ".join(available_cols)
+                message = f"{message} (available columns: {available})"
+            return [f"{prefix}: {message}"]
+        return []
 
     def _run_mode(
         self,

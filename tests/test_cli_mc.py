@@ -156,6 +156,7 @@ def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None
 def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() -> None:
     from trend.mc import commands as mc_commands
     from trend_analysis.config.ui_mapping import build_config_from_ui_state
+    from trend_analysis.monte_carlo.registry import load_scenario
 
     scenario = MonteCarloScenario(
         name="cash_override_check",
@@ -187,6 +188,36 @@ def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() ->
     )
     assert standalone_result["ok"] is True
     assert standalone_result["errors"] == []
+
+    # Standalone scenario (base_config=None) without rf_override_enabled must fail preflight.
+    standalone_disabled = MonteCarloScenario(
+        name="cash_override_disabled_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=scenario.monte_carlo,
+        raw={
+            "data": {"risk_free_column": "CASH", "allow_risk_free_fallback": False},
+            "metrics": {"rf_override_enabled": False},
+        },
+    )
+    standalone_disabled_result = mc_commands.validate_effective_mc_scenario(
+        standalone_disabled,
+        price_history=price_history,
+    )
+    assert standalone_disabled_result["ok"] is False
+    assert any("CASH" in err for err in standalone_disabled_result["errors"])
+
+    # Standalone preset requiring RF must fail preflight when history only has TBill.
+    tbill_history = price_history.assign(TBill=(1.0 + pd.Series(0.001, index=dates)).cumprod())
+    hf_scenario = load_scenario("hf_equity_ls_10y")
+    standalone_missing_rf = mc_commands.validate_effective_mc_scenario(
+        hf_scenario,
+        price_history=tbill_history,
+    )
+    assert standalone_missing_rf["ok"] is False
+    assert any(
+        "Configured risk-free column 'RF' was not found in the dataset" in err and "TBill" in err
+        for err in standalone_missing_rf["errors"]
+    )
 
     # Caller-supplied session config with CASH + rf_override_enabled=True is valid.
     session_config = build_config_from_ui_state(
