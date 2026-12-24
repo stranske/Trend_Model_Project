@@ -36,7 +36,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "PyYAML==6.0.4",
+    "PyYAML==6.0.5",
     "fpdf2==2.9.0",
     "ipywidgets==8.1.9",
     "joblib==1.6.0",
@@ -52,7 +52,7 @@ dependencies = [
     "pydantic==2.14.4",
     "requests==2.34.2",
     "scipy==1.18.0",
-    "xlsxwriter==3.3.6",
+    "xlsxwriter==3.3.7",
 ]
 
 [project.urls]
@@ -90,8 +90,8 @@ trend_analysis = [
 app = [
     "streamlit==1.68.0",
     "streamlit-sortables==0.3.1",
-    "fastapi==0.168.0",
-    "uvicorn[standard]==0.57.0",
+    "fastapi==0.168.4",
+    "uvicorn[standard]==0.58.0",
     "httpx==0.29.0",
 ]
 llm = [
@@ -127,8 +127,8 @@ dev = [
     "pytest-xdist==3.9.0",
     "packaging==26.4",
     "streamlit==1.68.0",
-    "fastapi==0.168.0",
-    "types-PyYAML==6.0.12.20261206",
+    "fastapi==0.168.4",
+    "types-PyYAML==6.0.12.20261220",
     "types-requests==2.33.0.20261030",
     "httpx==0.29.0",
     "tomlkit==0.15.3",
