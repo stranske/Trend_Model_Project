@@ -748,7 +748,10 @@ def test_run_analysis_constraint_missing_groups_fails_closed(
         custom_weights=custom_weights,
         indices_list=["Benchmark"],
         benchmarks={"SPX": "Benchmark"},
-        constraints={"group_caps": {"Tech": 0.6}},
+        constraints={
+            "group_caps": {"Tech": 0.6},
+            "groups": {"FundA": "Tech", "FundB": "Tech"},
+        },
         **RUN_KWARGS,
     )
 
@@ -930,7 +933,7 @@ def test_run_analysis_constraints_missing_groups_fails_closed() -> None:
     assert result.value is None
     assert result.diagnostic is not None
     assert result.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
-    assert "Group mapping required" in result.diagnostic.message
+    assert "Group mapping is required when group_caps is set." in result.diagnostic.message
 
 
 def test_run_analysis_benchmark_ir_non_numeric_enrichment(
