@@ -16,8 +16,24 @@ from trend_analysis.api import run_simulation
 from trend_analysis.config import load, validate_config
 from trend_analysis.config.validation import collect_group_constraint_errors
 from trend_analysis.config.schema_generator import generate_schema
+from trend_analysis.config import schema_validation
 from trend_analysis.config.schema_validation import load_schema, validate_config_data
 from trend_analysis.diagnostics import PipelineReasonCode
+
+_USER_GUIDE = Path("docs/UserGuide.md")
+
+
+def _portfolio_constraints_from_user_guide() -> dict[str, Any]:
+    """Load the documented portfolio.constraints example from docs/UserGuide.md."""
+    text = _USER_GUIDE.read_text(encoding="utf-8")
+    marker = "Example snippet:"
+    start = text.index(marker)
+    fence_start = text.index("```yaml", start) + len("```yaml")
+    fence_end = text.index("```", fence_start)
+    snippet = yaml.safe_load(text[fence_start:fence_end])
+    constraints = snippet["portfolio"]["constraints"]
+    assert isinstance(constraints, dict)
+    return constraints
 
 
 def _write_returns_csv(path: Path, columns: list[str], *, include_rf: bool = True) -> pd.DataFrame:
@@ -86,19 +102,8 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
     csv_path = tmp_path / "returns.csv"
     returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
 
-    # 1. Exact documented constraints snippet from docs/UserGuide.md (portfolio constraints)
-    documented_constraints = {
-        "long_only": True,
-        "max_weight": 0.25,
-        "group_caps": {"Trend": 0.55, "Macro": 0.60},
-        "groups": {
-            "FundA": "Trend",
-            "FundB": "Trend",
-            "FundC": "Macro",
-            "FundD": "Macro",
-        },
-        "cash_weight": 0.10,
-    }
+    # 1. Documented constraints snippet from docs/UserGuide.md (portfolio constraints)
+    documented_constraints = _portfolio_constraints_from_user_guide()
     doc_payload = _documented_config_payload(csv_path, constraints=documented_constraints)
     doc_validation = validate_config(doc_payload, base_path=tmp_path)
     assert doc_validation.valid, [issue.model_dump() for issue in doc_validation.errors]
@@ -222,6 +227,39 @@ def test_collect_group_constraint_errors_blank_group_name(tmp_path: Path) -> Non
     cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     with pytest.raises(ValueError, match="portfolio.constraints.groups.FundB"):
         load(cfg_path)
+
+
+def test_groups_schema_deliberate_break_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Acceptance deliberate-break: without schema `groups`, the documented example fails pre-run."""
+    schema = load_schema()
+    broken_schema = copy.deepcopy(schema)
+    constraints_props = broken_schema["properties"]["portfolio"]["properties"]["constraints"][
+        "properties"
+    ]
+    constraints_props.pop("groups")
+
+    monkeypatch.setattr(
+        "trend_analysis.config.validation.load_schema",
+        lambda: broken_schema,
+    )
+
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+    payload = _documented_config_payload(
+        csv_path, constraints=_portfolio_constraints_from_user_guide()
+    )
+    broken_result = validate_config(payload, base_path=tmp_path)
+    assert not broken_result.valid
+    assert any(issue.path == "portfolio.constraints.groups" for issue in broken_result.errors)
+
+    monkeypatch.setattr(
+        "trend_analysis.config.validation.load_schema",
+        schema_validation.load_schema,
+    )
+    restored_result = validate_config(payload, base_path=tmp_path)
+    assert restored_result.valid, [issue.model_dump() for issue in restored_result.errors]
 
 
 def test_schema_declares_groups_as_string_mapping() -> None:
