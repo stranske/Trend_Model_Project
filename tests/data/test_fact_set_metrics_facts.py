@@ -947,8 +947,35 @@ def test_duplicate_first_period_dates_deduplicate_by_resolved_window_bounds(
             "Q",
             ["2025-03-31", "2025-06-30", "2025-12-15", "2025-12-31"],
         ),
+        (
+            "M",
+            [
+                "2025-01-15",
+                "2025-01-31",
+                "2025-02-28",
+                "2025-03-31",
+                "2025-04-30",
+                "2025-05-31",
+                "2025-06-30",
+                "2025-07-31",
+                "2025-08-31",
+                "2025-09-30",
+                "2025-10-31",
+                "2025-12-15",
+                "2025-12-31",
+            ],
+        ),
+        (
+            "Q",
+            ["2025-03-31", "2025-04-30", "2025-07-31", "2025-12-31"],
+        ),
     ],
-    ids=["gapped-12-monthly-1y-dates", "gapped-4-quarterly-1y-dates"],
+    ids=[
+        "gapped-12-monthly-1y-dates",
+        "gapped-4-quarterly-1y-dates",
+        "dup-first-period-and-gapped-12-monthly-1y-dates",
+        "irregular-4-quarterly-month-spacing",
+    ],
 )
 def test_rejected_gapped_trailing_window_is_not_re_emitted_by_full_series_fallback(
     tmp_path: Path, frequency: str, period_ends: list[str]
@@ -994,8 +1021,52 @@ def test_rejected_gapped_trailing_window_is_not_re_emitted_by_full_series_fallba
             "2024-11-01",
             "2025-06-30",
         ),
+        (
+            "M",
+            [
+                "2025-01-15",
+                "2025-01-31",
+                "2025-02-28",
+                "2025-03-31",
+                "2025-04-30",
+                "2025-05-31",
+                "2025-06-30",
+                "2025-07-31",
+                "2025-08-31",
+                "2025-09-30",
+                "2025-10-31",
+                "2025-11-30",
+                "2025-12-15",
+            ],
+            "2025-01-01",
+            "2025-12-15",
+        ),
+        (
+            "M",
+            [
+                "2023-03-31",
+                "2023-04-30",
+                "2023-05-31",
+                "2023-06-30",
+                "2023-07-31",
+                "2023-08-31",
+                "2023-09-30",
+                "2023-10-31",
+                "2023-11-30",
+                "2023-12-31",
+                "2024-01-31",
+                "2024-02-28",
+            ],
+            "2023-03-01",
+            "2024-02-28",
+        ),
     ],
-    ids=["12-monthly-facts-across-6-months", "4-quarterly-facts-across-6-months"],
+    ids=[
+        "12-monthly-facts-across-6-months",
+        "4-quarterly-facts-across-6-months",
+        "13-monthly-facts-ending-mid-december",
+        "12-monthly-facts-one-day-short-of-leap-year",
+    ],
 )
 def test_sub_year_calendar_window_with_full_year_observation_count_is_never_annualised(
     tmp_path: Path,
@@ -1019,3 +1090,183 @@ def test_sub_year_calendar_window_with_full_year_observation_count_is_never_annu
     ]
     assert "perf.annual_return" not in {fact["ontology_key"] for fact in facts}
     assert "perf.annual_volatility" not in {fact["ontology_key"] for fact in facts}
+
+
+def test_duplicate_first_period_dates_deduplicate_against_multi_year_trailing_window(
+    tmp_path: Path,
+) -> None:
+    period_ends = [
+        "2023-01-15",
+        *[
+            ts.date().isoformat()
+            for ts in pd.date_range("2023-01-31", periods=36, freq=pd.offsets.MonthEnd())
+        ],
+    ]
+    input_path = tmp_path / "returns_3y_dup.json"
+    _write_contract_valid_return_fact_set(input_path, frequency="M", period_ends=period_ends)
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert [(fact["ontology_key"], fact["window_start"], fact["window_end"]) for fact in facts] == [
+        ("perf.annual_return", "2025-01-01", "2025-12-31"),
+        ("perf.annual_volatility", "2025-01-01", "2025-12-31"),
+        ("perf.max_drawdown", "2025-01-01", "2025-12-31"),
+        ("perf.annual_return", "2023-01-01", "2025-12-31"),
+        ("perf.annual_volatility", "2023-01-01", "2025-12-31"),
+        ("perf.max_drawdown", "2023-01-01", "2025-12-31"),
+    ]
+    assert len({fact["variable_id"] for fact in facts}) == 6
+    three_year_facts = [fact for fact in facts if fact["window_start"] == "2023-01-01"]
+    for fact in three_year_facts:
+        assert fact["evidence"]["locator"]["fact_refs"] == [f"var:p{i}" for i in range(1, 37)]
+
+
+def test_leap_year_full_calendar_window_emits_annualised_metrics(tmp_path: Path) -> None:
+    period_ends = [
+        "2023-03-31",
+        "2023-04-30",
+        "2023-05-31",
+        "2023-06-30",
+        "2023-07-31",
+        "2023-08-31",
+        "2023-09-30",
+        "2023-10-31",
+        "2023-11-30",
+        "2023-12-31",
+        "2024-01-31",
+        "2024-02-29",
+    ]
+    input_path = tmp_path / "leap_year.json"
+    _write_contract_valid_return_fact_set(input_path, frequency="M", period_ends=period_ends)
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert [(fact["ontology_key"], fact["window_start"], fact["window_end"]) for fact in facts] == [
+        ("perf.annual_return", "2023-03-01", "2024-02-29"),
+        ("perf.annual_volatility", "2023-03-01", "2024-02-29"),
+        ("perf.max_drawdown", "2023-03-01", "2024-02-29"),
+    ]
+
+
+def test_multi_entity_window_dedup_gapped_and_sub_year_pass_contract(tmp_path: Path) -> None:
+    doc_hash = "b" * 64
+    entity_series = {
+        "fund:dup_first": [
+            "2025-01-15",
+            "2025-01-31",
+            "2025-02-28",
+            "2025-03-31",
+            "2025-04-30",
+            "2025-05-31",
+            "2025-06-30",
+            "2025-07-31",
+            "2025-08-31",
+            "2025-09-30",
+            "2025-10-31",
+            "2025-11-30",
+            "2025-12-31",
+        ],
+        "fund:gapped": [
+            "2025-01-31",
+            "2025-02-28",
+            "2025-03-31",
+            "2025-04-30",
+            "2025-05-31",
+            "2025-06-30",
+            "2025-07-31",
+            "2025-08-31",
+            "2025-09-30",
+            "2025-10-31",
+            "2025-12-15",
+            "2025-12-31",
+        ],
+        "fund:sub_year": [
+            "2025-01-15",
+            "2025-01-31",
+            "2025-02-15",
+            "2025-02-28",
+            "2025-03-15",
+            "2025-03-31",
+            "2025-04-15",
+            "2025-04-30",
+            "2025-05-15",
+            "2025-05-31",
+            "2025-06-15",
+            "2025-06-30",
+        ],
+    }
+    input_facts: list[dict[str, object]] = []
+    idx = 0
+    for entity_ref, period_ends in entity_series.items():
+        for i, period_end in enumerate(period_ends):
+            var_id = f"var:me_{idx}"
+            input_facts.append(
+                {
+                    "schema_version": "tracked-variable/v1",
+                    "variable_id": var_id,
+                    "ontology_key": "perf.period_return",
+                    "entity_ref": entity_ref,
+                    "document_id": f"document:{doc_hash}",
+                    "value": 0.01 + 0.002 * (i % 3),
+                    "unit": "ratio_per_period",
+                    "period_end": period_end,
+                    "frequency": "M",
+                    "return_basis": "net",
+                    "currency": "USD",
+                    "status": "asserted",
+                    "evidence": {
+                        "schema_version": "evidence-object/v1",
+                        "evidence_id": f"evidence:sha256:{idx:064x}",
+                        "fact_ref": var_id,
+                        "source_id": doc_hash,
+                        "method": "table",
+                        "excerpt": f"period return {idx}",
+                        "locator": {"page": 0},
+                    },
+                    "provenance": {"document": {"source_id": doc_hash}, "mirror": {}},
+                }
+            )
+            idx += 1
+
+    input_path = tmp_path / "multi_entity_regression.json"
+    input_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "fact-set/v1",
+                "producer": "stranske/Inv-Man-Intake",
+                "dictionary_version": "1",
+                "facts": input_facts,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _validate_fact_set_contract(input_path)
+
+    out_dir = tmp_path / "out"
+    assert main([str(input_path), "--out", str(out_dir)]) == 0
+    facts_path = out_dir / "facts.json"
+    _validate_fact_set_contract(facts_path)
+
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    assert [
+        (fact["entity_ref"], fact["ontology_key"], fact["window_start"], fact["window_end"])
+        for fact in facts
+    ] == [
+        ("fund:dup_first", "perf.annual_return", "2025-01-01", "2025-12-31"),
+        ("fund:dup_first", "perf.annual_volatility", "2025-01-01", "2025-12-31"),
+        ("fund:dup_first", "perf.max_drawdown", "2025-01-01", "2025-12-31"),
+        ("fund:sub_year", "perf.max_drawdown", "2025-01-01", "2025-06-30"),
+    ]
+    assert len({fact["variable_id"] for fact in facts}) == 4

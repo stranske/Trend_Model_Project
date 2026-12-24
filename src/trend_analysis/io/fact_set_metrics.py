@@ -115,18 +115,15 @@ def _has_contiguous_periods(
     start_idx: int,
     end_idx: int,
     frequency: str,
-    periods_per_year_value: int,
 ) -> bool:
     if frequency not in {"M", "Q"}:
         return True
     months_per_period = 1 if frequency == "M" else 3
     dates = map(date.fromisoformat, period_end_labels[start_idx : end_idx + 1])
-    period_numbers = [
-        period_end.year * periods_per_year_value + (period_end.month - 1) // months_per_period
-        for period_end in dates
-    ]
+    month_numbers = [period_end.year * 12 + period_end.month for period_end in dates]
     return all(
-        current == previous + 1 for previous, current in zip(period_numbers, period_numbers[1:])
+        current == previous + months_per_period
+        for previous, current in zip(month_numbers, month_numbers[1:])
     )
 
 
@@ -150,9 +147,7 @@ def _entity_windows(
         window_start, last_period_end = bounds
         if _window_end_for_start(window_start, years) != last_period_end:
             continue
-        if not _has_contiguous_periods(
-            period_end_labels, start_idx, end_idx, frequency, periods_per_year_value
-        ):
+        if not _has_contiguous_periods(period_end_labels, start_idx, end_idx, frequency):
             rejected_trailing_bounds.add(bounds)
             continue
         if bounds not in seen_bounds:
