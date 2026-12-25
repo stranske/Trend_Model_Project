@@ -34,10 +34,7 @@ from trend_analysis.util.json_compat import (
     json_compatible,
     json_primitive,
 )
-from trend_analysis.reporting.dropped_assets import (
-    dropped_assets_export_frame,
-    format_dropped_assets_banner_lines,
-)
+from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.util.paths import proj_path
 
 logger = logging.getLogger(__name__)
@@ -287,9 +284,7 @@ def _handle_exports(cfg: Any, result: RunResult, structured_log: bool, run_id: s
     data = {"metrics": result.metrics}
     export.append_narrative_section(data, result.details, config=cfg)
     if isinstance(result.details, Mapping):
-        quality_frame = dropped_assets_export_frame(result.details)
-        if quality_frame is not None and not quality_frame.empty:
-            data["data_quality"] = quality_frame
+        export.append_data_quality_section(data, result.details)
     split = getattr(cfg, "sample_split", {})
     in_start = str(split.get("in_start")) if split else ""
     in_end = str(split.get("in_end")) if split else ""
@@ -370,6 +365,7 @@ def _write_trend_run_artifacts(
     if isinstance(result.details, Mapping):
         narrative_data: dict[str, Any] = {"metrics": result.metrics}
         export.append_narrative_section(narrative_data, result.details, config=cfg)
+        export.append_data_quality_section(narrative_data, result.details)
         data_keys = list(narrative_data.keys())
         if any(fmt.lower() == "xlsx" for fmt in fmt_list):
             data_keys.append("summary")
