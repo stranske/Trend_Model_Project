@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 
 from trend import cli as trend_cli
-from trend.cli_support import run_result_exit_code
+from trend.cli_support import is_pipeline_hard_failure, run_result_exit_code
 from trend.commands import nl as nl_owned
 from trend.commands import report_export as owned
 from trend.diagnostics import DiagnosticPayload
@@ -571,6 +571,25 @@ def test_finish_structured_log_marks_end_as_failure_for_hard_pipeline_diagnostic
             },
         )
     ]
+
+
+def test_is_pipeline_hard_failure_classifies_pipeline_reason_codes() -> None:
+    assert not is_pipeline_hard_failure(None)
+    assert is_pipeline_hard_failure(
+        DiagnosticPayload(
+            reason_code="PIPELINE_SAMPLE_WINDOW_EMPTY",
+            message="empty window",
+        )
+    )
+    assert is_pipeline_hard_failure(
+        DiagnosticPayload(reason_code="PIPELINE_INPUT_NONE", message="no input")
+    )
+    assert is_pipeline_hard_failure(
+        DiagnosticPayload(reason_code="PIPELINE_FUTURE_CODE", message="forward compat")
+    )
+    assert not is_pipeline_hard_failure(
+        DiagnosticPayload(reason_code="VALIDATION_FAILED", message="soft")
+    )
 
 
 def test_run_result_exit_code_maps_hard_pipeline_diagnostic_to_failure() -> None:
