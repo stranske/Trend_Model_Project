@@ -2822,3 +2822,161 @@ strategy_set:
     stderr = capsys.readouterr().err
     assert "strategy_set:" in stderr
     assert "cannot read configured csv" in stderr
+
+
+def test_manual_strategy_with_missing_funds_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test that manual strategies with missing funds are named in warnings.
+
+    This test verifies that:
+    1. When all manual_list funds are absent, the pre-flight warning names the strategy and all missing funds
+    2. When only some manual_list funds are absent, the pre-flight warning names the strategy, missing funds, and present funds
+    3. When all manual_list funds are present, no pre-flight warning is emitted
+    """
+    # Create price data with specific columns
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+            "AssetC": [100.0 * (1.008**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    # Test 1: All manual_list funds are missing
+    all_missing_scenario = tmp_path / "all_missing.yml"
+    _write_scenario(
+        all_missing_scenario,
+        name="all_missing_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: AllMissingStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - MISSING_FUND_1
+            - MISSING_FUND_2
+""",
+    )
+
+    output_dir = tmp_path / "all_missing_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_missing_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+    # Should have pre-flight warning about all missing funds
+    assert "AllMissingStrategy" in captured.err
+    assert "MISSING_FUND_1" in captured.err
+    assert "MISSING_FUND_2" in captured.err
+    assert "all manual_list funds" in captured.err or "missing funds" in captured.err
+
+    # Test 2: Some manual_list funds are missing
+    some_missing_scenario = tmp_path / "some_missing.yml"
+    _write_scenario(
+        some_missing_scenario,
+        name="some_missing_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: SomeMissingStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - AssetA
+            - MISSING_FUND_1
+            - AssetB
+""",
+    )
+
+    output_dir2 = tmp_path / "some_missing_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(some_missing_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir2),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured2 = capsys.readouterr()
+    # Should have pre-flight warning about missing funds
+    assert "SomeMissingStrategy" in captured2.err
+    assert "MISSING_FUND_1" in captured2.err
+    assert (
+        "AssetA" in captured2.err or "AssetB" in captured2.err
+    )  # present funds should be mentioned
+
+    # Test 3: All manual_list funds are present
+    all_present_scenario = tmp_path / "all_present.yml"
+    _write_scenario(
+        all_present_scenario,
+        name="all_present_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: AllPresentStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - AssetA
+            - AssetB
+""",
+    )
+
+    output_dir3 = tmp_path / "all_present_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_present_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir3),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured3 = capsys.readouterr()
+    # Should NOT have pre-flight warning about missing funds for this strategy
+    assert "AllPresentStrategy" not in captured3.err or "manual_list" not in captured3.err
