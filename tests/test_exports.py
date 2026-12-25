@@ -38,7 +38,7 @@ def test_metrics_export_includes_row_identifier(tmp_path):
         {"cagr": [0.1, 0.2], "sharpe": [1.0, 1.1]},
         index=pd.Index(["FundA", "FundB"], name=label_col),
     )
-    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json"])
+    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json", "txt"])
 
     csv_df = pd.read_csv(tmp_path / "multi_metrics.csv")
     assert label_col in csv_df.columns
@@ -47,11 +47,14 @@ def test_metrics_export_includes_row_identifier(tmp_path):
     json_records = json.loads((tmp_path / "multi_metrics.json").read_text(encoding="utf-8"))
     assert [row[label_col] for row in json_records] == ["FundA", "FundB"]
 
+    multi_txt = (tmp_path / "multi_metrics.txt").read_text(encoding="utf-8")
+    assert "FundA" in multi_txt and "FundB" in multi_txt
+
     portfolio = pd.DataFrame(
         {"cagr": [0.15], "sharpe": [1.2]},
         index=pd.Index(["equal_weight"]),
     )
-    export_data({"metrics": portfolio}, str(tmp_path / "single"), formats=["csv", "json"])
+    export_data({"metrics": portfolio}, str(tmp_path / "single"), formats=["csv", "json", "txt"])
 
     csv_single = pd.read_csv(tmp_path / "single_metrics.csv")
     assert "name" in csv_single.columns
@@ -59,6 +62,28 @@ def test_metrics_export_includes_row_identifier(tmp_path):
 
     json_single = json.loads((tmp_path / "single_metrics.json").read_text(encoding="utf-8"))
     assert json_single[0]["name"] == "equal_weight"
+
+    single_txt = (tmp_path / "single_metrics.txt").read_text(encoding="utf-8")
+    assert "equal_weight" in single_txt
+
+    ew = _Stats(0.11, 0.2, 1.0, 1.0, -0.1, 0.5)
+    user = _Stats(0.15, 0.18, 1.2, 1.1, -0.08, 0.6)
+    combined = metrics_frame_for_export(
+        multi,
+        {"out_ew_stats": ew, "out_user_stats": user},
+    )
+    export_data({"metrics": combined}, str(tmp_path / "portfolio"), formats=["csv", "json"])
+
+    csv_port = pd.read_csv(tmp_path / "portfolio_metrics.csv")
+    assert list(csv_port["fund"]) == ["FundA", "FundB", "equal_weight", "user_weight"]
+
+    json_port = json.loads((tmp_path / "portfolio_metrics.json").read_text(encoding="utf-8"))
+    assert [row["fund"] for row in json_port] == [
+        "FundA",
+        "FundB",
+        "equal_weight",
+        "user_weight",
+    ]
 
 
 def test_export_data(tmp_path):
