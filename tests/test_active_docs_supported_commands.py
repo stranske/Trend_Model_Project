@@ -459,43 +459,100 @@ def _extract_shell_commands_from_text(text: str) -> list[str]:
     return commands
 
 
-def test_active_docs_do_not_advertise_unsupported_cli_invocations() -> None:
-    """Guard active docs against the three unsupported CLI patterns (#6370)."""
+def _normalize_config_target(cfg_target: str) -> str:
+    import posixpath
+
+    normalized = posixpath.normpath(cfg_target.replace("\\", "/"))
+    return "" if normalized == "." else normalized
+
+
+def _find_unsupported_cli_invocations(path: Path, text: str) -> list[str]:
     from trend.cli import SCENARIO_WINDOWS
 
     offenders: list[str] = []
-    for path, text in _active_doc_texts():
-        for cmd in _extract_shell_commands_from_text(text):
-            parsed = _parse_trend_cli_invocation(cmd)
-            if not parsed:
-                continue
-            env_vars, argv = parsed
-            if not argv:
-                continue
-            subcommand = argv[0]
-            cfg_target = _extract_cli_option(argv, ("-c", "--config")) or env_vars.get("TREND_CFG")
-            cfg_norm = cfg_target.replace("\\", "/").lstrip("./") if cfg_target else ""
-            if subcommand in {"run", "report", "stress"}:
-                if (cfg_norm and cfg_norm.lower().endswith(".toml")) or any(
-                    "config/trend.toml" in token for token in argv[1:]
-                ):
-                    offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
-                if cfg_norm and (
-                    cfg_norm.startswith("config/presets/") or "/config/presets/" in cfg_norm
-                ):
-                    offenders.append(f"{path}: preset passed directly as --config: {cmd}")
-            if subcommand == "stress":
-                scenario = _extract_cli_option(argv, ("--scenario",))
-                if not scenario:
-                    offenders.append(f"{path}: 'trend stress' missing --scenario: {cmd}")
-                elif scenario not in SCENARIO_WINDOWS:
-                    offenders.append(
-                        f"{path}: 'trend stress' uses unsupported --scenario {scenario!r}: {cmd}"
-                    )
+    for cmd in _extract_shell_commands_from_text(text):
+        parsed = _parse_trend_cli_invocation(cmd)
+        if not parsed:
+            continue
+        env_vars, argv = parsed
+        if not argv:
+            continue
+        subcommand = argv[0]
+        cfg_target = _extract_cli_option(argv, ("-c", "--config")) or env_vars.get("TREND_CFG")
+        cfg_norm = _normalize_config_target(cfg_target) if cfg_target else ""
+        if subcommand in {"run", "report", "stress"}:
+            if (cfg_norm and cfg_norm.lower().endswith(".toml")) or any(
+                "config/trend.toml" in _normalize_config_target(token) for token in argv[1:]
+            ):
+                offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
+            if cfg_norm and (
+                cfg_norm.startswith("config/presets/") or "/config/presets/" in cfg_norm
+            ):
+                offenders.append(f"{path}: preset passed directly as --config: {cmd}")
+        if subcommand == "stress":
+            scenario = _extract_cli_option(argv, ("--scenario",))
+            if not scenario:
+                offenders.append(f"{path}: 'trend stress' missing --scenario: {cmd}")
+            elif scenario not in SCENARIO_WINDOWS:
+                offenders.append(
+                    f"{path}: 'trend stress' uses unsupported --scenario {scenario!r}: {cmd}"
+                )
+    return offenders
+
+
+def test_active_docs_do_not_advertise_unsupported_cli_invocations() -> None:
+    """Guard active docs against the three unsupported CLI patterns (#6370)."""
+    offenders = [
+        offender
+        for path, text in _active_doc_texts()
+        for offender in _find_unsupported_cli_invocations(path, text)
+    ]
 
     assert not offenders, "Active documentation contains unsupported CLI commands:\n" + "\n".join(
         offenders
     )
+
+
+def test_unsupported_cli_invocation_guard_rejects_known_broken_patterns() -> None:
+    """Verify the active-doc guard flags all three broken patterns and path spellings."""
+    broken_cases = (
+        ("```bash\ntrend run -c config/trend.toml\n```", "TOML passed"),
+        ("```bash\ntrend run -c ./config/trend.toml\n```", "TOML passed"),
+        ("```bash\nTREND_CFG=config/trend.toml trend run\n```", "TOML passed"),
+        ("```bash\ntrend run -c config/presets/balanced.yml\n```", "preset passed directly"),
+        ("```bash\ntrend run -c ./config/presets/balanced.yml\n```", "preset passed directly"),
+        (
+            "```bash\ntrend run -c config/../config/presets/balanced.yml\n```",
+            "preset passed directly",
+        ),
+        (
+            "```bash\nPYTHONPATH=./src python -m trend.cli run -c ./config/presets/balanced.yml\n```",
+            "preset passed directly",
+        ),
+        ("```bash\ntrend stress -c config/demo.yml\n```", "missing --scenario"),
+        (
+            "```bash\ntrend stress -c config/demo.yml --scenario config/scenarios/example_scenario.yml\n```",
+            "unsupported --scenario",
+        ),
+    )
+    for snippet, expected_reason in broken_cases:
+        offenders = _find_unsupported_cli_invocations(Path("docs/sample.md"), snippet)
+        assert offenders, f"Expected guard to reject {snippet!r}"
+        assert any(
+            expected_reason in item for item in offenders
+        ), f"Expected {expected_reason!r} in {offenders!r}"
+
+    valid_doc = "\n".join(
+        (
+            "```bash",
+            "trend run -c config/demo.yml",
+            "trend run -c config/single_period.yml",
+            "trend run -c config/demo.yml --preset balanced",
+            "trend stress -c config/demo.yml --scenario 2020",
+            "```",
+        )
+    )
+    assert _find_unsupported_cli_invocations(Path("docs/sample.md"), valid_doc) == []
 
 
 def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
