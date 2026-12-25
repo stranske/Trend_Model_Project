@@ -82,7 +82,7 @@ execnet==2.1.2
     # via pytest-xdist
 executing==2.2.1
     # via stack-data
-fastapi==0.168.0
+fastapi==0.168.4
     # via trend-model (pyproject.toml)
 fastjsonschema==2.21.2
     # via nbformat
@@ -417,7 +417,7 @@ python-multipart==0.0.27
     # via streamlit
 pytokens==0.4.1
     # via black
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   trend-model (pyproject.toml)
     #   app-baseline-kit
@@ -496,7 +496,7 @@ traitlets==5.14.3
     #   nbformat
 typeguard==4.5.1
     # via pandera
-types-pyyaml==6.0.12.20261206
+types-pyyaml==6.0.12.20261220
     # via trend-model (pyproject.toml)
 types-requests==2.33.0.20261030
     # via trend-model (pyproject.toml)
@@ -538,7 +538,7 @@ uuid-utils==0.14.1
     # via
     #   langchain-core
     #   langsmith
-uvicorn==0.57.0
+uvicorn==0.58.0
     # via
     #   trend-model (pyproject.toml)
     #   streamlit
@@ -560,7 +560,7 @@ websockets==15.0.1
     #   uvicorn
 widgetsnbextension==4.0.16
     # via ipywidgets
-xlsxwriter==3.3.6
+xlsxwriter==3.3.7
     # via trend-model (pyproject.toml)
 xxhash==3.6.0
     # via

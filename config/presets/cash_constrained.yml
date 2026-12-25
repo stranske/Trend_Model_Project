@@ -31,7 +31,7 @@ risk_target: 0.10
 signals:
   kind: tsmom
   window: 63
-  min_periods: 42
+  min_periods: 2  # Monthly periods: ~2 months of history
   lag: 1
   vol_adjust: true
   vol_target: 0.10

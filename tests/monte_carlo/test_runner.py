@@ -1281,6 +1281,278 @@ def test_resolve_strategies_includes_sampled_turnover_caps() -> None:
         assert 0.05 <= turnover <= 0.10
 
 
+def test_runner_investable_universe_count_excludes_date_benchmark_and_risk_free() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    dates = pd.date_range("2020-01-31", periods=6, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "Mgr_03": np.linspace(100.0, 104.0, len(dates)),
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+            "RF": np.linspace(100.0, 100.5, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"]["risk_free_column"] = "RF"
+    base_config["data"]["allow_risk_free_fallback"] = False
+    base_config["benchmarks"] = {"spx": "SPX", "tsx": "TSX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    assert runner._investable_column_count(history) == 3
+
+    history_with_metadata = history.assign(RegimeLabel="risk_on")
+    assert runner._investable_column_count(history_with_metadata) == 3
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    demo_runner_explicit = MonteCarloRunner(
+        MonteCarloScenario(
+            name="mc_demo_explicit_rf",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "two_layer",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": "M",
+                "seed": 7,
+            },
+            raw={"data": {"risk_free_column": "RF"}},
+        ),
+        price_history=demo_history,
+    )
+    assert demo_runner_explicit._investable_column_count(demo_history) == 20
+
+    demo_runner_fallback = MonteCarloRunner(
+        MonteCarloScenario(
+            name="mc_demo_fallback_rf",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "two_layer",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": "M",
+                "seed": 7,
+            },
+            raw={"data": {"allow_risk_free_fallback": True}},
+        ),
+        price_history=demo_history,
+    )
+    assert demo_runner_fallback._investable_column_count(demo_history) == 20
+
+
+def test_runner_investable_universe_count_logs_warning_on_risk_free_probe_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=6, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"].pop("risk_free_column", None)
+    base_config["data"]["allow_risk_free_fallback"] = True
+    base_config["benchmarks"] = {"spx": "SPX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("probe failed on full history")
+
+    monkeypatch.setattr(runner_module, "resolve_risk_free_source", _boom)
+
+    caplog.set_level(logging.WARNING, logger="trend_analysis.monte_carlo")
+    count = runner._investable_column_count(history)
+
+    assert count == 2
+    assert "Risk-free fallback probe failed" in caplog.text
+    assert "probe failed on full history" in caplog.text
+
+
+def test_runner_curated_only_resolve_strategies_skips_universe_csv_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    csv_path = tmp_path / "unused.csv"
+    csv_path.write_text("Date,Mgr_01\n2020-01-31,0.01\n", encoding="utf-8")
+    scenario = MonteCarloScenario(
+        name="mc_curated_only_no_csv_load",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+        },
+        strategy_set={
+            "curated": [{"name": "base_curated", "overrides": {}}],
+            "sampled": {"enabled": False},
+        },
+        raw={"data": {"csv_path": str(csv_path)}},
+    )
+    runner = MonteCarloRunner(scenario)
+
+    def _forbidden_load(_path: Path) -> pd.DataFrame:
+        raise AssertionError("curated-only strategy resolution should not load data.csv_path")
+
+    monkeypatch.setattr(runner, "_load_history_from_path", _forbidden_load)
+    variants = runner.resolve_strategies()
+    assert [variant.name for variant in variants] == ["base_curated"]
+
+
+def test_runner_sampled_top_n_exceeding_universe_raises_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_infeasible_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    simulation_calls = 0
+
+    def _forbidden_simulation(*_args: Any, **_kwargs: Any) -> RunResult:
+        nonlocal simulation_calls
+        simulation_calls += 1
+        raise AssertionError("run_simulation must not execute for infeasible sampled top_n")
+
+    monkeypatch.setattr(runner_module, "run_simulation", _forbidden_simulation)
+
+    with pytest.raises(ValueError) as exc_info:
+        runner.run(jobs=1)
+
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+    assert simulation_calls == 0
+
+
+def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_mixed_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 5,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 10,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [8, 12, 999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={"data": {"risk_free_column": "RF"}},
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    caplog.set_level(logging.INFO, logger="trend_analysis.monte_carlo.strategy.sampler")
+    first = runner.resolve_strategies()
+    second = runner.resolve_strategies()
+
+    assert [v.overrides for v in first] == [v.overrides for v in second]
+    assert first[0].overrides["portfolio"]["rank"]["n"] == 12
+    assert "999" in caplog.text
+    assert "20" in caplog.text
+
+
+def test_runner_sampled_top_n_valid_control_on_demo_returns_finite_cagr() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_valid_top_n_control",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 2.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [8],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    results = runner.run(jobs=1)
+
+    assert not results.errors
+    assert not results.results_frame.empty
+    assert "cagr" in results.results_frame.columns
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    if "reason_code" in results.results_frame.columns:
+        assert results.results_frame["reason_code"].isna().all()
+
+
 def test_guard_turnover_distribution_applies_per_strategy_seed() -> None:
     scenario = MonteCarloScenario(
         name="mc_guarded_turnover",
@@ -2470,9 +2742,7 @@ def test_audit_shared_scores_and_sampled_costs_reach_real_strategy_outputs(monke
         assert (costs["net_returns"] < costs["gross_returns"]).any()
         net = costs["gross_returns"] - costs["applied_debits"]
         pd.testing.assert_series_equal(costs["net_returns"], net)
-        expected_nav = (1.0 + net).cumprod()
-        expected_nav /= expected_nav.iloc[0]
-        expected_nav.name = "NAV"
+        expected_nav = _expected_nav_from_returns(net)
         pd.testing.assert_series_equal(evaluation.nav_series, expected_nav)
         pd.testing.assert_series_equal(
             three.metadata["nav_paths"].iloc[:, 0], expected_nav, check_names=False
@@ -2560,9 +2830,60 @@ def _run_weighted_nav_scenario(
     return results, captured
 
 
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (pd.date_range("2024-01-31", periods=6, freq="ME"), pd.Timestamp("2023-12-31")),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timestamp("2024-01-07 12:00"),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.Timestamp("2024-05-30")),
+    ],
+)
+def test_nav_opening_timestamp_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.Timestamp
+) -> None:
+    assert MonteCarloRunner._nav_opening_timestamp(pd.DatetimeIndex(index)) == expected
+
+
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (
+            pd.date_range("2024-01-31", periods=6, freq="ME"),
+            pd.tseries.frequencies.to_offset("ME"),
+        ),
+        (
+            pd.DatetimeIndex(
+                [
+                    pd.Timestamp("2024-01-10"),
+                    pd.Timestamp("2024-01-12"),
+                    pd.Timestamp("2024-01-15"),
+                ]
+            ),
+            pd.Timedelta(days=2, hours=12),
+        ),
+        (pd.DatetimeIndex([pd.Timestamp("2024-06-30")]), pd.DateOffset(months=1)),
+    ],
+)
+def test_nav_period_offset_fixed_expectations(
+    index: pd.DatetimeIndex, expected: pd.DateOffset | pd.Timedelta
+) -> None:
+    assert MonteCarloRunner._nav_period_offset(pd.DatetimeIndex(index)) == expected
+
+
 def _expected_nav_from_returns(user_returns: pd.Series) -> pd.Series:
+    nav_index = pd.DatetimeIndex(pd.to_datetime(user_returns.index))
     nav = (1.0 + user_returns.astype(float)).cumprod()
-    nav = nav / nav.iloc[0]
+    opening = MonteCarloRunner._nav_opening_timestamp(nav_index)
+    nav = pd.concat([pd.Series([1.0], index=pd.DatetimeIndex([opening])), nav])
     nav.name = "NAV"
     return nav
 
@@ -2608,8 +2929,10 @@ def test_nav_uses_user_weighted_returns_without_scenario_costs(tmp_path: Path) -
         assert baseline.strategy_name == adjusted.strategy_name
         pd.testing.assert_series_equal(baseline.nav_series, adjusted.nav_series)
 
-    base_free, _ = _run_weighted_nav_scenario(base_bps=0.0)
-    base_costly, _ = _run_weighted_nav_scenario(base_bps=40.0)
+    # Single-period engine costs come from run.monthly_cost; cost-model bps are
+    # multi-period-only (issue #6362).
+    base_free, _ = _run_weighted_nav_scenario(monthly_cost=0.0)
+    base_costly, _ = _run_weighted_nav_scenario(monthly_cost=0.004)
     for free, costly in zip(base_free.evaluations, base_costly.evaluations, strict=True):
         assert free.nav_series is not None and costly.nav_series is not None
         assert costly.nav_series.iloc[-1] < free.nav_series.iloc[-1]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -28,6 +29,10 @@ _DEFAULT_VOL_ADJUST: Mapping[str, Any] = MappingProxyType(
         "window": MappingProxyType({"length": 55}),
     }
 )
+
+# Signal windows in presets count monthly periods; daily warm-ups are
+# converted with this many trading days per month.
+TRADING_DAYS_PER_MONTH = 21
 
 _DEFAULT_TREND_SPEC = TrendSpec()
 _DEFAULT_SPEC_WINDOW = _DEFAULT_TREND_SPEC.window
@@ -112,6 +117,33 @@ def _coerce_optional_float(value: Any | None, minimum: float = 0.0) -> float | N
     return coerced
 
 
+def _monthly_min_periods(config: Mapping[str, Any], min_periods: int | None) -> int | None:
+    """Return ``min_periods`` expressed in the monthly periods the pipeline uses.
+
+    The pipeline resamples every input to month-end before computing signals,
+    so a preset's signal warm-up counts months.  A warm-up longer than the
+    preset's own ``lookback_periods`` (also months) can only be a trading-day
+    count carried over from a daily configuration: applied to monthly panels it
+    silently blocks every signal, and with it every fund weight, until that many
+    months of history exist.  Such values are converted to months.
+    """
+
+    if min_periods is None:
+        return None
+    lookback = _coerce_optional_int(config.get("lookback_periods"))
+    if lookback is None or min_periods <= lookback:
+        return min_periods
+    rescaled = max(1, math.ceil(min_periods / TRADING_DAYS_PER_MONTH))
+    LOGGER.warning(
+        "Preset signals.min_periods=%d exceeds lookback_periods=%d monthly periods; "
+        "treating it as trading days and using %d months",
+        min_periods,
+        lookback,
+        rescaled,
+    )
+    return rescaled
+
+
 def _build_trend_spec(config: Mapping[str, Any]) -> TrendSpec:
     signals = config.get("signals")
     if not isinstance(signals, Mapping):
@@ -122,7 +154,11 @@ def _build_trend_spec(config: Mapping[str, Any]) -> TrendSpec:
     # direct TrendSpec(min_periods>window) callers without breaking preset policy.
     signals_for_spec: dict[str, Any] = dict(signals)
     window = _coerce_int(signals_for_spec.get("window"), _DEFAULT_SPEC_WINDOW)
-    min_periods = _coerce_optional_int(signals_for_spec.get("min_periods"))
+    min_periods = _monthly_min_periods(
+        config, _coerce_optional_int(signals_for_spec.get("min_periods"))
+    )
+    if min_periods is not None:
+        signals_for_spec["min_periods"] = min_periods
     if min_periods is not None and min_periods > window:
         signals_for_spec["min_periods"] = window
 

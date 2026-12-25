@@ -10,9 +10,9 @@ import pandas as pd
 from trend.diagnostics import DiagnosticResult
 
 from .config_contract import (
-    resolve_pipeline_monthly_cost,
     resolve_portfolio_weighting_name,
     resolve_portfolio_weighting_params,
+    resolve_single_period_monthly_cost,
 )
 from .diagnostics import PipelineResult, coerce_pipeline_result
 from .util.risk_free import resolve_risk_free_settings
@@ -52,8 +52,8 @@ def _resolve_single_period_weighting_scheme(portfolio_cfg: Any, section_get: Any
 
 
 def _resolve_single_period_monthly_cost(portfolio_cfg: Any, run_cfg: Any) -> float:
-    """Translate the canonical portfolio cost model for the single-period path."""
-    return resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg)
+    """Return ``run.monthly_cost``; turnover-based cost-model bps are multi-period-only."""
+    return resolve_single_period_monthly_cost(run_cfg, portfolio_cfg)
 
 
 def _prepare_risk_free_settings(data_settings: Any, section_get: Any) -> tuple[str | None, bool]:

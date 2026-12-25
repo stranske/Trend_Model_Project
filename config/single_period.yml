@@ -40,6 +40,8 @@ portfolio:
     name: equal
     params: {}
   rebalance_calendar: NYSE
+  # Turnover costs are multi-period only; single-period runs ignore them with a
+  # UserWarning. Use run.monthly_cost for a flat per-period fee.
   cost_model:
     per_trade_bps: 0
     half_spread_bps: 0

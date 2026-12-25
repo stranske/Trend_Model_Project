@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from statistics import NormalDist
+from typing import cast
 
 import pandas as pd
 
@@ -120,7 +121,11 @@ def estimate_sharpe_moments(returns: pd.Series) -> tuple[float, int, float, floa
     if clean.empty:
         return float("nan"), 0, float("nan"), float("nan")
     volatility = float(clean.std(ddof=1))
-    sharpe = float("nan") if volatility == 0.0 else float(clean.mean() / volatility)
+    from . import _compute_ratio_with_zero_handling
+
+    sharpe = cast(
+        float, _compute_ratio_with_zero_handling(clean, float(clean.mean()), volatility, 1)
+    )
     return (
         sharpe,
         int(clean.shape[0]),

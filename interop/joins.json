@@ -11,6 +11,12 @@
       "stage": "real_documents",
       "upstream": "stranske/Inv-Man-Intake",
       "test": "tests/interop/test_join_inv_man_intake_real_documents.py::test_real_documents_give_published_c_fund_returns_and_metrics"
+    },
+    {
+      "id": "R2R",
+      "stage": "real_documents",
+      "upstream": "stranske/Inv-Man-Intake",
+      "test": "tests/interop/test_join_inv_man_intake_real_documents.py::test_trailing_one_year_matches_the_reports_stated_figure"
     }
   ]
 }

@@ -126,16 +126,16 @@ verification checklist (live URL, screenshots, network evidence).
 
 ```bash
 # Basic analysis with config file
-trend run -c config/demo.yml --returns data/returns.csv
+trend run -c config/demo.yml --returns demo/demo_returns.csv
 
 # Use a preset strategy
-trend run -c config/demo.yml --returns data/returns.csv --preset conservative
+trend run -c config/demo.yml --returns demo/demo_returns.csv --preset conservative
 
 # Generate a unified HTML report from a config and returns
 trend report -c config/demo.yml -i demo/demo_returns.csv --output report.html
 
-# Run stress test scenarios
-trend stress -c config/demo.yml
+# Run stress test scenarios (supported canned windows: 2008, 2020)
+trend stress -c config/demo.yml --scenario 2020
 
 # Walk-forward analysis
 python scripts/walk_forward.py --config config/walk_forward.yml

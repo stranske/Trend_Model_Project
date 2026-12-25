@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 import pandas as pd
 import yaml
 
+from data.contracts import coerce_to_utc, validate_prices
 from trend.cli_commands import (
     PreparedCommandInputs,
     prepare_command_inputs,
@@ -457,6 +458,106 @@ def _resolve_returns_path(config_path: Path, cfg: Any, override: str | None) -> 
     return _resolve_relative(Path(csv_path), include_config_roots=True)
 
 
+def _data_frequency_from_config(config: Any | None) -> str | None:
+    if config is None:
+        return None
+    data_settings = getattr(config, "data", {}) if config is not None else {}
+    if isinstance(data_settings, Mapping):
+        freq = data_settings.get("frequency")
+    else:
+        freq = getattr(data_settings, "frequency", None)
+    if isinstance(freq, str) and freq.strip():
+        return freq.strip()
+    return None
+
+
+def _infer_cadence_freq_hint(exc: MarketDataValidationError, config_freq: str | None) -> str:
+    if config_freq:
+        return config_freq
+    blob = f"{exc.user_message} {' '.join(exc.issues)}".lower()
+    if "monthly" in blob:
+        return "ME"
+    if "weekly" in blob:
+        return "W"
+    return "D"
+
+
+def _is_likely_cadence_validation_failure(exc: MarketDataValidationError) -> bool:
+    blob = f"{exc.user_message} {' '.join(exc.issues)}".lower()
+    markers = (
+        "mixed frequencies",
+        "mixed timestamp spacing",
+        "irregular sampling",
+        " gap",
+        "gaps ",
+        "tolerance",
+        "stable cadence",
+    )
+    return any(marker in blob for marker in markers)
+
+
+def _cadence_preview_frame(path: Path, *, date_column: str = "Date") -> pd.DataFrame | None:
+    try:
+        raw = pd.read_csv(path)
+    except (OSError, pd.errors.ParserError, ValueError):
+        return None
+
+    date_key = str(date_column or "Date").strip().lower()
+    column = None
+    for candidate in raw.columns:
+        if str(candidate).strip().lower() == date_key:
+            column = candidate
+            break
+    if column is None:
+        return None
+
+    parsed = pd.to_datetime(raw[column], utc=True, errors="coerce")
+    if parsed.isna().any() or len(parsed) < 3:
+        return None
+
+    idx = pd.DatetimeIndex(parsed).sort_values()
+    frame = pd.DataFrame({"price": [100.0] * len(idx)}, index=idx)
+    frame.attrs["market_data_mode"] = "price"
+    return frame
+
+
+def _contracts_cadence_validation_message(
+    path: Path, *, freq: str, date_column: str = "Date"
+) -> str | None:
+    frame = _cadence_preview_frame(path, date_column=date_column)
+    if frame is None:
+        return None
+    try:
+        validate_prices(coerce_to_utc(frame), freq=freq)
+    except ValueError as exc:
+        message = str(exc)
+        if "First gap at period" in message or "mixed frequencies detected" in message:
+            return message
+    return None
+
+
+def _market_data_validation_cli_error(
+    exc: MarketDataValidationError,
+    path: Path,
+    *,
+    config: Any | None = None,
+    date_column: str = "Date",
+) -> TrendCLIError:
+    if _is_likely_cadence_validation_failure(exc):
+        if "First gap at period" in exc.user_message:
+            return TrendCLIError(exc.user_message)
+
+        config_freq = _data_frequency_from_config(config)
+        freq = _infer_cadence_freq_hint(exc, config_freq)
+        cadence = _contracts_cadence_validation_message(path, freq=freq, date_column=date_column)
+        if cadence:
+            return TrendCLIError(cadence)
+
+    details = "\n".join(f"- {issue}" for issue in exc.issues)
+    suffix = f"\n{details}" if details else ""
+    return TrendCLIError(f"{exc.user_message}{suffix}")
+
+
 def _ensure_dataframe(
     path: Path,
     *,
@@ -484,9 +585,12 @@ def _ensure_dataframe(
                 missing_limit=missing_limit,
             )
         except MarketDataValidationError as exc:
-            details = "\n".join(f"- {issue}" for issue in exc.issues)
-            suffix = f"\n{details}" if details else ""
-            raise TrendCLIError(f"{exc.user_message}{suffix}") from exc
+            raise _market_data_validation_cli_error(
+                exc,
+                path,
+                config=config,
+                date_column=str(date_column),
+            ) from exc
         changes = []
         if summary.corrected_dates:
             changes.append(f"{summary.corrected_dates} date correction(s)")
@@ -507,9 +611,12 @@ def _ensure_dataframe(
             missing_limit=missing_limit,
         )
     except MarketDataValidationError as exc:
-        details = "\n".join(f"- {issue}" for issue in exc.issues)
-        suffix = f"\n{details}" if details else ""
-        raise TrendCLIError(f"{exc.user_message}{suffix}") from exc
+        raise _market_data_validation_cli_error(
+            exc,
+            path,
+            config=config,
+            date_column=str(date_column),
+        ) from exc
     if df is None:
         raise FileNotFoundError(str(path))
     return df
@@ -605,9 +712,11 @@ def _confirm_ui_date_fixes(
     try:
         issues = inspect_ui_date_issues(data_path, date_column=date_column)
     except MarketDataValidationError as exc:
-        details = "\n".join(f"- {issue}" for issue in exc.issues)
-        suffix = f"\n{details}" if details else ""
-        raise TrendCLIError(f"{exc.user_message}{suffix}") from exc
+        raise _market_data_validation_cli_error(
+            exc,
+            data_path,
+            date_column=date_column,
+        ) from exc
 
     has_fixable = issues.has_corrections or issues.total_droppable_rows > 0
     if not has_fixable or yes:
@@ -658,9 +767,7 @@ def _prepare_ui_command_inputs(
             missing_limit=model_state.get("missing_limit"),
         )
     except MarketDataValidationError as exc:
-        details = "\n".join(f"- {issue}" for issue in exc.issues)
-        suffix = f"\n{details}" if details else ""
-        raise TrendCLIError(f"{exc.user_message}{suffix}") from exc
+        raise _market_data_validation_cli_error(exc, data_path) from exc
 
     if summary.corrected_dates or summary.dropped_rows or summary.dropped_columns:
         changes = []

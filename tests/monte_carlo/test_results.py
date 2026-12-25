@@ -703,18 +703,18 @@ def test_results_frame_includes_terminal_wealth_and_time_underwater(
     frame = build_results_frame([drawdown, monotone]).set_index("strategy")
 
     assert {"terminal_wealth", "time_underwater"} <= set(frame.columns)
-    # Normalised NAV: 1.0, 1.10, 0.88, 0.924, 1.155, 1.1781. The peak of 1.10 is
-    # breached for exactly two periods (0.88, 0.924) before recovering to 1.155.
+    # Opening NAV 1.0, then compounded path. Peak 1.155 is breached for two periods
+    # (0.924, 0.9702) before recovering.
     assert frame.loc["drawdown", "time_underwater"] == 2
     assert frame.loc["drawdown", "terminal_wealth"] == pytest.approx(
-        1.10 * 0.80 * 1.05 * 1.25 * 1.02
+        1.05 * 1.10 * 0.80 * 1.05 * 1.25 * 1.02
     )
     assert drawdown.nav_series is not None
     assert frame.loc["drawdown", "terminal_wealth"] == pytest.approx(
         drawdown.nav_series.iloc[-1] / drawdown.nav_series.iloc[0]
     )
     assert frame.loc["monotone", "time_underwater"] == 0
-    assert frame.loc["monotone", "terminal_wealth"] == pytest.approx(1.01**5)
+    assert frame.loc["monotone", "terminal_wealth"] == pytest.approx(1.01**6)
 
 
 @pytest.mark.parametrize("fmt", ["csv", "json", "parquet"])
@@ -740,7 +740,73 @@ def test_export_results_round_trips_terminal_wealth_and_time_underwater(
     summary = readers[fmt](exported[f"summary_{fmt}"])
     for frame in (loaded, summary):
         assert frame.loc[0, "time_underwater"] == 2
-        assert frame.loc[0, "terminal_wealth"] == pytest.approx(1.1781)
+        assert frame.loc[0, "terminal_wealth"] == pytest.approx(1.237005)
+
+
+def test_terminal_wealth_includes_the_first_period(monkeypatch: pytest.MonkeyPatch) -> None:
+    tail = [0.01, 0.01, 0.01, 0.01, 0.01]
+    mild_first = pd.Series([0.005, *tail], index=_NAV_DATES)
+    severe_first = pd.Series([-0.50, *tail], index=_NAV_DATES)
+
+    mild = _evaluate_with_user_returns(monkeypatch, mild_first, "mild")
+    severe = _evaluate_with_user_returns(monkeypatch, severe_first, "severe")
+
+    mild_product = float((1.0 + mild_first).prod())
+    severe_product = float((1.0 + severe_first).prod())
+    assert mild.metrics["terminal_wealth"] == pytest.approx(mild_product)
+    assert severe.metrics["terminal_wealth"] == pytest.approx(severe_product)
+    assert mild.metrics["time_underwater"] == 0
+    assert severe.metrics["time_underwater"] > 0
+    for evaluation in (mild, severe):
+        assert evaluation.nav_series is not None
+        assert float(evaluation.nav_series.iloc[0]) == pytest.approx(1.0)
+        assert evaluation.nav_series.index[0] == pd.Timestamp("2023-12-31")
+        assert len(evaluation.nav_series) == len(_NAV_DATES) + 1
+
+
+def test_terminal_wealth_first_period_regression_fails_with_legacy_nav_division(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break guard: dividing by the first compounded value drops the first return."""
+    import numpy as np
+
+    def legacy_nav_extract(
+        self: MonteCarloRunner,
+        run_result: Any,
+        context: _PathContext,
+        *,
+        returns: pd.Series | None = None,
+    ) -> pd.Series | None:
+        if returns is None:
+            returns = self._resolve_nav_return_series(run_result)
+        if not isinstance(returns, pd.Series) or returns.empty:
+            return None
+        returns = returns.astype(float)
+        returns = returns.replace([np.inf, -np.inf], np.nan).dropna()
+        if returns.empty:
+            return None
+        nav_index = self._coerce_nav_index(returns.index, run_result, context, len(returns))
+        if nav_index is None:
+            return None
+        returns = pd.Series(returns.to_numpy(), index=nav_index, name=returns.name)
+        nav = (1.0 + returns.fillna(0.0)).cumprod()
+        nav = nav.replace([np.inf, -np.inf], np.nan).dropna()
+        if nav.empty:
+            return None
+        first = float(nav.iloc[0])
+        if not np.isfinite(first) or first <= 0.0:
+            return None
+        nav = nav / first
+        nav.name = "NAV"
+        return nav
+
+    monkeypatch.setattr(MonteCarloRunner, "_extract_nav_series", legacy_nav_extract)
+    tail = [0.01, 0.01, 0.01, 0.01, 0.01]
+    mild_first = pd.Series([0.005, *tail], index=_NAV_DATES)
+    mild = _evaluate_with_user_returns(monkeypatch, mild_first, "mild-legacy")
+    expected = float((1.0 + mild_first).prod())
+    with pytest.raises(AssertionError):
+        assert mild.metrics["terminal_wealth"] == pytest.approx(expected)
 
 
 def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(

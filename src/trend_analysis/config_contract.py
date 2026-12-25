@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any, Callable, Mapping
 
 from trend.config_schema import CoreConfigError
@@ -153,17 +154,16 @@ def resolve_portfolio_cost_bps(
     return float(per_trade_bps or 0.0), float(half_spread_bps or 0.0)
 
 
-def resolve_pipeline_monthly_cost(
+SINGLE_PERIOD_IGNORED_COST_WARNING_CODE = "single_period_turnover_cost_ignored"
+
+
+def resolve_run_monthly_cost(
     run_cfg: Any,
-    portfolio_cfg: Any,
     *,
     section_get: SectionGet = mapping_get,
 ) -> float:
-    """Resolve the decimal per-period cost sent to the shared analysis pipeline."""
+    """Return the validated flat ``run.monthly_cost`` decimal per-period fee."""
 
-    tc_bps, slippage_bps = resolve_portfolio_cost_bps(portfolio_cfg, section_get=section_get)
-    if tc_bps > 0.0 or slippage_bps > 0.0:
-        return (tc_bps + slippage_bps) / 10000.0
     try:
         monthly_cost = float(section_get(run_cfg, "monthly_cost", 0.0) or 0.0)
     except (TypeError, ValueError) as exc:
@@ -171,3 +171,70 @@ def resolve_pipeline_monthly_cost(
     if not math.isfinite(monthly_cost) or monthly_cost < 0:
         raise CoreConfigError("run.monthly_cost must be finite and non-negative")
     return monthly_cost
+
+
+def resolve_pipeline_monthly_cost(
+    run_cfg: Any,
+    portfolio_cfg: Any,
+    *,
+    section_get: SectionGet = mapping_get,
+    allow_bps_monthly: bool = True,
+) -> float:
+    """Resolve the decimal per-period cost sent to the shared analysis pipeline.
+
+    With ``allow_bps_monthly`` (the multi-period default) positive
+    ``portfolio.cost_model`` bps are translated into an equivalent flat
+    per-period cost. Single-period callers pass ``allow_bps_monthly=False`` so
+    only ``run.monthly_cost`` is charged; the cost model is still validated.
+    """
+
+    tc_bps, slippage_bps = resolve_portfolio_cost_bps(portfolio_cfg, section_get=section_get)
+    if allow_bps_monthly and (tc_bps > 0.0 or slippage_bps > 0.0):
+        return (tc_bps + slippage_bps) / 10000.0
+    return resolve_run_monthly_cost(run_cfg, section_get=section_get)
+
+
+def single_period_ignored_cost_bps(
+    portfolio_cfg: Any,
+    *,
+    section_get: SectionGet = mapping_get,
+) -> dict[str, float]:
+    """Return positive turnover-cost fields that single-period runs do not charge."""
+
+    per_trade_bps, half_spread_bps = resolve_portfolio_cost_bps(
+        portfolio_cfg, section_get=section_get
+    )
+    ignored: dict[str, float] = {}
+    if per_trade_bps > 0.0:
+        ignored["per_trade_bps"] = per_trade_bps
+    if half_spread_bps > 0.0:
+        ignored["half_spread_bps"] = half_spread_bps
+    return ignored
+
+
+def resolve_single_period_monthly_cost(
+    run_cfg: Any,
+    portfolio_cfg: Any,
+    *,
+    section_get: SectionGet = mapping_get,
+) -> float:
+    """Resolve the flat per-period cost for a single-period run.
+
+    Turnover-based ``portfolio.cost_model`` costs are charged only by the
+    multi-period engine. A single-period run charges ``run.monthly_cost`` alone
+    and emits a ``UserWarning`` for each positive cost-model field it ignores.
+    """
+
+    for field, value in single_period_ignored_cost_bps(
+        portfolio_cfg, section_get=section_get
+    ).items():
+        warnings.warn(
+            f"portfolio.cost_model.{field}={value:g} is ignored on single-period runs; "
+            "turnover-based costs are charged only by the multi-period engine. "
+            "Use run.monthly_cost for a flat per-period fee.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return resolve_pipeline_monthly_cost(
+        run_cfg, portfolio_cfg, section_get=section_get, allow_bps_monthly=False
+    )

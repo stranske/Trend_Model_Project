@@ -35,8 +35,8 @@ Access at http://localhost:8501
 # Launch Streamlit
 trend app
 
-# Run analysis from TOML config
-trend run -c config/trend.toml
+# Run analysis from a supported YAML config
+trend run -c config/demo.yml
 ```
 
 ## Data

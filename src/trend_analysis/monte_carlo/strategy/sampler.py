@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 import random
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -201,10 +202,80 @@ def _next_name(prefix: str, index: int, existing: set[str]) -> tuple[str, int]:
         index += 1
 
 
-def _coerce_constraints(constraints: Sequence[ConstraintFn] | None) -> tuple[ConstraintFn, ...]:
-    if constraints is None:
-        return ()
-    return tuple(constraints)
+def build_top_n_constraint(universe_size: int) -> ConstraintFn:
+    """Return a constraint rejecting ``portfolio.rank.n`` draws above ``universe_size``."""
+    if (
+        isinstance(universe_size, bool)
+        or not isinstance(universe_size, numbers.Integral)
+        or int(universe_size) < 0
+    ):
+        raise ValueError("universe_size must be a non-negative integer")
+    resolved_universe_size = int(universe_size)
+
+    def _top_n_constraint(overrides: Mapping[str, Any]) -> ConstraintResult:
+        portfolio = overrides.get("portfolio")
+        if not isinstance(portfolio, Mapping):
+            return True
+        rank = portfolio.get("rank")
+        if not isinstance(rank, Mapping) or "n" not in rank:
+            return True
+        requested = rank.get("n")
+        if requested is None:
+            return True
+        if isinstance(requested, bool) or not isinstance(requested, numbers.Real):
+            return (
+                False,
+                f"portfolio.rank.n ({requested!r}) must be a positive integer <= universe size ({resolved_universe_size})",
+            )
+        if isinstance(requested, numbers.Integral):
+            requested_int = int(requested)
+            if requested_int <= 0:
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested_int}) must be a positive integer <= universe size ({resolved_universe_size})",
+                )
+        else:
+            try:
+                requested_float = float(requested)
+            except OverflowError:
+                if requested <= 0:
+                    return (
+                        False,
+                        f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
+                    )
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested}) exceeds investable universe size ({resolved_universe_size})",
+                )
+            if (
+                not math.isfinite(requested_float)
+                or requested_float <= 0
+                or not requested_float.is_integer()
+            ):
+                return (
+                    False,
+                    f"portfolio.rank.n ({requested}) must be a positive integer <= universe size ({resolved_universe_size})",
+                )
+            requested_int = int(requested_float)
+        if requested_int > resolved_universe_size:
+            return (
+                False,
+                f"portfolio.rank.n ({requested_int}) exceeds investable universe size ({resolved_universe_size})",
+            )
+        return True
+
+    return _top_n_constraint
+
+
+def _coerce_constraints(
+    constraints: Sequence[ConstraintFn] | None,
+    *,
+    top_n_constraint: ConstraintFn | None = None,
+) -> tuple[ConstraintFn, ...]:
+    resolved: list[ConstraintFn] = list(constraints) if constraints is not None else []
+    if top_n_constraint is not None:
+        resolved.append(top_n_constraint)
+    return tuple(resolved)
 
 
 def sample_strategy_variants(
@@ -213,6 +284,7 @@ def sample_strategy_variants(
     *,
     seed: int | None = None,
     constraints: Sequence[ConstraintFn] | None = None,
+    top_n_constraint: ConstraintFn | None = None,
     max_rejection_attempts: int = 1000,
     name_prefix: str = "sampled",
     existing_names: Sequence[str] | None = None,
@@ -231,12 +303,14 @@ def sample_strategy_variants(
         )
 
     rng = random.Random(seed)
-    constraint_fns = _coerce_constraints(constraints)
+    constraint_fns = _coerce_constraints(constraints, top_n_constraint=top_n_constraint)
     names = set(existing_names or [])
     name_index = 1
     accepted: list[StrategyVariant] = []
     seen_overrides: set[Any] = set()
     rejection_count = 0
+    last_rejection_reason: str | None = None
+    last_constraint_reason: str | None = None
 
     while len(accepted) < n_strategies:
         overrides: dict[str, Any] = {}
@@ -247,6 +321,7 @@ def sample_strategy_variants(
         frozen = _freeze(overrides)
         if frozen in seen_overrides:
             rejection_count += 1
+            last_rejection_reason = "duplicate sampled config"
             logger.info(
                 "Rejected duplicate sampled config (attempt %s): overrides=%s",
                 rejection_count,
@@ -262,6 +337,8 @@ def sample_strategy_variants(
                     ok, reason = result
                 if not ok:
                     rejection_count += 1
+                    last_rejection_reason = reason
+                    last_constraint_reason = reason
                     logger.info(
                         "Rejected sampled config (attempt %s): %s; overrides=%s",
                         rejection_count,
@@ -276,9 +353,11 @@ def sample_strategy_variants(
                 accepted.append(StrategyVariant(name=name, overrides=overrides))
 
         if rejection_count >= max_rejection_attempts and len(accepted) < n_strategies:
+            detail_reason = last_constraint_reason or last_rejection_reason
+            detail = f": {detail_reason}" if detail_reason else ""
             raise RuntimeError(
                 "Exceeded max_rejection_attempts while sampling strategies "
-                f"({max_rejection_attempts})"
+                f"({max_rejection_attempts}){detail}"
             )
 
     return accepted
@@ -288,6 +367,7 @@ __all__ = [
     "CategoricalDistribution",
     "DiscreteDistribution",
     "UniformDistribution",
+    "build_top_n_constraint",
     "parse_distribution",
     "parse_sampling_config",
     "sample_strategy_variants",

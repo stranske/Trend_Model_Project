@@ -16,7 +16,6 @@ from trend_analysis.config_contract import (
 from trend_analysis.multi_period import run as run_mp
 from trend_analysis.multi_period.engine import (
     _resolve_pipeline_monthly_cost,
-    _resolve_portfolio_cost_bps,
     _resolve_portfolio_weighting,
 )
 from trend_analysis.pipeline_entrypoints import (
@@ -82,7 +81,7 @@ def _multi_period_cfg(portfolio: dict[str, object]) -> Config:
 
 
 def test_same_config_same_numbers_across_entrypoints(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same portfolio config yields matching costs and weighting on both paths."""
+    """Weighting matches on both paths; turnover bps are charged only multi-period."""
 
     portfolio = {
         "cost_model": {"per_trade_bps": 12, "half_spread_bps": 3},
@@ -91,32 +90,27 @@ def test_same_config_same_numbers_across_entrypoints(monkeypatch: pytest.MonkeyP
     run = {"monthly_cost": 0.0}
     returns = _parity_returns_frame()
 
-    single_cost = _resolve_single_period_monthly_cost(portfolio, run)
-    multi_tc_bps, multi_half_spread_bps = _resolve_portfolio_cost_bps(portfolio)
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        single_cost = _resolve_single_period_monthly_cost(portfolio, run)
     multi_cost = _resolve_pipeline_monthly_cost(
         run,
         portfolio,
     )
     _, _, _, _, multi_weighting = _resolve_portfolio_weighting(portfolio)
 
-    assert single_cost == multi_cost == pytest.approx(0.0015)
+    assert single_cost == 0.0
+    assert multi_cost == pytest.approx(0.0015)
     assert _resolve_single_period_weighting_scheme(portfolio, dict.get) == multi_weighting
-
-    gross_return = 0.01
-    zero_cost = _resolve_single_period_monthly_cost(
-        {"cost_model": {"per_trade_bps": 0, "half_spread_bps": 0}}, run
-    )
-    assert gross_return - single_cost < gross_return - zero_cost
-    assert gross_return - multi_cost < gross_return - zero_cost
 
     zero_portfolio = dict(portfolio)
     zero_portfolio["cost_model"] = {"per_trade_bps": 0.0, "half_spread_bps": 0.0}
 
     single_zero = api.run_simulation(_single_period_cfg(zero_portfolio), returns)
-    single_charged = api.run_simulation(_single_period_cfg(portfolio), returns)
+    with pytest.warns(UserWarning, match="ignored on single-period runs"):
+        single_charged = api.run_simulation(_single_period_cfg(portfolio), returns)
     assert single_charged.portfolio is not None
     assert single_zero.portfolio is not None
-    assert single_charged.portfolio.mean() < single_zero.portfolio.mean()
+    pd.testing.assert_series_equal(single_charged.portfolio, single_zero.portfolio)
 
     mp_zero = run_mp(_multi_period_cfg(zero_portfolio), returns.copy())
     mp_charged = run_mp(_multi_period_cfg(portfolio), returns.copy())
@@ -156,9 +150,8 @@ def test_typed_portfolio_cost_model_preserves_canonical_values() -> None:
     )
 
     assert resolve_portfolio_cost_bps(portfolio) == (12.0, 3.0)
-    assert _resolve_single_period_monthly_cost(portfolio, {"monthly_cost": 0.0}) == pytest.approx(
-        0.0015
-    )
+    with pytest.warns(UserWarning, match="per_trade_bps=12 is ignored"):
+        assert _resolve_single_period_monthly_cost(portfolio, {"monthly_cost": 0.0}) == 0.0
 
 
 def test_empty_cost_model_keeps_run_monthly_cost() -> None:

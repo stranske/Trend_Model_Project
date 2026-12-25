@@ -354,9 +354,13 @@ def _resolve_pipeline_monthly_cost(
     run_cfg: Mapping[str, Any],
     portfolio_cfg: Mapping[str, Any],
 ) -> float:
-    """Return decimal per-period cost for delegated non-threshold analysis."""
+    """Return decimal per-period cost for delegated non-threshold analysis.
 
-    return _shared_resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg)
+    Multi-period runs keep the bps-to-monthly equivalence; single-period runs
+    use ``resolve_single_period_monthly_cost`` instead.
+    """
+
+    return _shared_resolve_pipeline_monthly_cost(run_cfg, portfolio_cfg, allow_bps_monthly=True)
 
 
 def _period_turnover_cost(
@@ -1973,13 +1977,34 @@ def run(
     # Compute inception dates once per run and null-out values before the
     # inferred inception date.
     # ------------------------------------------------------------------
+    inception_mask_dropped: list[str] = []
     try:
         from ..data import compute_inception_dates
 
         inception_raw = compute_inception_dates(cleaned)
+        benchmarks_cfg_for_mask = cast(object, getattr(cfg, "benchmarks", None))
+        benchmarks_cfg_mapping_for_mask: Mapping[str, Any] | None = (
+            benchmarks_cfg_for_mask if isinstance(benchmarks_cfg_for_mask, Mapping) else None
+        )
+        inception_mask_skip_cols: set[str] = set()
+        if risk_free_column_cfg:
+            inception_mask_skip_cols.add(str(risk_free_column_cfg))
+        if benchmarks_cfg_mapping_for_mask:
+            for bench_col in _canonical_benchmark_columns(
+                benchmarks_cfg_mapping_for_mask,
+                available_columns=cleaned.columns,
+            ):
+                inception_mask_skip_cols.add(str(bench_col))
+        portfolio_cfg = getattr(cfg, "portfolio", None) or {}
+        if isinstance(portfolio_cfg, Mapping):
+            indices_for_mask = cast(list[str] | None, portfolio_cfg.get("indices_list")) or []
+            inception_mask_skip_cols |= {str(col) for col in indices_for_mask}
         # Apply: before inception -> NaN; never-active columns -> NaN
         for col, inc in inception_raw.items():
             if col not in cleaned.columns:
+                continue
+            if str(col) in inception_mask_skip_cols:
+                # Flat risk-free / benchmark / index series are valid inputs.
                 continue
             if inc is None:
                 cleaned[col] = np.nan
@@ -1990,14 +2015,18 @@ def run(
                 pass
 
         # Drop columns that are entirely missing after masking.
+        columns_before_mask = set(cleaned.columns)
         cleaned = cleaned.dropna(axis=1, how="all")
+        inception_mask_dropped = sorted(columns_before_mask - set(cleaned.columns))
         # Persist for debugging/export consumers.
         cleaned.attrs = dict(cleaned.attrs)
+        if inception_mask_dropped:
+            cleaned.attrs["inception_mask_dropped"] = inception_mask_dropped
         cleaned.attrs["inception_dates"] = {
             k: (v.strftime("%Y-%m-%d") if v is not None else None) for k, v in inception_raw.items()
         }
     except Exception:  # pragma: no cover - defensive
-        pass
+        inception_mask_dropped = []
 
     membership_required = bool(data_settings.get("universe_membership_path"))
     membership_frame = membership if membership is not None else None
@@ -2050,6 +2079,10 @@ def run(
         "missing_policy_spec": policy_spec,
         "missing_policy_message": missing_policy_diagnostic.get("message"),
     }
+    if inception_mask_dropped:
+        missing_policy_metadata["dropped_asset_details"] = [
+            {"name": name, "reason": "inception_mask"} for name in inception_mask_dropped
+        ]
     tc_bps, slippage_bps = _resolve_portfolio_cost_bps(cfg.portfolio)
     resolved_monthly_cost = _resolve_pipeline_monthly_cost(
         getattr(cfg, "run", {}) or {},

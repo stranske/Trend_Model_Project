@@ -151,14 +151,21 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         print(f"Scenario {command} failed: {exc}", file=sys.stderr)
         return 1
     formats: list[str] = []
+    price_history: pd.DataFrame | None = None
     if command == "run":
         try:
             _apply_overrides(scenario, args)
             formats = _parse_formats(getattr(args, "formats", None)) or ["csv"]
-        except ValueError as exc:
+            if getattr(args, "data", None):
+                price_history = load_price_history(Path(args.data))
+        except (MarketDataValidationError, OSError, ValueError) as exc:
             print(f"Scenario run failed: {exc}", file=sys.stderr)
             return 1
-    errors = validate_mc_scenario(scenario)
+    errors = (
+        validate_mc_scenario(scenario, price_history=price_history)
+        if price_history is not None
+        else validate_mc_scenario(scenario)
+    )
     if errors:
         print(f"Scenario '{scenario.name}' failed validation:", file=sys.stderr)
         for error in errors:
@@ -172,7 +179,6 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         )
         return 0
     try:
-        price_history = load_price_history(Path(args.data)) if getattr(args, "data", None) else None
         settings = _resolved_mc_settings(scenario)
         progress_callback, close_progress = _build_progress_callback(
             total=int(settings.n_paths) if settings.n_paths is not None else 0,
@@ -180,6 +186,8 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         )
         try:
             runner = MonteCarloRunner(scenario, base_config=None, price_history=price_history)
+            # Pre-flight check: warn about manual_list funds missing from data
+            _warn_manual_funds_missing(runner, price_history)
             results = runner.run(
                 progress_callback=progress_callback,
                 jobs=getattr(args, "jobs", None),
@@ -212,18 +220,66 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         print(f"Scenario run failed: {exc}", file=sys.stderr)
         return 2
     failed_evaluations = count_failed_evaluations(results)
+    total_evaluations = _count_total_evaluations(results)
+    usable_evaluations = max(total_evaluations - failed_evaluations, 0)
+    results_files = [
+        Path(path).name for key, path in exported.items() if key.startswith("results_")
+    ]
+    results_hint = ", ".join(results_files) if results_files else "exported results"
     if failed_evaluations > 0:
-        results_files = [
-            Path(path).name for key, path in exported.items() if key.startswith("results_")
-        ]
-        results_hint = ", ".join(results_files) if results_files else "exported results"
-        print(
-            f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
-            f"(see reason_code in {results_hint}).",
-            file=sys.stderr,
-        )
+        # Build a summary of failed strategies with their reason codes
+        frame = getattr(results, "results_frame", None)
+        failed_strategies: dict[str, set[str]] = {}
+        if isinstance(frame, pd.DataFrame) and "reason_code" in frame.columns:
+            failed_rows = frame[frame["reason_code"].notna()]
+            for _, row in failed_rows.iterrows():
+                strategy = row.get("strategy")
+                reason = row.get("reason_code")
+                if strategy and reason:
+                    if strategy not in failed_strategies:
+                        failed_strategies[strategy] = set()
+                    failed_strategies[strategy].add(str(reason))
+        # Format the warning message
+        if failed_strategies:
+            strategy_details = "; ".join(
+                f"{strategy}: {', '.join(sorted(reasons))}"
+                for strategy, reasons in sorted(failed_strategies.items())
+            )
+            print(
+                f"Warning: {failed_evaluations} strategy evaluation(s) produced no result: "
+                f"{strategy_details} (see {results_hint}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
+                f"(see reason_code in {results_hint}).",
+                file=sys.stderr,
+            )
+    if usable_evaluations == 0:
+        if results.errors:
+            print(
+                "Monte Carlo run failed: no strategy evaluation produced a usable result "
+                f"({len(results.errors)} error(s); see {results_hint} in {output_dir}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Monte Carlo run failed: all strategy evaluations produced no result "
+                f"(see reason_code in {results_hint}; output: {output_dir}).",
+                file=sys.stderr,
+            )
+        return 1
     print(f"Monte Carlo run completed. Output: {output_dir}")
     return 0
+
+
+def _count_total_evaluations(results: MonteCarloResults) -> int:
+    frame = getattr(results, "results_frame", None)
+    if isinstance(frame, pd.DataFrame) and len(frame) > 0:
+        return int(len(frame))
+    evaluations = getattr(results, "evaluations", ()) or ()
+    return len(evaluations)
 
 
 def _parse_tags(raw: Sequence[str] | None) -> list[str]:
@@ -490,6 +546,49 @@ def validate_mc_risk_free_history(
     return runner.validate_risk_free_preflight(price_history)
 
 
+def _warn_manual_funds_missing(
+    runner: MonteCarloRunner, price_history: pd.DataFrame | None
+) -> None:
+    """Warn about manual_list funds that are missing from the data columns."""
+    if price_history is None or price_history.empty:
+        return
+    available_columns = set(price_history.columns)
+    try:
+        resolved_strategies = runner.resolve_strategies(history=price_history)
+    except (OSError, TypeError, ValueError, RuntimeError):
+        return
+    for strategy in resolved_strategies:
+        overrides = getattr(strategy, "overrides", {})
+        if not isinstance(overrides, Mapping):
+            continue
+        portfolio = overrides.get("portfolio")
+        if not isinstance(portfolio, Mapping):
+            continue
+        if portfolio.get("selection_mode") != "manual":
+            continue
+        manual_list = portfolio.get("manual_list")
+        if not isinstance(manual_list, (list, tuple)):
+            continue
+        manual_funds = set(manual_list)
+        missing_funds = manual_funds - available_columns
+        if missing_funds:
+            present_funds = manual_funds & available_columns
+            if present_funds:
+                # Some funds are present, some are missing
+                print(
+                    f"Warning: strategy '{strategy.name}': manual_list contains "
+                    f"missing funds {sorted(missing_funds)}; present funds: {sorted(present_funds)}",
+                    file=sys.stderr,
+                )
+            else:
+                # All funds are missing
+                print(
+                    f"Warning: strategy '{strategy.name}': all manual_list funds "
+                    f"{sorted(missing_funds)} are missing from data columns",
+                    file=sys.stderr,
+                )
+
+
 def validate_mc_scenario(
     scenario: MonteCarloScenario,
     *,
@@ -534,8 +633,8 @@ def validate_mc_scenario(
     if check_risk_free and isinstance(price_history, pd.DataFrame):
         errors.extend(runner.validate_risk_free_preflight(price_history))
     try:
-        resolved_strategies = runner.resolve_strategies()
-    except (TypeError, ValueError) as exc:
+        resolved_strategies = runner.resolve_strategies(history=price_history)
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
         errors.append(f"strategy_set: {exc}")
     else:
         for strategy in resolved_strategies:

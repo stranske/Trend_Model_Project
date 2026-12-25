@@ -47,10 +47,11 @@ For detailed explanations of each configuration parameter, see the [Model Config
 ## 4. Configuration presets
 
 Ready-made presets live in `config/presets/` and provide sensible defaults for common risk profiles.
-Select a preset on the Streamlit **Configure** page or load it from the command line:
+Select a preset on the Streamlit **Configure** page or apply one from the command line
+on top of a full YAML configuration with `--preset`:
 
 ```bash
-PYTHONPATH=./src python -m trend.cli run -c config/presets/balanced.yml
+trend run -c config/demo.yml --preset balanced
 ```
 
 Replace `balanced` with `conservative` or `aggressive` as needed. See
@@ -62,7 +63,7 @@ parameters (window, lag, volatility scaling, and z-score toggle) are injected
 before the analysis starts:
 
 ```bash
-trend run -c config/demo.yml --returns data/returns.csv --preset Aggressive
+trend run -c config/demo.yml --returns demo/demo_returns.csv --preset Aggressive
 ```
 
 On the Streamlit side the **Trend Signal Settings** card mirrors the registry.
@@ -339,6 +340,9 @@ realistic implementation:
 - `portfolio.cost_model.half_spread_bps` – optional extra spread per turnover
    event to mimic fill slippage. Defaults to `0`. Positive values reduce the
    first post-rebalance return by the specified number of basis points.
+   Like `per_trade_bps`, it is charged only by the multi-period engine; a
+   single-period run ignores it, emits a `UserWarning`, and records a
+   `single_period_turnover_cost_ignored` entry in `RunResult.warnings`.
 - `run.monthly_cost` – flat decimal per-period fee subtracted from every fund
    return before portfolio statistics are calculated. For example, `0.001`
    subtracts 10 bps from each monthly return. This is not scaled by turnover or

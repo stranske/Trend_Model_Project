@@ -13,7 +13,7 @@ metrics:
   return_ann: 0.1
 signals:
   window: 126
-  min_periods: 90
+  min_periods: 5
   lag: 1
   vol_adjust: true
   vol_target: 0.08
