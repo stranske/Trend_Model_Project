@@ -55,18 +55,58 @@ def test_dropped_fund_named_in_summary() -> None:
     blank_details = _summary_details(
         drops=[{"name": "BlankFund", "reason": "blank_column"}],
     )
-    inception_details = _summary_details(
-        drops=[{"name": "GhostFund", "reason": "inception_mask"}],
+    summary_blank = export.format_summary_text(
+        blank_details, "2020-01", "2020-06", "2020-07", "2020-12"
     )
+    assert "BlankFund" in summary_blank
+    assert "blank column" in summary_blank
+    assert "Excluded funds:" in summary_blank
 
-    for label, details, fund, reason_phrase in (
-        ("blank column", blank_details, "BlankFund", "blank column"),
-        ("inception mask", inception_details, "GhostFund", "inception mask"),
-    ):
-        summary = export.format_summary_text(details, "2020-01", "2020-06", "2020-07", "2020-12")
-        assert fund in summary, label
-        assert reason_phrase in summary, label
-        assert "Excluded funds:" in summary, label
+    mp_cfg = load_config("config/demo.yml")
+    mp_returns = pd.read_csv("demo/demo_returns.csv")
+    ghost = mp_returns["Mgr_01"].copy()
+    ghost[:] = 0.0
+    mp_returns["GhostFund"] = ghost
+    mp_result = api.run_simulation(mp_cfg, mp_returns)
+    mp_details = mp_result.details if isinstance(mp_result.details, dict) else {}
+    mp_quality = mp_details.get("data_quality") or {}
+    mp_dropped = mp_quality.get("dropped") if isinstance(mp_quality, dict) else []
+    assert {"name": "GhostFund", "reason": "inception_mask"} in [
+        {"name": row.get("name"), "reason": row.get("reason")} for row in mp_dropped
+    ]
+    sample_split = mp_cfg.sample_split if isinstance(mp_cfg.sample_split, dict) else {}
+    mp_summary = export.format_summary_text(
+        mp_details,
+        str(sample_split.get("in_start", "2015-01")),
+        str(sample_split.get("in_end", "2022-12")),
+        str(sample_split.get("out_start", "2023-01")),
+        str(sample_split.get("out_end", "2024-12")),
+    )
+    assert "GhostFund" in mp_summary
+    assert "inception mask" in mp_summary
+    assert "Excluded funds:" in mp_summary
+
+    mp_export_dir = pathlib.Path(tempfile.mkdtemp())
+    mp_payload: dict[str, pd.DataFrame] = {"metrics": mp_result.metrics}
+    export.append_data_quality_section(mp_payload, mp_details)
+    export.export_data(mp_payload, str(mp_export_dir / "analysis"), formats=["json"])
+    mp_quality_json = mp_export_dir / "analysis_data_quality.json"
+    assert mp_quality_json.exists()
+    mp_quality_rows = json.loads(mp_quality_json.read_text(encoding="utf-8"))
+    assert any(row.get("Fund") == "GhostFund" for row in mp_quality_rows)
+
+    sp_cfg = load_config("config/single_period.yml")
+    sp_returns = pd.read_csv("demo/demo_returns.csv")
+    sp_returns.loc[60:90, "Mgr_07"] = None
+    sp_returns.attrs["market_data"] = {
+        "metadata": {"missing_policy_dropped": ["Mgr_07"]},
+    }
+    sp_result = api.run_simulation(sp_cfg, sp_returns)
+    sp_policy_warnings = [
+        w for w in (sp_result.warnings or []) if w.get("code") == "missing_data_policy"
+    ]
+    assert sp_policy_warnings
+    assert "Mgr_07" in (sp_policy_warnings[0].get("dropped_assets") or [])
 
     tmp = pathlib.Path(tempfile.mkdtemp())
     base = yaml.safe_load(open("config/single_period.yml"))
