@@ -98,7 +98,7 @@ def _documented_config_payload(
     }
 
 
-def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
+def test_groups_accepted_and_cap_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Documented example loads cleanly, caps are enforced, and missing mappings fail pre-run."""
     csv_path = tmp_path / "returns.csv"
     returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
@@ -208,6 +208,20 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path) -> None:
         issue.path == "portfolio.constraints.groups.GhostFund" for issue in res_unknown_asset.errors
     )
 
+    # 5. Schema deliberate-break gate: without `groups` in schema, documented example fails pre-run.
+    schema = load_schema()
+    broken_schema = copy.deepcopy(schema)
+    constraints_props = broken_schema["properties"]["portfolio"]["properties"]["constraints"][
+        "properties"
+    ]
+    constraints_props.pop("groups")
+    monkeypatch.setattr(config_validation, "load_schema", lambda: broken_schema)
+    broken_result = validate_config(doc_payload, base_path=tmp_path)
+    assert not broken_result.valid
+    assert any(issue.path == "portfolio.constraints.groups" for issue in broken_result.errors)
+    monkeypatch.setattr(config_validation, "load_schema", schema_validation.load_schema)
+    assert validate_config(doc_payload, base_path=tmp_path).valid
+
 
 def test_collect_group_constraint_errors_blank_group_name(tmp_path: Path) -> None:
     """load() uses collect_group_constraint_errors; blank group names must fail pre-run."""
@@ -228,33 +242,6 @@ def test_collect_group_constraint_errors_blank_group_name(tmp_path: Path) -> Non
     cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     with pytest.raises(ValueError, match="portfolio.constraints.groups.FundB"):
         load(cfg_path)
-
-
-def test_groups_schema_deliberate_break_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Acceptance deliberate-break: without schema `groups`, the documented example fails pre-run."""
-    schema = load_schema()
-    broken_schema = copy.deepcopy(schema)
-    constraints_props = broken_schema["properties"]["portfolio"]["properties"]["constraints"][
-        "properties"
-    ]
-    constraints_props.pop("groups")
-
-    monkeypatch.setattr(config_validation, "load_schema", lambda: broken_schema)
-
-    csv_path = tmp_path / "returns.csv"
-    _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
-    payload = _documented_config_payload(
-        csv_path, constraints=_portfolio_constraints_from_user_guide()
-    )
-    broken_result = validate_config(payload, base_path=tmp_path)
-    assert not broken_result.valid
-    assert any(issue.path == "portfolio.constraints.groups" for issue in broken_result.errors)
-
-    monkeypatch.setattr(config_validation, "load_schema", schema_validation.load_schema)
-    restored_result = validate_config(payload, base_path=tmp_path)
-    assert restored_result.valid, [issue.model_dump() for issue in restored_result.errors]
 
 
 def test_schema_declares_groups_as_string_mapping() -> None:
