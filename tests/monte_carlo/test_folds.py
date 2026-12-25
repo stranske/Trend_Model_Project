@@ -729,7 +729,10 @@ def test_runner_warns_when_explicit_fold_calibration_below_minimum(
     folds = runner._resolve_folds(history)
 
     assert len(folds) == 1
+    expected_label = folds[0].label
+    assert expected_label is not None
+    warning_messages = [record.message for record in caplog.records]
     assert any(
-        "calibration observations" in record.message and "minimum" in record.message
-        for record in caplog.records
-    )
+        expected_label in message and "calibration observations" in message and "minimum" in message
+        for message in warning_messages
+    ), f"expected fold label {expected_label!r} in warnings: {warning_messages!r}"
