@@ -4,7 +4,7 @@ import logging
 import random
 import sys
 import time
-from collections.abc import Mapping, Sized
+from collections.abc import Mapping, Sequence, Sized
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, SupportsInt, cast
 
@@ -136,7 +136,7 @@ class RunResult:
 
 def _merge_multi_period_drop_reporting(
     details: dict[str, Any],
-    period_results: list[Mapping[str, Any]],
+    period_results: Sequence[Mapping[str, Any]],
 ) -> None:
     """Combine per-period excluded-fund rows onto the aggregated details payload."""
 
