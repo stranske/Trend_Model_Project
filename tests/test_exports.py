@@ -140,12 +140,15 @@ def test_export_to_excel_formatters(tmp_path):
 
     df1 = pd.DataFrame({"A": [1]})
     df2 = pd.DataFrame({"B": [2]})
+    summary = pd.DataFrame({"C": [3]})
     export_to_excel(
-        {"sheet1": df1, "sheet2": df2},
+        {"sheet1": df1, "sheet2": df2, "summary": summary},
         str(tmp_path / "out.xlsx"),
         default_sheet_formatter=default,
     )
 
+    # ``default_sheet_formatter`` is reserved for the narrative summary sheet only
+    # so tabular exports such as ``data_quality`` keep plain DataFrame rendering.
     assert calls == ["fmt1", "default"]
 
 
