@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,60 @@ DELIBERATE_BREAK_NODE_IDS = [
 ]
 
 
-def _run_pytest(node_ids: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _node_id_parts(node_id: str) -> tuple[str, str]:
+    file_part, name_part = node_id.split("::", 1)
+    return file_part, name_part
+
+
+def _testcase_matches_node(tc: ET.Element, file_part: str, name_part: str) -> bool:
+    if tc.get("name") != name_part:
+        return False
+    tc_file = tc.get("file")
+    if tc_file:
+        normalized = Path(tc_file).as_posix()
+        return normalized.endswith(file_part) or normalized == file_part
+    expected_class = file_part.replace("/", ".").removesuffix(".py")
+    classname = tc.get("classname", "")
+    return classname == expected_class
+
+
+def assert_pre_fix_regression_junit(xml_path: Path, node_ids: list[str]) -> None:
+    """Require every regression node id to execute and record a failure (not skip/error/pass)."""
+    if not xml_path.is_file():
+        raise SystemExit(f"missing junit xml: {xml_path}")
+
+    root = ET.parse(xml_path).getroot()
+    suites = root.findall("testsuite") if root.tag == "testsuites" else [root]
+    collection_errors = sum(int(suite.get("errors", 0) or 0) for suite in suites)
+    if collection_errors:
+        raise SystemExit(
+            f"pre-fix pytest reported {collection_errors} error(s); "
+            "refusing to treat that as four recorded regression failures"
+        )
+
+    testcases = root.findall(".//testcase")
+    for node_id in node_ids:
+        file_part, name_part = _node_id_parts(node_id)
+        matched = [tc for tc in testcases if _testcase_matches_node(tc, file_part, name_part)]
+        if len(matched) != 1:
+            raise SystemExit(
+                f"expected exactly one junit testcase for {node_id}, found {len(matched)}"
+            )
+        tc = matched[0]
+        if tc.find("skipped") is not None:
+            raise SystemExit(f"pre-fix regression was skipped: {node_id}")
+        if tc.find("error") is not None:
+            raise SystemExit(f"pre-fix regression errored (not failed): {node_id}")
+        if tc.find("failure") is None:
+            raise SystemExit(f"pre-fix regression did not fail: {node_id}")
+
+
+def _run_pytest(
+    node_ids: list[str],
+    *,
+    cwd: Path,
+    junit_xml: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     cmd = [
         sys.executable,
         "-m",
@@ -38,6 +92,8 @@ def _run_pytest(node_ids: list[str], *, cwd: Path) -> subprocess.CompletedProces
         "-q",
         "--tb=no",
     ]
+    if junit_xml is not None:
+        cmd.extend(["--junitxml", str(junit_xml)])
     return subprocess.run(
         cmd,
         cwd=cwd,
@@ -79,7 +135,14 @@ def verify_pre_fix_regressions(head_test_file: Path) -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(head_test_file, dest)
             # deliberate-break gates rely on symbols that do not exist on the pre-fix tree.
-            pre_fix_result = _run_pytest(REGRESSION_NODE_IDS, cwd=worktree)
+            junit_path = Path(tmp) / "pre-fix-junit.xml"
+            pre_fix_result = _run_pytest(REGRESSION_NODE_IDS, cwd=worktree, junit_xml=junit_path)
+            try:
+                assert_pre_fix_regression_junit(junit_path, REGRESSION_NODE_IDS)
+            except SystemExit:
+                print(pre_fix_result.stdout)
+                print(pre_fix_result.stderr, file=sys.stderr)
+                raise
             if pre_fix_result.returncode == 0:
                 print(pre_fix_result.stdout)
                 print(pre_fix_result.stderr, file=sys.stderr)
