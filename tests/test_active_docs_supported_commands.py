@@ -405,6 +405,8 @@ def _parse_trend_cli_argv(command: str) -> list[str] | None:
         tokens = shlex.split(command)
     except ValueError:
         tokens = command.split()
+    while tokens and tokens[0] in {"$", "env"}:
+        tokens = tokens[1:]
     while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
         tokens = tokens[1:]
     if not tokens:
@@ -421,8 +423,18 @@ def _parse_trend_cli_argv(command: str) -> list[str] | None:
     return None
 
 
-def _extract_bash_commands_from_text(text: str) -> list[str]:
-    blocks = re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
+def _extract_cli_option(argv: list[str], flags: tuple[str, ...]) -> str | None:
+    for index, token in enumerate(argv[1:], start=1):
+        if token in flags:
+            return argv[index + 1] if index + 1 < len(argv) else ""
+        for flag in flags:
+            if flag.startswith("--") and token.startswith(f"{flag}="):
+                return token.split("=", maxsplit=1)[1]
+    return None
+
+
+def _extract_shell_commands_from_text(text: str) -> list[str]:
+    blocks = re.findall(r"```(?:bash|sh|shell)\n(.*?)```", text, re.DOTALL)
     commands: list[str] = []
     for block in blocks:
         joined = re.sub(r"\\\n\s*", " ", block)
@@ -430,35 +442,42 @@ def _extract_bash_commands_from_text(text: str) -> list[str]:
             line = raw_line.strip()
             if line and not line.startswith("#"):
                 commands.append(line)
+    # Also inspect inline code spans that include CLI flags (e.g. `trend run -c ...`).
+    text_without_fences = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    for span in re.findall(r"`([^`\n]+)`", text_without_fences):
+        argv = _parse_trend_cli_argv(span.strip())
+        if argv and len(argv) > 1:
+            commands.append(span.strip())
     return commands
 
 
 def test_active_docs_do_not_advertise_unsupported_cli_invocations() -> None:
     """Guard active docs against the three unsupported CLI patterns (#6370)."""
+    from trend.cli import SCENARIO_WINDOWS
+
     offenders: list[str] = []
     for path, text in _active_doc_texts():
-        for cmd in _extract_bash_commands_from_text(text):
+        for cmd in _extract_shell_commands_from_text(text):
             argv = _parse_trend_cli_argv(cmd)
             if not argv:
                 continue
             subcommand = argv[0]
-            if subcommand in {"run", "report"} and any(
-                "config/trend.toml" in token for token in argv[1:]
-            ):
-                offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
-            if subcommand == "run":
-                for index, token in enumerate(argv[1:], start=1):
-                    cfg_target: str | None = None
-                    if token in {"-c", "--config"} and index + 1 < len(argv):
-                        cfg_target = argv[index + 1]
-                    elif token.startswith("--config="):
-                        cfg_target = token.split("=", maxsplit=1)[1]
-                    if cfg_target and cfg_target.startswith("config/presets/"):
-                        offenders.append(f"{path}: preset passed directly as --config: {cmd}")
-            if subcommand == "stress" and not any(
-                token == "--scenario" or token.startswith("--scenario=") for token in argv[1:]
-            ):
-                offenders.append(f"{path}: 'trend stress' missing --scenario: {cmd}")
+            cfg_target = _extract_cli_option(argv, ("-c", "--config"))
+            if subcommand in {"run", "report", "stress"}:
+                if (cfg_target and cfg_target.lower().endswith(".toml")) or any(
+                    "config/trend.toml" in token for token in argv[1:]
+                ):
+                    offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
+                if cfg_target and cfg_target.startswith("config/presets/"):
+                    offenders.append(f"{path}: preset passed directly as --config: {cmd}")
+            if subcommand == "stress":
+                scenario = _extract_cli_option(argv, ("--scenario",))
+                if not scenario:
+                    offenders.append(f"{path}: 'trend stress' missing --scenario: {cmd}")
+                elif scenario not in SCENARIO_WINDOWS:
+                    offenders.append(
+                        f"{path}: 'trend stress' uses unsupported --scenario {scenario!r}: {cmd}"
+                    )
 
     assert not offenders, "Active documentation contains unsupported CLI commands:\n" + "\n".join(
         offenders
@@ -508,6 +527,9 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
             argv is not None and argv[0] == "run"
         ), f"{user_guide}: unexpected preset command {cmd!r}"
         preset_invocations.append((user_guide, cmd, argv))
+    assert any(
+        _extract_cli_option(argv, ("--preset",)) for _, _, argv in preset_invocations
+    ), f"{user_guide} must exercise '--preset' on 'trend run'"
 
     for doc_path, heading in (
         (root / "docs" / "PresetStrategies.md", r"### Aggressive"),
@@ -533,6 +555,16 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
         argv[0] == "stress" for _, _, argv in readme_invocations
     ), f"{readme} must document a runnable 'trend stress' command"
 
+    single_period_cmds = _extract_section_bash_commands(readme, r"### Single-period analysis")
+    for cmd in single_period_cmds:
+        argv = _parse_trend_cli_argv(cmd)
+        if argv and argv[0] == "run":
+            readme_invocations.append((readme, cmd, argv))
+    assert any(
+        _extract_cli_option(argv, ("-c", "--config")) == "config/single_period.yml"
+        for _, _, argv in readme_invocations
+    ), f"{readme} must document a runnable 'config/single_period.yml' command"
+
     shutil.copytree(root / "config", tmp_path / "config")
     demo_dst = tmp_path / "demo" / "demo_returns.csv"
     demo_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -548,8 +580,34 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
         rc = cli.main(argv)
         captured = capsys.readouterr()
         assert rc == 0, f"{doc}: documented command failed ({command!r}):\n{captured.err}"
-        if argv[0] == "report" and "--output" in argv:
-            html_path = tmp_path / argv[argv.index("--output") + 1]
+        if argv[0] == "run":
+            assert captured.out.strip(), f"{doc}: expected summary output for {command!r}"
+        if argv[0] == "stress":
+            scenario = _extract_cli_option(argv, ("--scenario",))
             assert (
-                html_path.is_file() and html_path.stat().st_size > 0
-            ), f"{doc}: expected non-empty HTML report at {html_path} for {command!r}"
+                scenario in cli.SCENARIO_WINDOWS
+            ), f"{doc}: stress command missing supported --scenario ({command!r})"
+            assert (
+                f"Stress scenario '{scenario}' completed" in captured.out
+            ), f"{doc}: expected stress completion message for {command!r}"
+        if argv[0] == "report":
+            output_opt = _extract_cli_option(argv, ("--output",))
+            if output_opt:
+                html_path = tmp_path / output_opt
+                assert (
+                    html_path.is_file() and html_path.stat().st_size > 0
+                ), f"{doc}: expected non-empty HTML report at {html_path} for {command!r}"
+            out_opt = _extract_cli_option(argv, ("--out",))
+            if out_opt and "--formats" in argv:
+                out_dir = tmp_path / out_opt
+                assert out_dir.is_dir(), f"{doc}: expected artefact dir {out_dir} for {command!r}"
+                fmt_idx = argv.index("--formats") + 1
+                requested_formats: list[str] = []
+                while fmt_idx < len(argv) and not argv[fmt_idx].startswith("-"):
+                    requested_formats.append(argv[fmt_idx].lower())
+                    fmt_idx += 1
+                for ext in requested_formats:
+                    matches = [p for p in out_dir.glob(f"*.{ext}") if p.stat().st_size > 0]
+                    assert (
+                        matches
+                    ), f"{doc}: expected non-empty .{ext} artefact in {out_dir} for {command!r}"
