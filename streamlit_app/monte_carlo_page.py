@@ -111,6 +111,8 @@ def _analysis_frame_from_session(
     returns: pd.DataFrame,
     model_state: Mapping[str, Any],
     benchmark: str | None,
+    *,
+    preset_risk_free: str | None = None,
 ) -> pd.DataFrame:
     applied_funds = st.session_state.get("analysis_fund_columns")
     if not isinstance(applied_funds, list):
@@ -118,7 +120,10 @@ def _analysis_frame_from_session(
     if not isinstance(applied_funds, list):
         applied_funds = []
 
-    selected_rf = st.session_state.get("selected_risk_free")
+    selected_rf = st.session_state.get("selected_risk_free") or model_state.get("risk_free_column")
+    selected_rf = str(selected_rf or "").strip() or None
+    if selected_rf is None and not model_state.get("rf_override_enabled"):
+        selected_rf = preset_risk_free
     info_ratio_benchmark = model_state.get("info_ratio_benchmark")
     regime_proxy = None
     if bool(model_state.get("regime_enabled", False)):
@@ -151,7 +156,9 @@ def _returns_to_price_history(returns: pd.DataFrame) -> pd.DataFrame:
     return (1.0 + numeric).cumprod() * 100.0
 
 
-def _session_runner_kwargs() -> tuple[dict[str, Any], str | None]:
+def _session_runner_kwargs(
+    *, preset_risk_free: str | None = None
+) -> tuple[dict[str, Any], str | None]:
     returns = st.session_state.get("returns_df")
     if not isinstance(returns, pd.DataFrame):
         return {}, None
@@ -173,6 +180,7 @@ def _session_runner_kwargs() -> tuple[dict[str, Any], str | None]:
             returns,
             effective_model_state,
             benchmark if isinstance(benchmark, str) else None,
+            preset_risk_free=preset_risk_free,
         )
         base_config = build_config_from_ui_state(
             returns=analysis_frame,
@@ -1033,7 +1041,9 @@ def render() -> None:
     if not isinstance(settings, MonteCarloSettings):
         st.error("Scenario settings are not resolved.")
         return
-    runner_kwargs, session_error = _session_runner_kwargs()
+    preset_data = _config_section(scenario.raw, "data")
+    preset_risk_free = str(preset_data.get("risk_free_column") or "").strip() or None
+    runner_kwargs, session_error = _session_runner_kwargs(preset_risk_free=preset_risk_free)
     runner_kwargs, rf_reconciliation = _reconcile_session_risk_free(scenario, runner_kwargs)
     st.session_state[MC_RISK_FREE_RESOLUTION_KEY] = rf_reconciliation.as_dict()
     provenance = _scenario_provenance_message(

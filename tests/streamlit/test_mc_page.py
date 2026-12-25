@@ -185,7 +185,7 @@ def test_mc_page_declares_scenario_provenance(monkeypatch: pytest.MonkeyPatch) -
     )
     monkeypatch.setattr(page, "list_scenarios", lambda **_kwargs: [scenario_entry])
     monkeypatch.setattr(page, "load_scenario", lambda _name: _make_scenario("macro"))
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({}, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: ({}, None))
 
     page.render()
 
@@ -193,7 +193,9 @@ def test_mc_page_declares_scenario_provenance(monkeypatch: pytest.MonkeyPatch) -
     assert stub.page_links == [("pages/1_Data.py", "Open the Data page")]
 
     stub.session_state["model_state"] = {}
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({"base_config": object()}, None))
+    monkeypatch.setattr(
+        page, "_session_runner_kwargs", lambda **_kwargs: ({"base_config": object()}, None)
+    )
     page.render()
 
     assert any(
@@ -357,7 +359,7 @@ def test_completed_run_exports_keep_their_original_provenance(
     monkeypatch.setattr(page, "list_scenarios", lambda **_kwargs: [scenario_entry])
     monkeypatch.setattr(page, "load_scenario", lambda _name: _make_scenario("macro"))
     session_inputs: dict[str, object] = {}
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: (session_inputs, None))
 
     class FakeRunner:
         def __init__(self, _scenario: MonteCarloScenario, **_kwargs: object) -> None:
@@ -466,7 +468,7 @@ def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
 
     session_inputs: dict[str, object] = {"base_config": {"session": True}, "price_history": "ph"}
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: (session_inputs, None))
 
     validation_capture: dict[str, object] = {}
     run_capture: dict[str, object] = {}
@@ -650,9 +652,12 @@ def test_tbill_selected_risk_free_reconciles_with_preset_and_runs_real_runner(
         pd.testing.assert_series_equal(actual_rf, expected_rf, check_names=False)
 
 
+@pytest.mark.parametrize(("selected_rf", "expected_winner"), [("RF", "session"), (None, "preset")])
 def test_tbill_original_rf_control_validates_and_yields_finite_cagr(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    selected_rf: str | None,
+    expected_winner: str,
 ) -> None:
     import numpy as np
 
@@ -663,7 +668,9 @@ def test_tbill_original_rf_control_validates_and_yields_finite_cagr(
     monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
     monkeypatch.chdir(tmp_path)
 
-    stub.session_state.update(_demo_session_state(rename_rf_to=None, selected_risk_free="RF"))
+    state = _demo_session_state(selected_risk_free=selected_rf)
+    state["analysis_fund_columns"] = [c for c in state["analysis_fund_columns"] if c != "RF"]
+    stub.session_state.update(state)
     stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
     stub.slider_returns = [100, 5, 1]
     stub.button_responses = [True, True]
@@ -671,9 +678,10 @@ def test_tbill_original_rf_control_validates_and_yields_finite_cagr(
     page.render()
 
     resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
-    assert resolution["winner"] == "session"
+    assert resolution["winner"] == expected_winner
     assert resolution["effective_column"] == "RF"
     assert resolution["overrode_preset"] is False
+    assert resolution["missing_from_history"] is False
 
     validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
     assert validation["ok"] is True

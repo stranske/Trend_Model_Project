@@ -386,7 +386,7 @@ def _setup_render(
         name="macro", path=Path("x.yml"), description="Macro scenario", tags=("macro",)
     )
     monkeypatch.setattr(page, "list_scenarios", lambda **_k: [entry])
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({}, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: ({}, None))
     return page, stub
 
 
@@ -419,7 +419,7 @@ def test_render_no_scenarios_and_load_errors(monkeypatch: pytest.MonkeyPatch) ->
 def test_render_session_error_and_fold_select(monkeypatch: pytest.MonkeyPatch) -> None:
     page, stub = _setup_render(monkeypatch)
     monkeypatch.setattr(page, "load_scenario", lambda _n: _scenario())
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({}, "detail-boom"))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: ({}, "detail-boom"))
     page.render()
     assert "Current Data/Model state could not be applied to Monte Carlo." in stub.warning_messages
     assert stub.write_calls[-1] == "detail-boom"
