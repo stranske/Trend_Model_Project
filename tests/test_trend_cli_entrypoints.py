@@ -19,8 +19,10 @@ import pandas as pd
 import pytest
 
 from trend import cli as trend_cli
+from trend.cli_support import run_result_exit_code
 from trend.commands import nl as nl_owned
 from trend.commands import report_export as owned
+from trend.diagnostics import DiagnosticPayload
 from trend_analysis.config import DEFAULTS, ConfigPatch, PatchOperation
 from trend_analysis.config.validation import ValidationResult
 from trend_analysis.logging_setup import RUNS_ROOT
@@ -541,6 +543,49 @@ def test_finish_structured_log_emits_cache_stats_before_end(
     assert events == ["cache_stats", "end"]
 
 
+def test_finish_structured_log_marks_end_as_failure_for_hard_pipeline_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(owned, "extract_cache_stats", lambda *_: None)
+    monkeypatch.setattr(
+        owned,
+        "maybe_log_step",
+        lambda _enabled, _run_id, event, _message, **fields: captured.append((event, fields)),
+    )
+    result = DummyResult()
+    result.diagnostic = DiagnosticPayload(
+        reason_code="PIPELINE_SAMPLE_WINDOW_EMPTY",
+        message="no rows in sample window",
+    )
+
+    owned._finish_structured_log(True, "run123", Path("run.jsonl"), result)
+
+    assert captured == [
+        (
+            "end",
+            {
+                "level": "ERROR",
+                "log_file": "run.jsonl",
+                "severity": "failure",
+            },
+        )
+    ]
+
+
+def test_run_result_exit_code_maps_hard_pipeline_diagnostic_to_failure() -> None:
+    diag = DiagnosticPayload(
+        reason_code="PIPELINE_SAMPLE_WINDOW_EMPTY",
+        message="empty window",
+    )
+    result = SimpleNamespace(diagnostic=diag, details={})
+    assert run_result_exit_code(result) == 1
+    assert run_result_exit_code(result, dry_run=True) == 0
+
+    result.details = {"portfolio_equal_weight": [1.0]}
+    assert run_result_exit_code(result) == 0
+
+
 def test_write_report_files_creates_expected_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -841,6 +886,10 @@ def test_main_run_command_uses_extracted_shared_preparation(
     assert received["returns_df"].equals(prepared.returns_df)
 
 
+def _structured_log_steps(log_path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line]
+
+
 def test_run_exits_nonzero_on_empty_sample_window(tmp_path: Path) -> None:
     base_config = yaml.safe_load(
         (Path(__file__).resolve().parents[1] / "config/single_period.yml").read_text(
@@ -851,21 +900,32 @@ def test_run_exits_nonzero_on_empty_sample_window(tmp_path: Path) -> None:
     export_dir = tmp_path / "out"
     export_dir.mkdir()
 
-    def invoke(split_change: Callable[[dict[str, object]], None]) -> int:
+    def invoke(split_change: Callable[[dict[str, object]], None], *, log_path: Path) -> int:
         cfg = copy.deepcopy(base_config)
         split_change(cfg["sample_split"])  # type: ignore[index]
         cfg["data"]["csv_path"] = str(returns_path)  # type: ignore[index]
         cfg["export"]["directory"] = str(export_dir)  # type: ignore[index]
-        config_path = tmp_path / "empty_window.yml"
+        config_path = tmp_path / f"empty_window_{log_path.stem}.yml"
         config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
             return trend_cli.main(
-                ["run", "--config", str(config_path), "--returns", str(returns_path)]
+                [
+                    "run",
+                    "--config",
+                    str(config_path),
+                    "--returns",
+                    str(returns_path),
+                    "--log-file",
+                    str(log_path),
+                ]
             )
 
+    out_log = tmp_path / "out_sample.jsonl"
+    in_log = tmp_path / "in_sample.jsonl"
     out_sample_rc = invoke(
-        lambda split: split.update({"out_start": "2025-01", "out_end": "2025-01"})
+        lambda split: split.update({"out_start": "2025-01", "out_end": "2025-01"}),
+        log_path=out_log,
     )
     in_sample_rc = invoke(
         lambda split: split.update(
@@ -875,11 +935,22 @@ def test_run_exits_nonzero_on_empty_sample_window(tmp_path: Path) -> None:
                 "out_start": "2023-01",
                 "out_end": "2024-12",
             }
-        )
+        ),
+        log_path=in_log,
     )
 
     assert out_sample_rc == 1
     assert in_sample_rc == 1
+
+    for log_path in (out_log, in_log):
+        steps = _structured_log_steps(log_path)
+        diagnostic_lines = [
+            record for record in steps if record.get("step") == "pipeline_diagnostic"
+        ]
+        assert diagnostic_lines, f"expected pipeline_diagnostic in {log_path.name}"
+        assert diagnostic_lines[0]["extra"]["severity"] == "failure"
+        end_lines = [record for record in steps if record.get("step") == "end"]
+        assert end_lines and end_lines[-1]["extra"]["severity"] == "failure"
 
 
 def test_skip_if_exists_emits_complete_structured_log(tmp_path: Path) -> None:

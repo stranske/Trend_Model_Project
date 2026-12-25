@@ -250,12 +250,19 @@ def _finish_structured_log(
             "Cache statistics summary",
             **cast(dict[str, Any], cache_stats),
         )
+    hard_failure = False
+    if result is not None:
+        diagnostic = getattr(result, "diagnostic", None)
+        if isinstance(diagnostic, DiagnosticPayload):
+            hard_failure = is_pipeline_hard_failure(diagnostic)
     maybe_log_step(
         enabled,
         run_id,
         "end",
         "CLI run complete",
+        level="ERROR" if hard_failure else "INFO",
         log_file=str(log_path) if log_path is not None else "",
+        severity="failure" if hard_failure else "success",
     )
 
 
