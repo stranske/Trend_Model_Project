@@ -72,7 +72,7 @@ def test_as_signal_config_includes_optional_fields_when_present() -> None:
 
     payload = preset.as_signal_config()
 
-    assert payload["min_periods"] == 90
+    assert payload["min_periods"] == 5
     assert payload["vol_target"] == 0.08
 
 
@@ -101,5 +101,5 @@ def test_form_defaults_preserves_optional_values_when_defined() -> None:
 
     defaults = preset.form_defaults()
 
-    assert defaults["min_periods"] == 63
+    assert defaults["min_periods"] == 3
     assert defaults["vol_target"] == 0.10

@@ -76,3 +76,13 @@ def test_estimate_sharpe_moments_returns_period_scale_sharpe() -> None:
     assert n_obs == 6
     assert skew == pytest.approx(float(returns.skew()))
     assert kurtosis == pytest.approx(float(returns.kurtosis() + 3.0))
+
+
+@pytest.mark.parametrize("months", [7, 12])
+def test_estimate_sharpe_moments_constant_returns_is_nan(months: int) -> None:
+    constant = pd.Series(0.1, index=range(months))
+
+    sharpe, n_obs, _, _ = estimate_sharpe_moments(constant)
+
+    assert math.isnan(sharpe)
+    assert n_obs == months

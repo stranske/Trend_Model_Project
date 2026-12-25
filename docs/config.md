@@ -127,6 +127,11 @@ export:
   include_raw_metrics: true   # Include detailed metrics
 ```
 
+Flat metrics exports (CSV/JSON/TXT and the Excel ``metrics`` sheet) include a
+leading identifier column: the metrics frame index name when set (for example
+``fund``), otherwise ``name``. Portfolio aggregate rows use ``equal_weight`` and
+``user_weight`` in that column when those stats are present in the run details.
+
 ### Run Section
 
 ```yaml

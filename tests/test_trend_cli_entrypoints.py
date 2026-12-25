@@ -111,6 +111,48 @@ def test_ensure_dataframe_formats_market_data_validation_errors(
         trend_cli._ensure_dataframe(Path("invalid.csv"))
 
 
+def test_ensure_dataframe_surfaces_contracts_gap_message_for_monthly_jump(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "gapped_monthly.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-02-29", "2024-05-31", "2024-06-30"],
+            "Fund": [100.0, 101.0, 102.0, 103.0],
+        }
+    ).to_csv(csv_path, index=False)
+
+    config = types.SimpleNamespace(data={"frequency": "ME"})
+
+    with pytest.raises(trend_cli.TrendCLIError, match=r"First gap at period 2024-03") as exc:
+        trend_cli._ensure_dataframe(csv_path, config=config)
+
+    message = str(exc.value)
+    assert "2024-02-29" in message
+    assert "2024-05-31" in message
+
+
+def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "missing_month.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-03-31", "2024-04-30"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+
+    with pytest.raises(trend_cli.TrendCLIError, match=r"First gap at period 2024-02") as exc:
+        trend_cli._ensure_dataframe(csv_path)
+
+    message = str(exc.value)
+    assert "period 2024-02 (" in message
+    assert "2024-02-01" not in message
+    assert "2024-01-31" in message
+    assert "2024-03-31" in message
+
+
 def test_ensure_dataframe_forwards_configured_ingestion_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -794,3 +794,20 @@ def test_ensure_datetime_generic_parse() -> None:
     result = data_mod.ensure_datetime(frame.copy())
 
     assert pd.api.types.is_datetime64_any_dtype(result["Date"])
+
+
+@pytest.mark.parametrize(
+    "index",
+    [[10, 11], [1, 0]],
+)
+def test_compute_inception_dates_uses_positional_date_lookup(index: list[int]) -> None:
+    df = pd.DataFrame(
+        {
+            "Date": [pd.Timestamp("2020-01-31"), pd.Timestamp("2020-02-29")],
+            "FundA": [0.0, 0.01],
+        },
+        index=index,
+    )
+
+    inception = data_mod.compute_inception_dates(df)
+    assert inception["FundA"] == pd.Timestamp("2020-02-29")

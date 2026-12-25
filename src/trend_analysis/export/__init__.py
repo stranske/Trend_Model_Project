@@ -329,6 +329,14 @@ def _format_frequency_policy_line(res: Mapping[str, Any]) -> str:
     dropped_count = len(dropped_assets) if isinstance(dropped_assets, list) else 0
     if dropped_count:
         extras.append(f"dropped {dropped_count} asset{'s' if dropped_count != 1 else ''}")
+    from trend_analysis.reporting.dropped_assets import collect_dropped_asset_entries
+
+    named_drops = collect_dropped_asset_entries(res)
+    if named_drops:
+        preview = ", ".join(entry["name"] for entry in named_drops[:5])
+        if len(named_drops) > 5:
+            preview += "…"
+        extras.append(f"excluded: {preview}")
     if extras:
         policy_part = f"{policy_part} ({', '.join(extras)})"
     return f"Frequency: {freq_part}; NA policy: {policy_part}"
@@ -471,6 +479,21 @@ def append_narrative_section(
     frame = narrative_frame_from_result(res, config=config)
     if frame is not None and not frame.empty:
         data["narrative"] = frame
+
+
+def append_data_quality_section(
+    data: dict[str, pd.DataFrame],
+    res: Mapping[str, Any],
+    *,
+    returns: pd.DataFrame | None = None,
+) -> None:
+    """Append excluded-fund rows when missing-data handling removed instruments."""
+
+    from trend_analysis.reporting.dropped_assets import dropped_assets_export_frame
+
+    frame = dropped_assets_export_frame(res, returns=returns)
+    if frame is not None and not frame.empty:
+        data["data_quality"] = frame
 
 
 def _build_summary_formatter(
@@ -909,6 +932,9 @@ def format_summary_text(
         f"Out: {out_start} → {out_end}",
     ]
     header.extend(_metadata_summary_lines(res))
+    from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
+
+    header.extend(format_dropped_assets_banner_lines(res))
     risk_diag = cast(Mapping[str, Any] | None, res.get("risk_diagnostics"))
     if isinstance(risk_diag, Mapping) and risk_diag:
         asset_vol = risk_diag.get("asset_volatility")
@@ -999,6 +1025,80 @@ def _apply_format(df: pd.DataFrame, formatter: Formatter | None) -> pd.DataFrame
     return formatter(df) if formatter else df
 
 
+def _row_label_column_name(df: pd.DataFrame) -> str:
+    """Return the flat-file column name used for persisted metric row labels."""
+    index_name = df.index.name
+    if isinstance(index_name, str) and index_name.strip():
+        return index_name.strip()
+    return "name"
+
+
+def _should_persist_row_labels(df: pd.DataFrame) -> bool:
+    """Return True when the frame index carries entity labels worth exporting."""
+    if not isinstance(df.index, pd.RangeIndex):
+        return True
+    if df.index.name:
+        return True
+    return False
+
+
+def _dataframe_with_row_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Copy a frame and move its index labels into a dedicated column for flat export."""
+    if not _should_persist_row_labels(df):
+        return df
+    label_col = _row_label_column_name(df)
+    out = df.reset_index()
+    first_col = out.columns[0]
+    if first_col != label_col:
+        out = out.rename(columns={first_col: label_col})
+    return out
+
+
+def metrics_frame_for_export(
+    metrics: pd.DataFrame,
+    details: Mapping[str, object] | None = None,
+) -> pd.DataFrame:
+    """Return ``metrics`` with portfolio aggregate rows indexed for flat export."""
+    frame = metrics.copy()
+    if not isinstance(details, Mapping):
+        return frame
+
+    from ..stages.portfolio import _Stats
+
+    def _stats_mapping(stats_obj: object) -> dict[str, Any] | None:
+        if stats_obj is None:
+            return None
+        if isinstance(stats_obj, _Stats):
+            return dict(vars(stats_obj))
+        stats_dict = getattr(stats_obj, "__dict__", None)
+        if isinstance(stats_dict, dict):
+            return dict(stats_dict)
+        return None
+
+    for label, detail_key in (
+        ("equal_weight", "out_ew_stats"),
+        ("user_weight", "out_user_stats"),
+    ):
+        if label in frame.index:
+            continue
+        row = _stats_mapping(details.get(detail_key))
+        if not row:
+            continue
+        series = pd.Series(row, dtype=object).reindex(frame.columns)
+        frame.loc[label, :] = series
+    return frame
+
+
+def _excel_sheet_formatter(
+    sheet: str,
+    default_sheet_formatter: Callable[[Any, Any], None] | None,
+) -> Callable[[Any, Any], None] | None:
+    """Resolve the per-sheet Excel renderer (summary formatter is summary-only)."""
+
+    summary_formatter = default_sheet_formatter if sheet == "summary" else None
+    return FORMATTERS_EXCEL.get(sheet, summary_formatter)
+
+
 def export_to_excel(
     data: Mapping[str, pd.DataFrame],
     output_path: str,
@@ -1065,7 +1165,7 @@ def export_to_excel(
         # render the entire sheet (preferred), or fall back to writing the
         # DataFrame directly when no formatter is available.
         for sheet, df in data.items():
-            fmt = FORMATTERS_EXCEL.get(sheet, default_sheet_formatter)
+            fmt = _excel_sheet_formatter(sheet, default_sheet_formatter)
             if fmt is not None and supports_sheet_formatters:
                 if proxy is not None:
                     ws_proxy = proxy.add_worksheet(sheet)
@@ -1084,7 +1184,7 @@ def export_to_excel(
                     removed = _maybe_remove_openpyxl_default_sheet(writer.book)
                     if removed:
                         writer.sheets.pop(removed, None)
-                formatted = _apply_format(df, df_formatter)
+                formatted = _dataframe_with_row_labels(_apply_format(df, df_formatter))
                 formatted.to_excel(writer, sheet_name=sheet, index=False)
                 if workbook_adapter is not None:
                     try:
@@ -1118,7 +1218,7 @@ def export_to_csv(
     _ensure_dir(prefix)
     # Looping over the ``data`` dictionary ensures each frame gets its own file.
     for name, df in data.items():
-        formatted = _apply_format(df, formatter)
+        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
         formatted.to_csv(
             prefix.with_name(f"{prefix.stem}_{name}.csv"),
             index=False,
@@ -1137,7 +1237,7 @@ def export_to_json(
     _ensure_dir(prefix)
     # Iterate over the mapping so each DataFrame is written to its own JSON file.
     for name, df in data.items():
-        formatted = _apply_format(df, formatter)
+        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
         formatted.to_json(
             prefix.with_name(f"{prefix.stem}_{name}.json"), orient="records", indent=2
         )
@@ -1153,7 +1253,7 @@ def export_to_txt(
     prefix = Path(output_path)
     _ensure_dir(prefix)
     for name, df in data.items():
-        formatted = _apply_format(df, formatter)
+        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
         prefix.with_name(f"{prefix.stem}_{name}.txt").write_text(formatted.to_string(index=False))
 
 
@@ -2009,11 +2109,13 @@ __all__ = [
     "SummaryResultContractError",
     "narrative_frame_from_result",
     "append_narrative_section",
+    "append_data_quality_section",
     "export_to_excel",
     "export_to_csv",
     "export_to_json",
     "export_to_txt",
     "export_data",
+    "metrics_frame_for_export",
     "metrics_from_result",
     "combined_summary_result",
     "combined_summary_frame",

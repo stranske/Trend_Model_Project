@@ -28,7 +28,7 @@ portfolio:
     cash_weight: 0.10
 signals:
   window: 63
-  min_periods: 42
+  min_periods: 2
   lag: 1
   vol_adjust: true
   vol_target: 0.10

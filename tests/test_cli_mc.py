@@ -1937,6 +1937,171 @@ strategy_set:
     assert manifest["results"]["errors"] == 0
 
 
+def test_packaged_example_scenario_mc_run_produces_usable_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression for #6372: packaged example_scenario must run without all evaluations failing."""
+    repo_root = Path(__file__).resolve().parents[1]
+    packaged_source = repo_root / "src/trend_analysis/preset_data/example_scenario.yml"
+    scenario_text = packaged_source.read_text(encoding="utf-8")
+    strategy_root = (repo_root / "config" / "scenarios" / "monte_carlo" / "strategies").as_posix()
+    defaults_path = (repo_root / "config" / "defaults.yml").as_posix()
+    scenario_text = scenario_text.replace("monte_carlo/strategies", strategy_root).replace(
+        "config/defaults.yml", defaults_path
+    )
+    scenario_path = tmp_path / "packaged_example.yml"
+    scenario_path.write_text(scenario_text, encoding="utf-8")
+
+    output_dir = tmp_path / "packaged_example_out"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(repo_root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert rc == 0, captured.err
+    assert "Monte Carlo run completed" in captured.out
+    assert "all strategy evaluations produced no result" not in captured.err
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["errors"] == 0
+    assert manifest["results"]["rows"] > 0
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    failed_rows = results_df[results_df["reason_code"].notna()]
+    assert len(failed_rows) == manifest["results"]["failed_evaluations"]
+    assert len(failed_rows) < len(results_df)
+    assert (failed_rows["fold_id"] == 1).all()
+    assert (failed_rows["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+
+
+def test_mc_run_without_any_result_exits_nonzero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    all_fail_scenario = tmp_path / "all_fail_scenario.yml"
+    _write_scenario(
+        all_fail_scenario,
+        name="mc_all_fail",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    fail_output_dir = tmp_path / "bundle_all_fail"
+    fail_rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_fail_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(fail_output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+    fail_captured = capsys.readouterr()
+
+    assert fail_rc != 0
+    assert "2 strategy evaluation(s) produced no result" in fail_captured.err
+    assert "all strategy evaluations produced no result" in fail_captured.err
+    fail_manifest = json.loads((fail_output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert fail_manifest["results"]["rows"] == 2
+    assert fail_manifest["results"]["failed_evaluations"] == 2
+
+    partial_scenario = tmp_path / "partial_success_scenario.yml"
+    _write_scenario(
+        partial_scenario,
+        name="mc_partial_success",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    partial_output_dir = tmp_path / "bundle_partial_success"
+    partial_rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(partial_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(partial_output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+    partial_captured = capsys.readouterr()
+
+    assert partial_rc == 0
+    assert "Warning:" in partial_captured.err
+    partial_manifest = json.loads(
+        (partial_output_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert partial_manifest["results"]["rows"] == 4
+    assert partial_manifest["results"]["failed_evaluations"] == 2
+
+
 def test_mc_run_bundle_zero_failed_evaluations_emits_no_warning(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2657,3 +2822,161 @@ strategy_set:
     stderr = capsys.readouterr().err
     assert "strategy_set:" in stderr
     assert "cannot read configured csv" in stderr
+
+
+def test_manual_strategy_with_missing_funds_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test that manual strategies with missing funds are named in warnings.
+
+    This test verifies that:
+    1. When all manual_list funds are absent, the pre-flight warning names the strategy and all missing funds
+    2. When only some manual_list funds are absent, the pre-flight warning names the strategy, missing funds, and present funds
+    3. When all manual_list funds are present, no pre-flight warning is emitted
+    """
+    # Create price data with specific columns
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+            "AssetC": [100.0 * (1.008**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    # Test 1: All manual_list funds are missing
+    all_missing_scenario = tmp_path / "all_missing.yml"
+    _write_scenario(
+        all_missing_scenario,
+        name="all_missing_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: AllMissingStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - MISSING_FUND_1
+            - MISSING_FUND_2
+""",
+    )
+
+    output_dir = tmp_path / "all_missing_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_missing_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+    # Should have pre-flight warning about all missing funds
+    assert "AllMissingStrategy" in captured.err
+    assert "MISSING_FUND_1" in captured.err
+    assert "MISSING_FUND_2" in captured.err
+    assert "all manual_list funds" in captured.err or "missing funds" in captured.err
+
+    # Test 2: Some manual_list funds are missing
+    some_missing_scenario = tmp_path / "some_missing.yml"
+    _write_scenario(
+        some_missing_scenario,
+        name="some_missing_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: SomeMissingStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - AssetA
+            - MISSING_FUND_1
+            - AssetB
+""",
+    )
+
+    output_dir2 = tmp_path / "some_missing_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(some_missing_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir2),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured2 = capsys.readouterr()
+    # Should have pre-flight warning about missing funds
+    assert "SomeMissingStrategy" in captured2.err
+    assert "MISSING_FUND_1" in captured2.err
+    assert (
+        "AssetA" in captured2.err or "AssetB" in captured2.err
+    )  # present funds should be mentioned
+
+    # Test 3: All manual_list funds are present
+    all_present_scenario = tmp_path / "all_present.yml"
+    _write_scenario(
+        all_present_scenario,
+        name="all_present_test",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: AllPresentStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - AssetA
+            - AssetB
+""",
+    )
+
+    output_dir3 = tmp_path / "all_present_out"
+    cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_present_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(output_dir3),
+            "--n-paths",
+            "1",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured3 = capsys.readouterr()
+    # Should NOT have pre-flight warning about missing funds for this strategy
+    assert "AllPresentStrategy" not in captured3.err or "manual_list" not in captured3.err

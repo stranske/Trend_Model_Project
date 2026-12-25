@@ -144,8 +144,11 @@ def compute_inception_dates(
             continue
         # First active timestamp
         first_idx = int(active.to_numpy().argmax())
-        ts = dates.iloc[first_idx]
-        out[col] = None if pd.isna(ts) else pd.Timestamp(ts)
+        if isinstance(dates, pd.Series):
+            ts = pd.Timestamp(dates.iloc[first_idx])
+        else:
+            ts = pd.Timestamp(dates[first_idx])
+        out[col] = None if pd.isna(ts) else ts
     return out
 
 
