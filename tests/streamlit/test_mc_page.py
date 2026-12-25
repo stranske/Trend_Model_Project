@@ -9,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -717,12 +718,15 @@ def test_tbill_missing_effective_rf_blocks_run_before_simulation(
     stub.slider_returns = [100, 5, 1]
     stub.button_responses = [True, True]
 
-    def _runner_must_not_run(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("MonteCarloRunner must not execute when risk-free preflight fails")
-
-    monkeypatch.setattr(page, "MonteCarloRunner", _runner_must_not_run)
+    button = Mock(wraps=page.st.button)
+    runner = Mock(side_effect=AssertionError("Risk-free preflight should block the runner"))
+    monkeypatch.setattr(page.st, "button", button)
+    monkeypatch.setattr(page, "MonteCarloRunner", runner)
 
     page.render()
+
+    button.assert_any_call("Run simulation", type="primary", disabled=True)
+    runner.assert_not_called()
 
     resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
     assert resolution["winner"] == expected_winner
