@@ -1,15 +1,16 @@
 ## Task reconciliation (keepalive)
 
-Marked **Additional PR tasks** complete — they duplicate the three main tasks already implemented in `rank_selection.py` (`_metric_rf_keys` / `risk_free_override` on `ensure_metric`, `store_bundle=False` on RF mismatch) and `selection.py` (`risk_free=risk_free_override` at rank select).
+Marked **Additional PR tasks** complete — they duplicate the three main tasks implemented in `rank_selection.py` (`_metric_rf_keys` / `risk_free_override` on `ensure_metric`, `store_bundle=False` on RF mismatch) and `selection.py` (`risk_free=risk_free_override` at rank select).
 
 ## Verification
 
 ```bash
 pytest tests/test_rank_select_risk_free_series.py -m "not slow" -v
 black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' tests/test_rank_select_risk_free_series.py
+ruff check tests/test_rank_select_risk_free_series.py src/trend_analysis/core/rank_selection.py
 ```
 
-All 7 tests passed after extending `test_pipeline_picks_match_score_table_sharpe` with window-2 RF and inverted-RF cases.
+Added `test_bundle_ensure_metric_recomputes_when_scalar_rf_differs_from_cfg` so scalar overrides that differ from `stats_cfg.risk_free` cannot reuse a primed window bundle Sharpe column.
 
 ## Deliberate-break (reverted)
 

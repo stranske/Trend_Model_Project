@@ -137,6 +137,47 @@ def test_bundle_ensure_metric_rejects_stale_rf_sharpe_column() -> None:
     assert rf_sharpe.idxmax() == "FundA"
 
 
+def test_bundle_ensure_metric_recomputes_when_scalar_rf_differs_from_cfg() -> None:
+    """A scalar risk_free override must not reuse Sharpe cached under stats_cfg.risk_free."""
+    df, _, _, _, _ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    bundle = rs.WindowMetricBundle(
+        key=None,
+        start="2020-01",
+        end="2020-03",
+        freq="M",
+        stats_cfg_hash=rs._stats_cfg_hash(cfg),
+        universe=tuple(window_one.columns),
+        in_sample_df=window_one.copy(),
+        _metrics=pd.DataFrame(index=window_one.columns, dtype=float),
+    )
+    default_sharpe = bundle.ensure_metric("Sharpe", cfg)
+    elevated_rf_sharpe = bundle.ensure_metric("Sharpe", cfg, risk_free_override=0.03)
+    assert not default_sharpe.equals(elevated_rf_sharpe)
+
+    rs.clear_window_metric_cache()
+    window_key = rs.make_window_key("2020-01", "2020-03", window_one.columns, cfg)
+    rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    selected = rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+        risk_free=0.03,
+    )
+    assert selected == _sharpe_top_n(window_one, pd.Series(0.03, index=window_one.index), cfg)
+
+
 def test_rank_select_honors_rf_series_from_window_cache_only() -> None:
     """Cached bundles resolved via window_key must not reuse default-RF Sharpe."""
     df, rf_w1, rf_w1_inv, rf_w2, rf_w2_inv = _bundled_fixture()
