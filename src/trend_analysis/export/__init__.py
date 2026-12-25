@@ -1089,6 +1089,16 @@ def metrics_frame_for_export(
     return frame
 
 
+def _excel_sheet_formatter(
+    sheet: str,
+    default_sheet_formatter: Callable[[Any, Any], None] | None,
+) -> Callable[[Any, Any], None] | None:
+    """Resolve the per-sheet Excel renderer (summary formatter is summary-only)."""
+
+    summary_formatter = default_sheet_formatter if sheet == "summary" else None
+    return FORMATTERS_EXCEL.get(sheet, summary_formatter)
+
+
 def export_to_excel(
     data: Mapping[str, pd.DataFrame],
     output_path: str,
@@ -1155,8 +1165,7 @@ def export_to_excel(
         # render the entire sheet (preferred), or fall back to writing the
         # DataFrame directly when no formatter is available.
         for sheet, df in data.items():
-            summary_formatter = default_sheet_formatter if sheet == "summary" else None
-            fmt = FORMATTERS_EXCEL.get(sheet, summary_formatter)
+            fmt = _excel_sheet_formatter(sheet, default_sheet_formatter)
             if fmt is not None and supports_sheet_formatters:
                 if proxy is not None:
                     ws_proxy = proxy.add_worksheet(sheet)
