@@ -1937,6 +1937,164 @@ strategy_set:
     assert manifest["results"]["errors"] == 0
 
 
+def test_packaged_example_scenario_mc_run_produces_usable_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression for #6372: packaged example_scenario must run without all evaluations failing."""
+    repo_root = Path(__file__).resolve().parents[1]
+    packaged_source = repo_root / "src/trend_analysis/preset_data/example_scenario.yml"
+    scenario_text = packaged_source.read_text(encoding="utf-8")
+    strategy_root = (repo_root / "config" / "scenarios" / "monte_carlo" / "strategies").as_posix()
+    defaults_path = (repo_root / "config" / "defaults.yml").as_posix()
+    scenario_text = scenario_text.replace("monte_carlo/strategies", strategy_root).replace(
+        "config/defaults.yml", defaults_path
+    )
+    scenario_path = tmp_path / "packaged_example.yml"
+    scenario_path.write_text(scenario_text, encoding="utf-8")
+
+    output_dir = tmp_path / "packaged_example_out"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(repo_root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert rc == 0, captured.err
+    assert "Monte Carlo run completed" in captured.out
+    assert "all strategy evaluations produced no result" not in captured.err
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 0
+    assert manifest["results"]["rows"] > 0
+
+
+def test_mc_run_without_any_result_exits_nonzero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        }
+    )
+    data_path = tmp_path / "prices.csv"
+    prices.to_csv(data_path, index=False)
+
+    all_fail_scenario = tmp_path / "all_fail_scenario.yml"
+    _write_scenario(
+        all_fail_scenario,
+        name="mc_all_fail",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    fail_output_dir = tmp_path / "bundle_all_fail"
+    fail_rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(all_fail_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(fail_output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+    fail_captured = capsys.readouterr()
+
+    assert fail_rc != 0
+    assert "2 strategy evaluation(s) produced no result" in fail_captured.err
+    assert "all strategy evaluations produced no result" in fail_captured.err
+    fail_manifest = json.loads((fail_output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert fail_manifest["results"]["rows"] == 2
+    assert fail_manifest["results"]["failed_evaluations"] == 2
+
+    partial_scenario = tmp_path / "partial_success_scenario.yml"
+    _write_scenario(
+        partial_scenario,
+        name="mc_partial_success",
+        extra="""
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND
+""".strip(),
+    )
+
+    partial_output_dir = tmp_path / "bundle_partial_success"
+    partial_rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(partial_scenario),
+            "--data",
+            str(data_path),
+            "--out",
+            str(partial_output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--seed",
+            "7",
+            "--no-progress",
+        ]
+    )
+    partial_captured = capsys.readouterr()
+
+    assert partial_rc == 0
+    assert "Warning:" in partial_captured.err
+    partial_manifest = json.loads(
+        (partial_output_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert partial_manifest["results"]["rows"] == 4
+    assert partial_manifest["results"]["failed_evaluations"] == 2
+
+
 def test_mc_run_bundle_zero_failed_evaluations_emits_no_warning(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
