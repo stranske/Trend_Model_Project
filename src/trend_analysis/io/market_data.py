@@ -108,6 +108,7 @@ class MarketDataMetadata(BaseModel):
     missing_policy_limits: dict[str, int | None] = Field(default_factory=dict)
     missing_policy_filled: dict[str, MissingPolicyFillDetails] = Field(default_factory=dict)
     missing_policy_dropped: list[str] = Field(default_factory=list)
+    blank_column_dropped: list[str] = Field(default_factory=list)
     missing_policy_summary: str | None = None
 
     @property
@@ -468,7 +469,7 @@ def _strip_percent(series: pd.Series) -> tuple[pd.Series, bool]:
     return result, True
 
 
-def _coerce_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+def _coerce_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], list[str]]:
     numeric = pd.DataFrame(index=df.index)
     issues: list[str] = []
 
@@ -484,11 +485,13 @@ def _coerce_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
             issues.append(f"Column '{column}' contains no numeric data after coercion.")
         numeric[column] = coerced
 
+    columns_before = list(numeric.columns)
     numeric = numeric.dropna(axis=1, how="all")
+    blank_column_dropped = [col for col in columns_before if col not in numeric.columns]
     if numeric.shape[1] == 0:
         issues.append("No numeric data columns remain after validation.")
 
-    return numeric, issues
+    return numeric, issues, blank_column_dropped
 
 
 def _column_mode(series: pd.Series) -> MarketDataMode | None:
@@ -568,7 +571,7 @@ def validate_market_data(
     if issues:
         raise MarketDataValidationError(_format_issues(issues), issues)
 
-    numeric_frame, numeric_issues = _coerce_numeric(frame)
+    numeric_frame, numeric_issues, blank_column_dropped = _coerce_numeric(frame)
     if numeric_issues:
         raise MarketDataValidationError(_format_issues(numeric_issues), numeric_issues)
 
@@ -624,6 +627,7 @@ def validate_market_data(
         missing_policy_limits=policy_result.limit,
         missing_policy_filled=_missing_policy_fill_details(policy_result),
         missing_policy_dropped=list(policy_result.dropped_assets),
+        blank_column_dropped=list(blank_column_dropped),
         missing_policy_summary=_summarise_missing_policy(policy_result),
     )
 
@@ -663,6 +667,7 @@ def attach_metadata(frame: pd.DataFrame, metadata: MarketDataMetadata) -> pd.Dat
                 for column, details in metadata.missing_policy_filled.items()
             },
             "missing_policy_dropped": list(metadata.missing_policy_dropped),
+            "blank_column_dropped": list(metadata.blank_column_dropped),
             "missing_policy_summary": metadata.missing_policy_summary,
         }
     )

@@ -1994,9 +1994,13 @@ def run(
                 pass
 
         # Drop columns that are entirely missing after masking.
+        columns_before_mask = set(cleaned.columns)
         cleaned = cleaned.dropna(axis=1, how="all")
+        inception_mask_dropped = sorted(columns_before_mask - set(cleaned.columns))
         # Persist for debugging/export consumers.
         cleaned.attrs = dict(cleaned.attrs)
+        if inception_mask_dropped:
+            cleaned.attrs["inception_mask_dropped"] = inception_mask_dropped
         cleaned.attrs["inception_dates"] = {
             k: (v.strftime("%Y-%m-%d") if v is not None else None) for k, v in inception_raw.items()
         }
