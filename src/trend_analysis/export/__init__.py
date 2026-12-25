@@ -1042,16 +1042,35 @@ def _should_persist_row_labels(df: pd.DataFrame) -> bool:
     return False
 
 
+def _is_metrics_key(name: object) -> bool:
+    """Return True when a mapping key names a metrics frame."""
+    key = str(name)
+    return key == "metrics" or key.startswith("metrics_")
+
+
 def _dataframe_with_row_labels(df: pd.DataFrame) -> pd.DataFrame:
     """Copy a frame and move its index labels into a dedicated column for flat export."""
     if not _should_persist_row_labels(df):
         return df
     label_col = _row_label_column_name(df)
-    out = df.reset_index()
-    first_col = out.columns[0]
-    if first_col != label_col:
-        out = out.rename(columns={first_col: label_col})
-    return out
+    if isinstance(df.index, pd.MultiIndex):
+        # Flatten to one string label so ``insert`` never emits several columns.
+        labels = np.asarray(["|".join(str(v) for v in tup) for tup in df.index], dtype=object)
+    else:
+        labels = df.index.to_numpy()
+    if label_col in df.columns:
+        if df[label_col].astype(str).tolist() == [str(x) for x in df.index]:
+            return df.reset_index(drop=True)
+        base = "row_label" if label_col == "name" else f"{label_col}_index"
+        target_col, suffix = base, 1
+        while target_col in df.columns:
+            suffix += 1
+            target_col = f"{base}_{suffix}"
+    else:
+        target_col = label_col
+    out = df.copy()
+    out.insert(0, target_col, labels)
+    return out.reset_index(drop=True)
 
 
 def metrics_frame_for_export(
@@ -1084,8 +1103,8 @@ def metrics_frame_for_export(
         row = _stats_mapping(details.get(detail_key))
         if not row:
             continue
-        series = pd.Series(row, dtype=object).reindex(frame.columns)
-        frame.loc[label, :] = series
+        aligned = {col: row[col] for col in frame.columns if col in row}
+        frame.loc[label] = pd.Series(aligned).reindex(frame.columns)
     return frame
 
 
@@ -1184,7 +1203,9 @@ def export_to_excel(
                     removed = _maybe_remove_openpyxl_default_sheet(writer.book)
                     if removed:
                         writer.sheets.pop(removed, None)
-                formatted = _dataframe_with_row_labels(_apply_format(df, df_formatter))
+                formatted = _apply_format(df, df_formatter)
+                if _is_metrics_key(sheet):
+                    formatted = _dataframe_with_row_labels(formatted)
                 formatted.to_excel(writer, sheet_name=sheet, index=False)
                 if workbook_adapter is not None:
                     try:
@@ -1218,7 +1239,9 @@ def export_to_csv(
     _ensure_dir(prefix)
     # Looping over the ``data`` dictionary ensures each frame gets its own file.
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         formatted.to_csv(
             prefix.with_name(f"{prefix.stem}_{name}.csv"),
             index=False,
@@ -1237,7 +1260,9 @@ def export_to_json(
     _ensure_dir(prefix)
     # Iterate over the mapping so each DataFrame is written to its own JSON file.
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         formatted.to_json(
             prefix.with_name(f"{prefix.stem}_{name}.json"), orient="records", indent=2
         )
@@ -1253,7 +1278,9 @@ def export_to_txt(
     prefix = Path(output_path)
     _ensure_dir(prefix)
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         prefix.with_name(f"{prefix.stem}_{name}.txt").write_text(formatted.to_string(index=False))
 
 
