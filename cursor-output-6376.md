@@ -1,22 +1,18 @@
-## Task reconciliation (keepalive)
+## Keepalive round verification (issue #6363)
 
-Marked **Additional PR tasks** complete — they duplicate the three main tasks implemented in `rank_selection.py` (`_metric_rf_keys` / `risk_free_override` on `ensure_metric`, `store_bundle=False` on RF mismatch) and `selection.py` (`risk_free=risk_free_override` at rank select).
-
-## Verification
+### Tests run
 
 ```bash
 pytest tests/test_rank_select_risk_free_series.py -m "not slow" -v
 black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' tests/test_rank_select_risk_free_series.py
-ruff check tests/test_rank_select_risk_free_series.py src/trend_analysis/core/rank_selection.py
 ```
 
-Added `test_bundle_ensure_metric_recomputes_when_scalar_rf_differs_from_cfg` so scalar overrides that differ from `stats_cfg.risk_free` cannot reuse a primed window bundle Sharpe column.
+All tests in `tests/test_rank_select_risk_free_series.py` passed (including new `test_rank_select_forwards_risk_free_override_to_ensure_metric`).
 
-## Deliberate-break (reverted)
+### Deliberate-break check
 
-Removed the RF cache-key guard in `WindowMetricBundle.ensure_metric` (always reuse existing column). Then:
+Temporarily removed `risk_free_override=risk_free_for_metric` from `rank_select_funds` → `bundle.ensure_metric(...)`; `test_rank_select_honors_rf_series` failed as expected; change reverted before commit.
 
-- `test_bundle_ensure_metric_rejects_stale_rf_sharpe_column` **FAILED**
-- `test_rank_select_honors_rf_series` **FAILED**
+### Tasks
 
-Restored `rank_selection.py`; named tests pass again.
+Additional PR task checkboxes marked complete in `cursor-prompt-6376.md` after verification. **Note:** live PR body checkboxes should be updated the same way when `GH_TOKEN` is available.

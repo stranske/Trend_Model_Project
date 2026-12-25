@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest import mock
+
 import pandas as pd
 import pytest
 
@@ -135,6 +137,58 @@ def test_bundle_ensure_metric_rejects_stale_rf_sharpe_column() -> None:
     assert not rf_sharpe.equals(inverted_sharpe)
     assert inverted_sharpe.idxmax() == "FundB"
     assert rf_sharpe.idxmax() == "FundA"
+
+
+def test_rank_select_forwards_risk_free_override_to_ensure_metric() -> None:
+    """rank_select_funds must wire risk_free into bundle.ensure_metric for non-default RF."""
+    df, rf_w1, _, _, _ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    rs.clear_window_metric_cache()
+    window_key = rs.make_window_key("2020-01", "2020-03", window_one.columns, cfg)
+    rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    bundle = rs.get_window_metric_bundle(window_key)
+    assert bundle is not None
+
+    captured: list[object] = []
+    original_ensure = rs.WindowMetricBundle.ensure_metric
+
+    def _recording_ensure(self, metric_name, stats_cfg, **kwargs):
+        captured.append(kwargs.get("risk_free_override"))
+        return original_ensure(self, metric_name, stats_cfg, **kwargs)
+
+    with mock.patch.object(rs.WindowMetricBundle, "ensure_metric", _recording_ensure):
+        rs.rank_select_funds(
+            window_one,
+            cfg,
+            inclusion_approach="top_n",
+            n=1,
+            score_by="Sharpe",
+            bundle=bundle,
+            window_key=window_key,
+            risk_free=rf_w1,
+        )
+        rs.rank_select_funds(
+            window_one,
+            cfg,
+            inclusion_approach="top_n",
+            n=1,
+            score_by="Sharpe",
+            bundle=bundle,
+            window_key=window_key,
+            risk_free=0.03,
+        )
+
+    assert len(captured) == 2
+    pd.testing.assert_series_equal(captured[0], rf_w1)
+    assert captured[1] == 0.03
 
 
 def test_bundle_ensure_metric_recomputes_when_scalar_rf_differs_from_cfg() -> None:
