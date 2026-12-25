@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,9 +12,82 @@ from trend_analysis.export import (
     export_execution_metrics,
     export_to_excel,
     manager_contrib_table,
+    metrics_frame_for_export,
     register_formatter_excel,
     reset_formatters_excel,
 )
+from trend_analysis.stages.portfolio import _Stats
+
+
+def test_metrics_frame_for_export_keeps_portfolio_row_labels():
+    metrics = pd.DataFrame({"cagr": [0.1]}, index=["FundA"])
+    ew = _Stats(0.11, 0.2, 1.0, 1.0, -0.1, 0.5)
+    user = _Stats(0.15, 0.18, 1.2, 1.1, -0.08, 0.6)
+    frame = metrics_frame_for_export(
+        metrics,
+        {"out_ew_stats": ew, "out_user_stats": user},
+    )
+    assert {"FundA", "equal_weight", "user_weight"}.issubset(set(frame.index))
+    assert frame.loc["equal_weight", "cagr"] == pytest.approx(0.11)
+    assert frame.loc["user_weight", "cagr"] == pytest.approx(0.15)
+
+
+def test_metrics_export_includes_row_identifier(tmp_path):
+    label_col = "fund"
+    multi = pd.DataFrame(
+        {"cagr": [0.1, 0.2], "sharpe": [1.0, 1.1]},
+        index=pd.Index(["FundA", "FundB"], name=label_col),
+    )
+    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json", "txt", "xlsx"])
+
+    csv_df = pd.read_csv(tmp_path / "multi_metrics.csv")
+    assert label_col in csv_df.columns
+    assert list(csv_df[label_col]) == ["FundA", "FundB"]
+
+    json_records = json.loads((tmp_path / "multi_metrics.json").read_text(encoding="utf-8"))
+    assert [row[label_col] for row in json_records] == ["FundA", "FundB"]
+
+    multi_txt = (tmp_path / "multi_metrics.txt").read_text(encoding="utf-8")
+    assert "FundA" in multi_txt and "FundB" in multi_txt
+
+    xlsx_df = pd.read_excel(tmp_path / "multi.xlsx", sheet_name="metrics")
+    assert label_col in xlsx_df.columns
+    assert list(xlsx_df[label_col]) == ["FundA", "FundB"]
+
+    portfolio = pd.DataFrame(
+        {"cagr": [0.15], "sharpe": [1.2]},
+        index=pd.Index(["equal_weight"]),
+    )
+    export_data({"metrics": portfolio}, str(tmp_path / "single"), formats=["csv", "json", "txt"])
+
+    csv_single = pd.read_csv(tmp_path / "single_metrics.csv")
+    assert "name" in csv_single.columns
+    assert csv_single["name"].iloc[0] == "equal_weight"
+
+    json_single = json.loads((tmp_path / "single_metrics.json").read_text(encoding="utf-8"))
+    assert json_single[0]["name"] == "equal_weight"
+
+    single_txt = (tmp_path / "single_metrics.txt").read_text(encoding="utf-8")
+    assert "equal_weight" in single_txt
+
+    ew = _Stats(0.11, 0.2, 1.0, 1.0, -0.1, 0.5)
+    user = _Stats(0.15, 0.18, 1.2, 1.1, -0.08, 0.6)
+    combined = metrics_frame_for_export(
+        multi,
+        {"out_ew_stats": ew, "out_user_stats": user},
+    )
+    export_data({"metrics": combined}, str(tmp_path / "portfolio"), formats=["csv", "json"])
+
+    csv_port = pd.read_csv(tmp_path / "portfolio_metrics.csv")
+    assert list(csv_port["fund"]) == ["FundA", "FundB", "equal_weight", "user_weight"]
+
+    json_port = json.loads((tmp_path / "portfolio_metrics.json").read_text(encoding="utf-8"))
+    assert [row["fund"] for row in json_port] == [
+        "FundA",
+        "FundB",
+        "equal_weight",
+        "user_weight",
+    ]
 
 
 def test_export_data(tmp_path):
@@ -65,12 +140,15 @@ def test_export_to_excel_formatters(tmp_path):
 
     df1 = pd.DataFrame({"A": [1]})
     df2 = pd.DataFrame({"B": [2]})
+    summary = pd.DataFrame({"C": [3]})
     export_to_excel(
-        {"sheet1": df1, "sheet2": df2},
+        {"sheet1": df1, "sheet2": df2, "summary": summary},
         str(tmp_path / "out.xlsx"),
         default_sheet_formatter=default,
     )
 
+    # ``default_sheet_formatter`` is reserved for the narrative summary sheet only
+    # so tabular exports such as ``data_quality`` keep plain DataFrame rendering.
     assert calls == ["fmt1", "default"]
 
 

@@ -117,27 +117,51 @@ def _check_shapes(
         raise ValueError(f"{fn}: inputs must have identical shape")
 
 
+_ZERO_DENOM_ROUNDOFF_ULPS = 8
+
+
+def _zero_denominator_roundoff(periods_per_year: int) -> float:
+    """Return relative float64 roundoff scale for volatility/tracking error."""
+    return (
+        _ZERO_DENOM_ROUNDOFF_ULPS * float(np.finfo(float).eps) * math.sqrt(max(periods_per_year, 0))
+    )
+
+
 def _compute_ratio_with_zero_handling(
     returns: Series | DataFrame,
     numerator: float | Series,
     denominator: float | Series,
-    fn_name: str,
+    periods_per_year: int,
+    *,
+    empty_name: str | None = None,
+    scale_reference: Series | DataFrame | None = None,
 ) -> float | pd.Series:
-    """Compute ratio with appropriate zero-division handling for Series vs
-    DataFrame."""
+    """Mask volatility at the scale of floating-point roundoff in the returns."""
+    # pandas accumulates variance in float64. Scale the roundoff to annualized units.
+    roundoff = _zero_denominator_roundoff(periods_per_year)
     if isinstance(returns, Series):
-        # Scalar path
         denom = float(cast(float, denominator))
-        if denom == 0:
-            return _empty_like(returns, fn_name)
-        result = float(cast(float, numerator)) / denom
-        return float(result)
-    else:
-        # Vector path
-        assert isinstance(numerator, pd.Series)
-        assert isinstance(denominator, pd.Series)
-        denom_safe = denominator.replace(0, np.nan)
-        return numerator / denom_safe
+        scale = float(returns.abs().max())
+        if scale_reference is not None:
+            assert isinstance(scale_reference, Series)
+            scale = float(np.fmax(scale, float(scale_reference.abs().max())))
+        tolerance = roundoff * scale
+        if denom == 0 or (math.isfinite(denom) and abs(denom) <= tolerance):
+            return np.nan
+        return float(cast(float, numerator)) / denom
+
+    assert isinstance(numerator, pd.Series)
+    assert isinstance(denominator, pd.Series)
+    scale_series = cast(pd.Series, returns.abs().max())
+    if scale_reference is not None:
+        assert isinstance(scale_reference, DataFrame)
+        ref_scale = cast(pd.Series, scale_reference.abs().max())
+        scale_series = cast(pd.Series, np.fmax(scale_series, ref_scale))
+    tolerance_series = roundoff * scale_series
+    zero = (denominator == 0) | (np.isfinite(denominator) & (denominator.abs() <= tolerance_series))
+    if empty_name is not None and bool(zero.fillna(False).all()):
+        return _empty_like(returns, empty_name)
+    return numerator / denominator.mask(zero)
 
 
 ###############################################################################
@@ -235,7 +259,9 @@ def sharpe_ratio(
     ann_ret = annual_return(excess, periods_per_year)
     sigma = volatility(excess, periods_per_year)
 
-    return _compute_ratio_with_zero_handling(returns, ann_ret, sigma, "sharpe_ratio")
+    return _compute_ratio_with_zero_handling(
+        excess, ann_ret, sigma, periods_per_year, scale_reference=returns
+    )
 
 
 # Backwards-compatible short name
@@ -262,50 +288,41 @@ def sortino_ratio(
 
     excess = returns - target
 
-    if isinstance(returns, Series):
-        # Match the established contract: only negative returns, use std with ddof=1
-        downside = excess[excess < 0]
+    def _calc_col(col_excess: Series, col_returns: Series) -> float:
+        downside_mask = col_excess < 0
+        downside = col_excess[downside_mask]
         if downside.empty:
-            return _empty_like(returns, "sortino_ratio")
+            return np.nan
 
-        # Special handling for single downside observation to match golden test expectations
         if len(downside) == 1:
-            # When only one downside observation, use 2 * abs(value) as downside volatility
-            # This matches the golden test file expectations
+            # The single-observation fallback is twice the loss, in periodic units.
             down_vol = 2.0 * abs(downside.iloc[0])
+            downside_periods = 1
         else:
             down_vol = downside.std(ddof=1) * np.sqrt(periods_per_year)
+            downside_periods = periods_per_year
 
-        if down_vol == 0 or np.isnan(down_vol):
-            return _empty_like(returns, "sortino_ratio")
-        ar_val = annual_return(excess, periods_per_year)
-        ar = float(cast(float, ar_val))
-        return float(ar / float(down_vol))
-    else:
-        # DataFrame path: apply the same metric contract to each column
-        def _calc_col(col_excess: Series) -> float:
-            downside = col_excess[col_excess < 0]
-            if downside.empty:
-                return float("nan")
+        ann_ret = annual_return(col_excess, periods_per_year)
+        return cast(
+            float,
+            _compute_ratio_with_zero_handling(
+                downside,
+                ann_ret,
+                down_vol,
+                downside_periods,
+                scale_reference=col_returns[downside_mask],
+            ),
+        )
 
-            # Special handling for single downside observation to match golden test expectations
-            if len(downside) == 1:
-                # When only one downside observation, use 2 * abs(value) as downside volatility
-                # This matches the golden test file expectations
-                down_vol = 2.0 * abs(downside.iloc[0])
-            else:
-                down_vol = downside.std(ddof=1) * np.sqrt(periods_per_year)
-
-            if down_vol == 0 or np.isnan(down_vol):
-                return float("nan")
-            ar_val = annual_return(col_excess, periods_per_year)
-            ar = float(cast(float, ar_val))
-            return float(ar / float(down_vol))
-
-        result = pd.Series(index=excess.columns, dtype=float)
-        for col in excess.columns:
-            result[col] = _calc_col(excess[col])
-        return result.astype(float)
+    if isinstance(excess, Series):
+        assert isinstance(returns, Series)
+        return _calc_col(excess, returns)
+    assert isinstance(returns, DataFrame)
+    return pd.Series(
+        {col: _calc_col(excess[col], returns[col]) for col in excess.columns},
+        index=excess.columns,
+        dtype=float,
+    )
 
 
 ###############################################################################
@@ -383,17 +400,14 @@ def information_ratio(
     ann_act = active.mean() * periods_per_year
     tr_error = active.std(ddof=1) * np.sqrt(periods_per_year)
 
-    if _is_zero_everywhere(tr_error):
-        return _empty_like(returns, "information_ratio")
-
-    if isinstance(returns, Series):
-        ir_val = float(cast(float, ann_act)) / float(cast(float, tr_error))
-        return float(ir_val)
-    else:
-        assert isinstance(ann_act, pd.Series)
-        assert isinstance(tr_error, pd.Series)
-        tr_error = tr_error.replace(0, np.nan)
-        return ann_act / tr_error
+    return _compute_ratio_with_zero_handling(
+        active,
+        ann_act,
+        tr_error,
+        periods_per_year,
+        empty_name="information_ratio",
+        scale_reference=returns,
+    )
 
 
 from .deflated_sharpe import (  # noqa: E402

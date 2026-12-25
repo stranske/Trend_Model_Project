@@ -1048,6 +1048,7 @@ def test_run_covariance_cache_converts_string_dates(
     cfg = DummyCfg()
     cfg.portfolio["policy"] = "classic"
     cfg.performance = {"enable_cache": True, "incremental_cov": True}
+    cfg.benchmarks = {"bench": "Benchmark"}
 
     periods = [
         SimpleNamespace(

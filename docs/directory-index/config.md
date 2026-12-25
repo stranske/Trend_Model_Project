@@ -18,7 +18,7 @@
 | `long_backtest.yml` | Long backtest configuration |
 | `robust_demo.yml` | Robustness testing configuration |
 | `walk_forward.yml` | Walk-forward analysis settings |
-| `trend.toml` | TOML-format trend settings |
+| `trend.toml` | TOML reference config for programmatic spec loading (`trend.spec.load_run_spec_from_file`); the `trend` CLI consumes YAML configs |
 | `coverage-baseline.json` | Coverage baseline for CI |
 
 ## 📁 Subdirectories

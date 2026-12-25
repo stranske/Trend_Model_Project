@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from trend.cli_support import run_result_exit_code
 from trend_analysis.diagnostics import PipelineReasonCode
 
 ErrorFactory = Callable[[str], Exception]
@@ -217,7 +218,7 @@ def run_analysis_command(
     if log_path:
         print(f"Structured log: {log_path}")
     finalize_coverage()
-    return 0
+    return run_result_exit_code(result, dry_run=getattr(args, "dry_run", False))
 
 
 def run_report_command(

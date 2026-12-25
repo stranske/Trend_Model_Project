@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from ..perf.rolling_cache import compute_dataset_hash, get_cache
+from . import _zero_denominator_roundoff
 
 
 def rolling_information_ratio(
@@ -44,7 +46,13 @@ def rolling_information_ratio(
         excess = base_returns - bench
         mean = excess.rolling(window).mean()
         std = excess.rolling(window).std(ddof=1)
-        ir = mean / std.replace(0.0, pd.NA)
+        scale = np.fmax(
+            excess.abs().rolling(window).max(),
+            base_returns.abs().rolling(window).max(),
+        )
+        tolerance = _zero_denominator_roundoff(1) * scale
+        zero = (std == 0.0) | (np.isfinite(std) & (std.abs() <= tolerance))
+        ir = mean / std.mask(zero)
         return ir.rename("rolling_ir")
 
     if cache.is_enabled():

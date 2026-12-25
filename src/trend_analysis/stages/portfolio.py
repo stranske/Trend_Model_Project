@@ -194,6 +194,7 @@ class _ComputationStage:
     weight_policy: dict[str, Any]
     signal_frame: pd.DataFrame
     effective_signal_spec: TrendSpec
+    signal_warmup: dict[str, Any] | None = None
 
 
 def calc_portfolio_returns(
@@ -238,6 +239,66 @@ def _compute_stats(
             os_avg_corr=(out_sample_avg_corr or {}).get(col),
         )
     return stats
+
+
+def _signal_warmup_diagnostic(
+    signal_inputs: pd.DataFrame,
+    signal_snapshot: pd.Series | None,
+    fund_cols: list[str],
+    spec: TrendSpec,
+) -> dict[str, Any] | None:
+    """Describe funds whose signal cannot fire because history is too short.
+
+    ``signal_snapshot`` is the signal row used to validate weights.  A signal
+    at date ``t`` is the rolling statistic at ``t - lag``, so it needs
+    ``min_periods`` observations up to that row.  Funds whose snapshot is
+    missing for that reason are reported; ``None`` means every signal fired
+    (or was missing for another reason, such as absent data).
+    """
+
+    if signal_snapshot is None or signal_inputs.empty or not fund_cols:
+        return None
+    snapshot = signal_snapshot.reindex(fund_cols).astype(float)
+    missing = [fund for fund in fund_cols if not np.isfinite(snapshot.get(fund, np.nan))]
+    if not missing:
+        return None
+
+    as_of = signal_snapshot.name
+    try:
+        history = signal_inputs.reindex(columns=fund_cols).loc[signal_inputs.index < as_of]
+        as_of_label = str(pd.Timestamp(as_of).date())
+    except (TypeError, ValueError):  # pragma: no cover - non-datetime signal index
+        return None
+    # The last ``lag - 1`` rows before ``as_of`` are not yet visible to a
+    # signal that is shifted by ``lag``.
+    if spec.lag > 1:
+        history = history.iloc[: max(len(history) - (spec.lag - 1), 0)]
+    observed = history.notna().sum()
+    min_periods = spec.min_periods if spec.min_periods is not None else spec.window
+    short = [fund for fund in missing if int(observed.get(fund, 0)) < min_periods]
+    if not short:
+        return None
+
+    available = {fund: int(observed.get(fund, 0)) for fund in short}
+    required = min_periods + spec.lag - 1
+    fewest = min(available.values())
+    message = (
+        f"Trend signals could not fire for {len(short)} of {len(fund_cols)} selected "
+        f"funds: signals.min_periods={min_periods} (lag={spec.lag}) needs {required} "
+        f"periods of history before {as_of_label}, but only {fewest} "
+        f"{'is' if fewest == 1 else 'are'} available."
+    )
+    return {
+        "code": "signal_insufficient_history",
+        "message": message,
+        "as_of": as_of_label,
+        "window": int(spec.window),
+        "min_periods": int(min_periods),
+        "lag": int(spec.lag),
+        "required_periods": int(required),
+        "available_periods": available,
+        "affected_funds": list(short),
+    }
 
 
 def _compute_weights_and_stats(
@@ -665,6 +726,10 @@ def _compute_weights_and_stats(
         except Exception:  # pragma: no cover - defensive
             signal_snapshot = None
 
+    signal_warmup = _signal_warmup_diagnostic(
+        signal_inputs, signal_snapshot, fund_cols, effective_signal_spec
+    )
+
     weights_series = (
         apply_weight_policy(
             weights_series,
@@ -693,6 +758,22 @@ def _compute_weights_and_stats(
         cash_weight = 1.0 - total_weight
         if abs(cash_weight) <= 1e-10 or cash_weight < 0.0:
             cash_weight = 0.0
+
+    if signal_warmup is not None:
+        all_cash = bool(float(weights_series.abs().sum()) <= 1e-12)
+        outcome = (
+            "The portfolio is held entirely in cash."
+            if all_cash
+            else f"Their weights were handled by the '{policy_mode}' weight policy."
+        )
+        signal_warmup["all_cash"] = all_cash
+        signal_warmup["weight_policy"] = policy_mode
+        signal_warmup["message"] = (
+            f"{signal_warmup['message']} {outcome} Lengthen the in-sample window or "
+            "lower signals.min_periods."
+        )
+        logger.warning(signal_warmup["message"])
+
     scale_factors = risk_diagnostics.scale_factors.reindex(fund_cols).fillna(0.0)
 
     # ``compute_constrained_weights`` owns volatility targeting by tilting
@@ -861,6 +942,7 @@ def _compute_weights_and_stats(
         weight_policy=policy_cfg,
         signal_frame=signal_frame,
         effective_signal_spec=effective_signal_spec,
+        signal_warmup=signal_warmup,
     )
 
 
@@ -1058,6 +1140,7 @@ def _assemble_analysis_output(
             },
             "signal_frame": computation.signal_frame,
             "signal_spec": computation.effective_signal_spec,
+            "signal_warmup": computation.signal_warmup,
             "performance_by_regime": regime_payload.get("table", pd.DataFrame()),
             "regime_labels": regime_payload.get("labels", pd.Series(dtype="string")),
             "regime_labels_out": regime_payload.get("out_labels", pd.Series(dtype="string")),
