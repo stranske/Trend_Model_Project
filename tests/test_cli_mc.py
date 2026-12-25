@@ -1937,6 +1937,50 @@ strategy_set:
     assert manifest["results"]["errors"] == 0
 
 
+def test_packaged_example_scenario_mc_run_produces_usable_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression for #6372: packaged example_scenario must run without all evaluations failing."""
+    repo_root = Path(__file__).resolve().parents[1]
+    packaged_source = repo_root / "src/trend_analysis/preset_data/example_scenario.yml"
+    scenario_text = packaged_source.read_text(encoding="utf-8")
+    strategy_root = (repo_root / "config" / "scenarios" / "monte_carlo" / "strategies").as_posix()
+    defaults_path = (repo_root / "config" / "defaults.yml").as_posix()
+    scenario_text = scenario_text.replace("monte_carlo/strategies", strategy_root).replace(
+        "config/defaults.yml", defaults_path
+    )
+    scenario_path = tmp_path / "packaged_example.yml"
+    scenario_path.write_text(scenario_text, encoding="utf-8")
+
+    output_dir = tmp_path / "packaged_example_out"
+    rc = cli.main(
+        [
+            "mc",
+            "run",
+            "--scenario",
+            str(scenario_path),
+            "--data",
+            str(repo_root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(output_dir),
+            "--n-paths",
+            "2",
+            "--jobs",
+            "1",
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert rc == 0, captured.err
+    assert "Monte Carlo run completed" in captured.out
+    assert "all strategy evaluations produced no result" not in captured.err
+
+    manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["results"]["failed_evaluations"] == 0
+    assert manifest["results"]["rows"] > 0
+
+
 def test_mc_run_without_any_result_exits_nonzero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
