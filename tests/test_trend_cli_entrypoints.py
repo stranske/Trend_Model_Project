@@ -139,6 +139,8 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
         trend_cli._ensure_dataframe(csv_path)
 
     message = str(exc.value)
+    assert "period 2024-02 (" in message
+    assert "2024-02-01" not in message
     assert "2024-01-31" in message
     assert "2024-03-31" in message
 

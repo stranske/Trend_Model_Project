@@ -544,6 +544,9 @@ def _market_data_validation_cli_error(
     date_column: str = "Date",
 ) -> TrendCLIError:
     if _is_likely_cadence_validation_failure(exc):
+        if "First gap at period" in exc.user_message:
+            return TrendCLIError(exc.user_message)
+
         config_freq = _data_frequency_from_config(config)
         freq = _infer_cadence_freq_hint(exc, config_freq)
         cadence = _contracts_cadence_validation_message(path, freq=freq, date_column=date_column)
