@@ -352,3 +352,8 @@ def test_published_example_scenario_runs_all_three_folds_on_demo(
     assert count_failed_evaluations(results) == 0
     assert sorted(results.results_frame["fold_id"]) == [1, 2, 3]
     assert np.isfinite(results.results_frame["cagr"]).all()
+    folds = runner._resolve_folds(history)
+    assert folds
+    fold_one = folds[0]
+    assert fold_one.calibration_observations is not None
+    assert fold_one.calibration_observations >= 36
