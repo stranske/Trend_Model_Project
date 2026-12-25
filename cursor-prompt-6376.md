@@ -62,6 +62,18 @@ A coverage task is NOT complete just because you added tests. It is complete ONL
 
 **Progress:** 8/8 tasks complete, 0 remaining
 
+### ⚠️ IMPORTANT: Task Reconciliation Required
+
+The previous iteration changed **2 file(s)** but did not update task checkboxes.
+
+**Before continuing, you MUST:**
+1. Review the recent commits to understand what was changed
+2. Determine which task checkboxes should be marked complete
+3. Update the PR body to check off completed tasks
+4. Then continue with remaining tasks
+
+_Failure to update checkboxes means progress is not being tracked properly._
+
 ### Scope
 _Scope section missing from source issue._
 
