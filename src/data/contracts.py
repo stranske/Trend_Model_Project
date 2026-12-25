@@ -145,8 +145,8 @@ def _frequencies_are_equivalent(freq1: str, freq2: str) -> bool:
 def _format_gap_period_label(timestamp: pd.Timestamp, rule_code: str) -> str:
     monthly = _EQUIVALENT_FREQUENCIES.get("monthly", set())
     if rule_code in monthly:
-        return timestamp.strftime("%Y-%m")
-    return timestamp.strftime("%Y-%m-%d")
+        return str(timestamp.strftime("%Y-%m"))
+    return str(timestamp.strftime("%Y-%m-%d"))
 
 
 def _first_cadence_gap(
