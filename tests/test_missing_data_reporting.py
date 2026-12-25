@@ -12,12 +12,14 @@ from types import SimpleNamespace
 import json
 
 import pandas as pd
+import pytest
 import yaml
 
 from trend import cli
 from trend.commands import report_export as report_export_cmd
 from trend_analysis import api, export
 from trend_analysis.config import load_config
+from trend_analysis.io.market_data import validate_market_data
 from trend_analysis.reporting.dropped_assets import collect_dropped_asset_entries
 
 
@@ -151,6 +153,83 @@ def test_append_data_quality_section_emits_csv_and_json(tmp_path: pathlib.Path) 
     assert rows[0]["Reason"] == "blank_column"
 
 
+def test_validate_market_data_records_all_nan_blank_column() -> None:
+    dates = pd.date_range("2024-01-31", periods=3, freq="ME")
+    frame = pd.DataFrame(
+        {
+            "Date": dates,
+            "Good": [0.01, 0.02, 0.03],
+            "Blank": [None, None, None],
+        }
+    )
+    validated = validate_market_data(frame)
+    assert "Blank" in validated.metadata.blank_column_dropped
+    assert "Good" in validated.frame.columns
+
+
+def test_run_simulation_reports_drops_without_ingestion_policy_summary() -> None:
+    cfg = load_config("config/single_period.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    returns.loc[60:90, "Mgr_07"] = None
+    returns.attrs["market_data"] = {
+        "metadata": {"missing_policy_dropped": ["Mgr_07"]},
+    }
+    result = api.run_simulation(cfg, returns)
+    details = result.details if isinstance(result.details, dict) else {}
+    quality = details.get("data_quality") or {}
+    dropped = quality.get("dropped") if isinstance(quality, dict) else []
+    assert any(row.get("name") == "Mgr_07" for row in dropped)
+    policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
+    assert policy_warnings
+    assert "Mgr_07" in (policy_warnings[0].get("dropped_assets") or [])
+
+
+def test_multi_period_run_surfaces_dropped_assets_on_details() -> None:
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    ghost = returns["Mgr_01"].copy()
+    ghost[:] = 0.0
+    returns["GhostMgr"] = ghost
+    result = api.run_simulation(cfg, returns)
+    details = result.details if isinstance(result.details, dict) else {}
+    quality = details.get("data_quality") or {}
+    dropped = quality.get("dropped") if isinstance(quality, dict) else []
+    assert dropped, "expected inception-mask or policy drops in multi-period data_quality"
+    assert {"name": "GhostMgr", "reason": "inception_mask"} in [
+        {"name": row.get("name"), "reason": row.get("reason")} for row in dropped
+    ]
+    policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
+    assert policy_warnings
+    assert "GhostMgr" in (policy_warnings[0].get("dropped_assets") or [])
+
+
+def test_export_to_excel_preserves_data_quality_sheet(tmp_path: pathlib.Path) -> None:
+    details = _summary_details(drops=[{"name": "DroppedFund", "reason": "blank_column"}])
+    payload: dict[str, pd.DataFrame] = {
+        "metrics": pd.DataFrame({"x": [1]}),
+        "summary": export.summary_frame_from_result(details),
+    }
+    export.append_data_quality_section(payload, details)
+    assert "data_quality" in payload
+    workbook = tmp_path / "analysis.xlsx"
+    export.export_to_excel(
+        payload,
+        str(workbook),
+        default_sheet_formatter=export.make_summary_formatter(
+            details, "2020-01", "2020-06", "2020-07", "2020-12"
+        ),
+    )
+    sheets = pd.read_excel(workbook, sheet_name=None)
+    assert "data_quality" in sheets
+    quality_sheet = sheets["data_quality"]
+    # Summary formatter must not replace the tabular data_quality export.
+    assert "Fund" in quality_sheet.columns
+    assert "Reason" in quality_sheet.columns
+    assert quality_sheet.iloc[0]["Fund"] == "DroppedFund"
+    assert quality_sheet.iloc[0]["Reason"] == "blank_column"
+    assert "DroppedFund" in sheets["summary"].to_string()
+
+
 def test_run_simulation_structured_warning_lists_dropped_funds() -> None:
     cfg = load_config("config/single_period.yml")
     returns = pd.read_csv("demo/demo_returns.csv")
@@ -166,3 +245,134 @@ def test_run_simulation_structured_warning_lists_dropped_funds() -> None:
     assert "Mgr_07" in dropped
     detailed = policy_warnings[0].get("dropped") or []
     assert {"name": "Mgr_07", "reason": "missing_data_policy"} in detailed
+
+
+def test_deliberate_break_gate_all_nan_blank_column_rejected_at_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix ``market_data`` treated all-NaN columns as validation failures."""
+
+    from trend_analysis.io import market_data as market_data_mod
+
+    real_coerce = market_data_mod._coerce_numeric
+
+    def pre_fix_coerce(df: pd.DataFrame):
+        numeric, issues, blank_dropped = real_coerce(df)
+        for column in blank_dropped:
+            issues.append(f"Column '{column}' contains no numeric data after coercion.")
+        return numeric, issues, blank_dropped
+
+    monkeypatch.setattr(market_data_mod, "_coerce_numeric", pre_fix_coerce)
+    dates = pd.date_range("2024-01-31", periods=3, freq="ME")
+    frame = pd.DataFrame(
+        {
+            "Date": dates,
+            "Good": [0.01, 0.02, 0.03],
+            "Blank": [None, None, None],
+        }
+    )
+    with pytest.raises(market_data_mod.MarketDataValidationError):
+        validate_market_data(frame)
+
+
+def test_deliberate_break_gate_policy_warning_required_ingestion_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix ``run_simulation`` skipped structured drops unless ingestion wrote a summary."""
+
+    def pre_fix_finalize(
+        res_dict: dict[str, object],
+        *,
+        returns: pd.DataFrame | None,
+    ) -> list[dict[str, object]]:
+        from trend_analysis.reporting.dropped_assets import (
+            attach_data_quality_reporting,
+            collect_dropped_asset_entries,
+        )
+
+        attach_data_quality_reporting(res_dict, returns=returns)
+        try:
+            policy_summary = (
+                returns.attrs.get("market_data_missing_policy_summary")
+                if returns is not None
+                else None
+            )
+        except AttributeError:
+            policy_summary = None
+        if not policy_summary:
+            return []
+        warning: dict[str, object] = {
+            "code": "missing_data_policy",
+            "summary": policy_summary,
+        }
+        dropped_entries = collect_dropped_asset_entries(res_dict, returns=returns)
+        if dropped_entries:
+            warning["dropped_assets"] = [entry["name"] for entry in dropped_entries]
+            warning["dropped"] = dropped_entries
+        return [warning]
+
+    monkeypatch.setattr(api, "_finalize_drop_reporting", pre_fix_finalize)
+    cfg = load_config("config/single_period.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    returns.loc[60:90, "Mgr_07"] = None
+    returns.attrs["market_data"] = {
+        "metadata": {"missing_policy_dropped": ["Mgr_07"]},
+    }
+    result = api.run_simulation(cfg, returns)
+    policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
+    with pytest.raises(AssertionError):
+        assert policy_warnings
+
+
+def test_deliberate_break_gate_multi_period_omits_aggregated_drop_reporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix multi-period runs did not merge per-period excluded funds onto details."""
+
+    monkeypatch.setattr(api, "_merge_multi_period_drop_reporting", lambda _details, _periods: None)
+    monkeypatch.setattr(api, "_finalize_drop_reporting", lambda *_args, **_kwargs: [])
+
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    ghost = returns["Mgr_01"].copy()
+    ghost[:] = 0.0
+    returns["GhostMgr"] = ghost
+    result = api.run_simulation(cfg, returns)
+    details = result.details if isinstance(result.details, dict) else {}
+    quality = details.get("data_quality") or {}
+    dropped = quality.get("dropped") if isinstance(quality, dict) else []
+    with pytest.raises(AssertionError):
+        assert dropped
+
+
+def test_deliberate_break_gate_excel_summary_formatter_overwrites_data_quality(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix Excel export applied the summary formatter to every sheet."""
+
+    def legacy_sheet_formatter(
+        sheet: str,
+        default_sheet_formatter: object,
+    ) -> object:
+        return export.FORMATTERS_EXCEL.get(sheet, default_sheet_formatter)
+
+    monkeypatch.setattr(export, "_excel_sheet_formatter", legacy_sheet_formatter)
+
+    details = _summary_details(drops=[{"name": "DroppedFund", "reason": "blank_column"}])
+    payload: dict[str, pd.DataFrame] = {
+        "metrics": pd.DataFrame({"x": [1]}),
+        "summary": export.summary_frame_from_result(details),
+    }
+    export.append_data_quality_section(payload, details)
+    workbook = tmp_path / "analysis.xlsx"
+    export.export_to_excel(
+        payload,
+        str(workbook),
+        default_sheet_formatter=export.make_summary_formatter(
+            details, "2020-01", "2020-06", "2020-07", "2020-12"
+        ),
+    )
+    quality_sheet = pd.read_excel(workbook, sheet_name="data_quality")
+    with pytest.raises(AssertionError):
+        assert "Fund" in quality_sheet.columns
