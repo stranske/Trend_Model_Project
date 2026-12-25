@@ -481,8 +481,6 @@ def _coerce_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], list[str
             coerced = stripped
         else:
             coerced = pd.to_numeric(series, errors="coerce")
-        if coerced.notna().sum() == 0:
-            issues.append(f"Column '{column}' contains no numeric data after coercion.")
         numeric[column] = coerced
 
     columns_before = list(numeric.columns)

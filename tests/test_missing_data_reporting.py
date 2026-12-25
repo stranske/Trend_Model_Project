@@ -18,6 +18,7 @@ from trend import cli
 from trend.commands import report_export as report_export_cmd
 from trend_analysis import api, export
 from trend_analysis.config import load_config
+from trend_analysis.io.market_data import validate_market_data
 from trend_analysis.reporting.dropped_assets import collect_dropped_asset_entries
 
 
@@ -149,6 +150,76 @@ def test_append_data_quality_section_emits_csv_and_json(tmp_path: pathlib.Path) 
     rows = json.loads(json_path.read_text(encoding="utf-8"))
     assert rows[0]["Fund"] == "DroppedFund"
     assert rows[0]["Reason"] == "blank_column"
+
+
+def test_validate_market_data_records_all_nan_blank_column() -> None:
+    dates = pd.date_range("2024-01-31", periods=3, freq="ME")
+    frame = pd.DataFrame(
+        {
+            "Date": dates,
+            "Good": [0.01, 0.02, 0.03],
+            "Blank": [None, None, None],
+        }
+    )
+    validated = validate_market_data(frame)
+    assert "Blank" in validated.metadata.blank_column_dropped
+    assert "Good" in validated.frame.columns
+
+
+def test_run_simulation_reports_drops_without_ingestion_policy_summary() -> None:
+    cfg = load_config("config/single_period.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    returns.loc[60:90, "Mgr_07"] = None
+    returns.attrs["market_data"] = {
+        "metadata": {"missing_policy_dropped": ["Mgr_07"]},
+    }
+    result = api.run_simulation(cfg, returns)
+    details = result.details if isinstance(result.details, dict) else {}
+    quality = details.get("data_quality") or {}
+    dropped = quality.get("dropped") if isinstance(quality, dict) else []
+    assert any(row.get("name") == "Mgr_07" for row in dropped)
+    policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
+    assert policy_warnings
+    assert "Mgr_07" in (policy_warnings[0].get("dropped_assets") or [])
+
+
+def test_multi_period_run_surfaces_dropped_assets_on_details() -> None:
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    ghost = returns["Mgr_01"].copy()
+    ghost[:] = 0.0
+    returns["GhostMgr"] = ghost
+    result = api.run_simulation(cfg, returns)
+    details = result.details if isinstance(result.details, dict) else {}
+    quality = details.get("data_quality") or {}
+    dropped = quality.get("dropped") if isinstance(quality, dict) else []
+    assert dropped, "expected inception-mask or policy drops in multi-period data_quality"
+    names = {row.get("name") for row in dropped}
+    assert "GhostMgr" in names or any("Ghost" in str(name) for name in names)
+    policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
+    assert policy_warnings
+
+
+def test_export_to_excel_preserves_data_quality_sheet(tmp_path: pathlib.Path) -> None:
+    details = _summary_details(drops=[{"name": "DroppedFund", "reason": "blank_column"}])
+    payload: dict[str, pd.DataFrame] = {
+        "metrics": pd.DataFrame({"x": [1]}),
+        "summary": export.summary_frame_from_result(details),
+    }
+    export.append_data_quality_section(payload, details)
+    assert "data_quality" in payload
+    workbook = tmp_path / "analysis.xlsx"
+    export.export_to_excel(
+        payload,
+        str(workbook),
+        default_sheet_formatter=export.make_summary_formatter(
+            details, "2020-01", "2020-06", "2020-07", "2020-12"
+        ),
+    )
+    sheets = pd.read_excel(workbook, sheet_name=None)
+    assert "data_quality" in sheets
+    assert "DroppedFund" in sheets["data_quality"].to_string()
+    assert "DroppedFund" in sheets["summary"].to_string()
 
 
 def test_run_simulation_structured_warning_lists_dropped_funds() -> None:

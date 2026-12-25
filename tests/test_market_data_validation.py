@@ -377,7 +377,7 @@ def test_coerce_numeric_reports_non_numeric_columns() -> None:
     df = pd.DataFrame({"A": [1, 2], "B": ["x", "y"]})
     numeric, issues, blank_dropped = _coerce_numeric(df)
     assert blank_dropped == ["B"]
-    assert "Column 'B'" in issues[0]
+    assert issues == []
     assert numeric.shape[1] == 1
 
 

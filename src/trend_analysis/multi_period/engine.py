@@ -1977,6 +1977,7 @@ def run(
     # Compute inception dates once per run and null-out values before the
     # inferred inception date.
     # ------------------------------------------------------------------
+    inception_mask_dropped: list[str] = []
     try:
         from ..data import compute_inception_dates
 
@@ -2005,7 +2006,7 @@ def run(
             k: (v.strftime("%Y-%m-%d") if v is not None else None) for k, v in inception_raw.items()
         }
     except Exception:  # pragma: no cover - defensive
-        pass
+        inception_mask_dropped = []
 
     membership_required = bool(data_settings.get("universe_membership_path"))
     membership_frame = membership if membership is not None else None
@@ -2058,6 +2059,10 @@ def run(
         "missing_policy_spec": policy_spec,
         "missing_policy_message": missing_policy_diagnostic.get("message"),
     }
+    if inception_mask_dropped:
+        missing_policy_metadata["dropped_asset_details"] = [
+            {"name": name, "reason": "inception_mask"} for name in inception_mask_dropped
+        ]
     tc_bps, slippage_bps = _resolve_portfolio_cost_bps(cfg.portfolio)
     resolved_monthly_cost = _resolve_pipeline_monthly_cost(
         getattr(cfg, "run", {}) or {},

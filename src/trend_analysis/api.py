@@ -134,6 +134,90 @@ class RunResult:
     warnings: list[dict[str, Any]] | None = None
 
 
+def _merge_multi_period_drop_reporting(
+    details: dict[str, Any],
+    period_results: list[Mapping[str, Any]],
+) -> None:
+    """Combine per-period excluded-fund rows onto the aggregated details payload."""
+
+    from .reporting.dropped_assets import collect_dropped_asset_entries
+
+    merged: list[dict[str, str]] = []
+    seen: set[str] = set()
+    existing = details.get("dropped_asset_details")
+    if isinstance(existing, list):
+        for item in existing:
+            if isinstance(item, Mapping):
+                name = str(item.get("name") or item.get("label") or "").strip()
+                if name and name not in seen:
+                    seen.add(name)
+                    merged.append(
+                        {
+                            "name": name,
+                            "reason": str(item.get("reason") or "missing_data_policy"),
+                        }
+                    )
+    for period in period_results:
+        for entry in collect_dropped_asset_entries(period):
+            name = entry["name"]
+            if name in seen:
+                continue
+            seen.add(name)
+            merged.append(entry)
+    if merged:
+        details["dropped_asset_details"] = merged
+
+
+def _collect_missing_data_policy_warning(
+    res_dict: Mapping[str, Any],
+    *,
+    returns: pd.DataFrame | None,
+) -> dict[str, Any] | None:
+    """Build the structured missing-data policy warning when funds were excluded."""
+
+    from .reporting.dropped_assets import collect_dropped_asset_entries
+
+    dropped_entries = collect_dropped_asset_entries(res_dict, returns=returns)
+    policy_summary: Any = None
+    if returns is not None:
+        try:
+            policy_summary = returns.attrs.get("market_data_missing_policy_summary")
+        except AttributeError:  # pragma: no cover - defensive (non-frame input)
+            policy_summary = None
+    if not policy_summary:
+        preprocessing = res_dict.get("preprocessing")
+        if isinstance(preprocessing, Mapping):
+            policy_summary = preprocessing.get("summary")
+            if not policy_summary:
+                nested = preprocessing.get("missing_data_policy")
+                if isinstance(nested, Mapping):
+                    policy_summary = nested.get("summary")
+    if not dropped_entries and not policy_summary:
+        return None
+    policy_warning: dict[str, Any] = {
+        "code": "missing_data_policy",
+        "summary": _normalise_for_json(policy_summary or ""),
+    }
+    if dropped_entries:
+        policy_warning["dropped_assets"] = [entry["name"] for entry in dropped_entries]
+        policy_warning["dropped"] = [_normalise_for_json(entry) for entry in dropped_entries]
+    return policy_warning
+
+
+def _finalize_drop_reporting(
+    res_dict: dict[str, Any],
+    *,
+    returns: pd.DataFrame | None,
+) -> list[dict[str, Any]]:
+    """Attach ``data_quality`` metadata and return structured drop warnings."""
+
+    from .reporting.dropped_assets import attach_data_quality_reporting
+
+    attach_data_quality_reporting(res_dict, returns=returns)
+    warning = _collect_missing_data_policy_warning(res_dict, returns=returns)
+    return [warning] if warning is not None else []
+
+
 def _run_multi_period_simulation(
     config: ConfigType,
     returns: pd.DataFrame,
@@ -321,6 +405,18 @@ def _run_multi_period_simulation(
             mp_fallback.get("error") or mp_fallback.get("error_type"),
         )
 
+    collected_warnings: list[dict[str, Any]] = []
+    if isinstance(mp_fallback, Mapping):
+        collected_warnings.append(
+            {
+                "code": "weight_engine_fallback",
+                "engine": mp_fallback.get("engine"),
+                "error": mp_fallback.get("error") or mp_fallback.get("error_type"),
+            }
+        )
+    _merge_multi_period_drop_reporting(details, period_results)
+    collected_warnings.extend(_finalize_drop_reporting(details, returns=returns))
+
     # Build structured Results object if possible
     structured: Results | None = None
     try:
@@ -340,6 +436,7 @@ def _run_multi_period_simulation(
         period_count=len(period_results),
         timings=timings,
         fallback_info=mp_fallback,
+        warnings=collected_warnings or None,
     )
 
     if structured is not None:
@@ -764,9 +861,6 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
         return result
     res_dict = cast(dict[str, Any], payload)
     if isinstance(res_dict, dict):
-        from .reporting.dropped_assets import attach_data_quality_reporting
-
-        attach_data_quality_reporting(res_dict, returns=returns)
         _attach_reporting_metadata(res_dict, config)
 
     _log_step(run_id, "metrics_build", "Building metrics dataframe")
@@ -810,24 +904,7 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
     signal_warmup = res_dict.get("signal_warmup")
     if isinstance(signal_warmup, Mapping):
         collected_warnings.append(_normalise_for_json(dict(signal_warmup)))
-    # Fold in the missing-data policy summary recorded on the returns frame at
-    # ingestion (``data.py``: ``market_data_missing_policy_summary``) when present.
-    try:
-        policy_summary = returns.attrs.get("market_data_missing_policy_summary")
-    except AttributeError:  # pragma: no cover - defensive (non-frame input)
-        policy_summary = None
-    if policy_summary:
-        from .reporting.dropped_assets import collect_dropped_asset_entries
-
-        policy_warning: dict[str, Any] = {
-            "code": "missing_data_policy",
-            "summary": _normalise_for_json(policy_summary),
-        }
-        dropped_entries = collect_dropped_asset_entries(res_dict, returns=returns)
-        if dropped_entries:
-            policy_warning["dropped_assets"] = [entry["name"] for entry in dropped_entries]
-            policy_warning["dropped"] = [_normalise_for_json(entry) for entry in dropped_entries]
-        collected_warnings.append(policy_warning)
+    collected_warnings.extend(_finalize_drop_reporting(res_dict, returns=returns))
     if ignored_cost_bps:
         collected_warnings.append(
             {

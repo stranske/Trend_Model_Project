@@ -1155,7 +1155,8 @@ def export_to_excel(
         # render the entire sheet (preferred), or fall back to writing the
         # DataFrame directly when no formatter is available.
         for sheet, df in data.items():
-            fmt = FORMATTERS_EXCEL.get(sheet, default_sheet_formatter)
+            summary_formatter = default_sheet_formatter if sheet == "summary" else None
+            fmt = FORMATTERS_EXCEL.get(sheet, summary_formatter)
             if fmt is not None and supports_sheet_formatters:
                 if proxy is not None:
                     ws_proxy = proxy.add_worksheet(sheet)
