@@ -194,10 +194,12 @@ def test_multi_period_run_surfaces_dropped_assets_on_details() -> None:
     quality = details.get("data_quality") or {}
     dropped = quality.get("dropped") if isinstance(quality, dict) else []
     assert dropped, "expected inception-mask or policy drops in multi-period data_quality"
-    names = {row.get("name") for row in dropped}
-    assert "GhostMgr" in names or any("Ghost" in str(name) for name in names)
+    assert {"name": "GhostMgr", "reason": "inception_mask"} in [
+        {"name": row.get("name"), "reason": row.get("reason")} for row in dropped
+    ]
     policy_warnings = [w for w in (result.warnings or []) if w.get("code") == "missing_data_policy"]
     assert policy_warnings
+    assert "GhostMgr" in (policy_warnings[0].get("dropped_assets") or [])
 
 
 def test_export_to_excel_preserves_data_quality_sheet(tmp_path: pathlib.Path) -> None:
@@ -218,7 +220,12 @@ def test_export_to_excel_preserves_data_quality_sheet(tmp_path: pathlib.Path) ->
     )
     sheets = pd.read_excel(workbook, sheet_name=None)
     assert "data_quality" in sheets
-    assert "DroppedFund" in sheets["data_quality"].to_string()
+    quality_sheet = sheets["data_quality"]
+    # Summary formatter must not replace the tabular data_quality export.
+    assert "Fund" in quality_sheet.columns
+    assert "Reason" in quality_sheet.columns
+    assert quality_sheet.iloc[0]["Fund"] == "DroppedFund"
+    assert quality_sheet.iloc[0]["Reason"] == "blank_column"
     assert "DroppedFund" in sheets["summary"].to_string()
 
 
