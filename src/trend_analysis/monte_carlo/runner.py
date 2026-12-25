@@ -1432,7 +1432,8 @@ class MonteCarloRunner:
         if not isinstance(params, Mapping):
             return None
         if "mean_block_len" not in params and "block_size" not in params:
-            return None
+            # Default block size in _build_price_model is 6; align here for consistency
+            return 6.0
         raw = params.get("mean_block_len", params.get("block_size"))
         try:
             value = float(cast(SupportsFloat | str, raw))

@@ -11,7 +11,6 @@ from trend_analysis.monte_carlo.folds import (
     FoldGenerator,
     _align_to_index,
     _previous_in_index,
-    count_calibration_observations,
 )
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models.bootstrap import StationaryBootstrapModel
@@ -566,6 +565,22 @@ def test_default_start_on_minimal_three_point_checked_in_series() -> None:
             match=r"Insufficient calibration history.*requires at least 3.*2023-01-31 to 2023-02-28",
         ):
             gen.generate(two_point_index)
+
+
+def test_two_date_monthly_index_without_min_calibration_observations_raises() -> None:
+    """Two-date monthly index without min_calibration_observations uses default 36, causing ValueError."""
+    two_point_monthly_index = pd.DatetimeIndex(["2020-01-31", "2020-02-29"])
+    for mode_cfg in (
+        {"enabled": True, "mode": "rolling"},
+        {"enabled": True, "mode": "count_spaced", "n_folds": 1},
+    ):
+        gen = FoldGenerator.from_config(mode_cfg)
+        assert gen is not None
+        with pytest.raises(
+            ValueError,
+            match=r"Insufficient calibration history.*requires at least 37.*2020-01-31 to 2020-02-29",
+        ):
+            gen.generate(two_point_monthly_index)
 
 
 def test_rolling_default_start_respects_calibration_lookback_years() -> None:

@@ -104,6 +104,10 @@ class FoldGenerator:
         self.bootstrap_mean_block_len = _coerce_optional_float(
             bootstrap_mean_block_len, "bootstrap_mean_block_len", minimum=0.0
         )
+        if self.bootstrap_mean_block_len is not None and not math.isfinite(
+            self.bootstrap_mean_block_len
+        ):
+            raise ValueError("bootstrap_mean_block_len must be a finite number")
 
     @classmethod
     def from_config(
@@ -372,7 +376,7 @@ def count_calibration_observations(
 
 
 def _is_monthly_index(index: pd.DatetimeIndex) -> bool:
-    if len(index) < 2:
+    if len(index) < 3:
         return True
     inferred = pd.infer_freq(index)
     if inferred in _MONTHLY_INFER_FREQS:
