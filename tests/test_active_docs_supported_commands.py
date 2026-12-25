@@ -375,7 +375,7 @@ def _extract_section_bash_commands(doc_path: Path, heading_pattern: str) -> list
         if stripped.startswith("```"):
             if not in_fence:
                 in_fence = True
-                in_bash = stripped == "```bash"
+                in_bash = stripped in {"```bash", "```sh", "```shell"}
                 current_block = []
             else:
                 if in_bash:
@@ -398,29 +398,37 @@ def _extract_section_bash_commands(doc_path: Path, heading_pattern: str) -> list
     return commands
 
 
-def _parse_trend_cli_argv(command: str) -> list[str] | None:
+def _parse_trend_cli_invocation(command: str) -> tuple[dict[str, str], list[str]] | None:
     import shlex
 
     try:
         tokens = shlex.split(command)
     except ValueError:
         tokens = command.split()
+    env_vars: dict[str, str] = {}
     while tokens and tokens[0] in {"$", "env"}:
         tokens = tokens[1:]
     while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
+        key, value = tokens[0].split("=", maxsplit=1)
+        env_vars[key] = value
         tokens = tokens[1:]
     if not tokens:
         return None
-    if tokens[0] == "trend":
-        return tokens[1:]
+    if Path(tokens[0]).name == "trend":
+        return env_vars, tokens[1:]
     if (
         len(tokens) >= 4
         and Path(tokens[0]).name in {"python", "python3"}
         and tokens[1] == "-m"
         and tokens[2] == "trend.cli"
     ):
-        return tokens[3:]
+        return env_vars, tokens[3:]
     return None
+
+
+def _parse_trend_cli_argv(command: str) -> list[str] | None:
+    parsed = _parse_trend_cli_invocation(command)
+    return parsed[1] if parsed is not None else None
 
 
 def _extract_cli_option(argv: list[str], flags: tuple[str, ...]) -> str | None:
@@ -434,7 +442,7 @@ def _extract_cli_option(argv: list[str], flags: tuple[str, ...]) -> str | None:
 
 
 def _extract_shell_commands_from_text(text: str) -> list[str]:
-    blocks = re.findall(r"```(?:bash|sh|shell)\n(.*?)```", text, re.DOTALL)
+    blocks = re.findall(r"```(?:bash|sh|shell|console)?[ \t]*\n(.*?)```", text, re.DOTALL)
     commands: list[str] = []
     for block in blocks:
         joined = re.sub(r"\\\n\s*", " ", block)
@@ -458,17 +466,23 @@ def test_active_docs_do_not_advertise_unsupported_cli_invocations() -> None:
     offenders: list[str] = []
     for path, text in _active_doc_texts():
         for cmd in _extract_shell_commands_from_text(text):
-            argv = _parse_trend_cli_argv(cmd)
+            parsed = _parse_trend_cli_invocation(cmd)
+            if not parsed:
+                continue
+            env_vars, argv = parsed
             if not argv:
                 continue
             subcommand = argv[0]
-            cfg_target = _extract_cli_option(argv, ("-c", "--config"))
+            cfg_target = _extract_cli_option(argv, ("-c", "--config")) or env_vars.get("TREND_CFG")
+            cfg_norm = cfg_target.replace("\\", "/").lstrip("./") if cfg_target else ""
             if subcommand in {"run", "report", "stress"}:
-                if (cfg_target and cfg_target.lower().endswith(".toml")) or any(
+                if (cfg_norm and cfg_norm.lower().endswith(".toml")) or any(
                     "config/trend.toml" in token for token in argv[1:]
                 ):
                     offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
-                if cfg_target and cfg_target.startswith("config/presets/"):
+                if cfg_norm and (
+                    cfg_norm.startswith("config/presets/") or "/config/presets/" in cfg_norm
+                ):
                     offenders.append(f"{path}: preset passed directly as --config: {cmd}")
             if subcommand == "stress":
                 scenario = _extract_cli_option(argv, ("--scenario",))
@@ -527,9 +541,6 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
             argv is not None and argv[0] == "run"
         ), f"{user_guide}: unexpected preset command {cmd!r}"
         preset_invocations.append((user_guide, cmd, argv))
-    assert any(
-        _extract_cli_option(argv, ("--preset",)) for _, _, argv in preset_invocations
-    ), f"{user_guide} must exercise '--preset' on 'trend run'"
 
     for doc_path, heading in (
         (root / "docs" / "PresetStrategies.md", r"### Aggressive"),
@@ -545,21 +556,19 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
             preset_invocations.append((doc_path, cmd, argv))
 
     readme = root / "README.md"
-    readme_commands = _extract_section_bash_commands(readme, r"### Command-Line Examples")
     readme_invocations: list[tuple[Path, str, list[str]]] = []
-    for cmd in readme_commands:
-        argv = _parse_trend_cli_argv(cmd)
-        if argv and argv[0] in {"run", "report", "stress"}:
-            readme_invocations.append((readme, cmd, argv))
+    for heading in (
+        r"### 3\. Run the Demo",
+        r"### Command-Line Examples",
+        r"### Single-period analysis",
+    ):
+        for cmd in _extract_section_bash_commands(readme, heading):
+            argv = _parse_trend_cli_argv(cmd)
+            if argv and argv[0] in {"run", "report", "stress"}:
+                readme_invocations.append((readme, cmd, argv))
     assert any(
         argv[0] == "stress" for _, _, argv in readme_invocations
     ), f"{readme} must document a runnable 'trend stress' command"
-
-    single_period_cmds = _extract_section_bash_commands(readme, r"### Single-period analysis")
-    for cmd in single_period_cmds:
-        argv = _parse_trend_cli_argv(cmd)
-        if argv and argv[0] == "run":
-            readme_invocations.append((readme, cmd, argv))
     assert any(
         _extract_cli_option(argv, ("-c", "--config")) == "config/single_period.yml"
         for _, _, argv in readme_invocations
@@ -571,15 +580,39 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
     shutil.copyfile(root / "demo" / "demo_returns.csv", demo_dst)
     monkeypatch.chdir(tmp_path)
 
+    preset_doc_set = {
+        user_guide,
+        root / "docs" / "PresetStrategies.md",
+        root / "docs" / "config.md",
+    }
+
     for doc, command, argv in (
         *cli_invocations,
         *usage_invocations,
         *preset_invocations,
         *readme_invocations,
     ):
-        rc = cli.main(argv)
-        captured = capsys.readouterr()
-        assert rc == 0, f"{doc}: documented command failed ({command!r}):\n{captured.err}"
+        try:
+            rc = cli.main(argv)
+        except SystemExit as exc:
+            captured = capsys.readouterr()
+            rc = exc.code if isinstance(exc.code, int) else 1
+            assert (
+                rc == 0
+            ), f"{doc}: documented command exited with {exc.code} ({command!r}):\n{captured.err}"
+        else:
+            captured = capsys.readouterr()
+            assert rc == 0, f"{doc}: documented command failed ({command!r}):\n{captured.err}"
+        if doc == cli_doc:
+            cfg_opt = _extract_cli_option(argv, ("-c", "--config"))
+            assert cfg_opt in {
+                "config/demo.yml",
+                "config/single_period.yml",
+            }, f"{cli_doc}: expected supported YAML config in {command!r}, got {cfg_opt!r}"
+        if doc in preset_doc_set:
+            assert _extract_cli_option(
+                argv, ("--preset",)
+            ), f"{doc}: preset example must pass --preset ({command!r})"
         if argv[0] == "run":
             assert captured.out.strip(), f"{doc}: expected summary output for {command!r}"
         if argv[0] == "stress":
@@ -587,9 +620,13 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
             assert (
                 scenario in cli.SCENARIO_WINDOWS
             ), f"{doc}: stress command missing supported --scenario ({command!r})"
+            in_window, out_window = cli.SCENARIO_WINDOWS[scenario]
             assert (
                 f"Stress scenario '{scenario}' completed" in captured.out
             ), f"{doc}: expected stress completion message for {command!r}"
+            assert (
+                in_window[0] in captured.out and out_window[0] in captured.out
+            ), f"{doc}: expected stress window {in_window}/{out_window} in output for {command!r}"
         if argv[0] == "report":
             output_opt = _extract_cli_option(argv, ("--output",))
             if output_opt:
