@@ -65,6 +65,30 @@ def test_validate_prices_detects_mixed_frequency() -> None:
         validate_prices(frame, freq="D")
 
 
+def test_mixed_frequency_error_names_gap_month() -> None:
+    def monthly_frame(dates: list[str]) -> pd.DataFrame:
+        idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
+        return _price_frame(idx)
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-02") as exc:
+        validate_prices(
+            monthly_frame(["2024-01-31", "2024-03-31", "2024-04-30"]),
+            freq="ME",
+        )
+    single_gap_message = str(exc.value)
+    assert "2024-01-31" in single_gap_message
+    assert "2024-03-31" in single_gap_message
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-03") as jump_exc:
+        validate_prices(
+            monthly_frame(["2024-01-31", "2024-02-29", "2024-05-31", "2024-06-30"]),
+            freq="ME",
+        )
+    jump_message = str(jump_exc.value)
+    assert "2024-02-29" in jump_message
+    assert "2024-05-31" in jump_message
+
+
 def test_validate_prices_rejects_negative_prices() -> None:
     idx = pd.date_range("2024-01-01", periods=2, freq="D", tz=timezone.utc)
     frame = _price_frame(idx)

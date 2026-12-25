@@ -142,24 +142,66 @@ def _frequencies_are_equivalent(freq1: str, freq2: str) -> bool:
     return False
 
 
+def _format_gap_period_label(timestamp: pd.Timestamp, rule_code: str) -> str:
+    monthly = _EQUIVALENT_FREQUENCIES.get("monthly", set())
+    if rule_code in monthly:
+        return timestamp.strftime("%Y-%m")
+    return timestamp.strftime("%Y-%m-%d")
+
+
+def _first_cadence_gap(
+    idx: pd.DatetimeIndex, offset: Any
+) -> tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp] | None:
+    """Return the first missing period and its neighbouring observations."""
+
+    ordered = idx.sort_values()
+    if len(ordered) < 2:
+        return None
+
+    for prior, nxt in zip(ordered[:-1], ordered[1:], strict=True):
+        steps = len(pd.date_range(prior, nxt, freq=offset)) - 1
+        if steps > 1:
+            first_missing = prior + offset
+            return first_missing, prior, nxt
+    return None
+
+
+def _mixed_frequency_message(idx: pd.DatetimeIndex, expected_offset: Any) -> str:
+    base = "Unable to infer a stable cadence from price data; mixed frequencies detected."
+    gap = _first_cadence_gap(idx, expected_offset)
+    if gap is None:
+        return base
+
+    first_missing, prior, nxt = gap
+    period = _format_gap_period_label(first_missing, expected_offset.rule_code)
+    return (
+        f"{base} First gap at period {period} "
+        f"(prior observation {prior.isoformat()}, next observation {nxt.isoformat()})."
+    )
+
+
 def _check_frequency(idx: pd.DatetimeIndex, freq: str | None) -> None:
     expected = _normalise_frequency(freq)
     if expected is None or len(idx) < 3:
         return
 
-    inferred = pd.infer_freq(idx)
-    if inferred is None:
-        raise ValueError(
-            "Unable to infer a stable cadence from price data; mixed frequencies detected."
-        )
-
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             expected_offset = to_offset(_canonicalize_offset_alias(expected))
-            inferred_offset = to_offset(_canonicalize_offset_alias(inferred))
     except ValueError as exc:  # pragma: no cover - defensive guard for invalid freq
         raise ValueError(f"Unknown frequency alias '{freq}'.") from exc
+
+    inferred = pd.infer_freq(idx)
+    if inferred is None:
+        raise ValueError(_mixed_frequency_message(idx, expected_offset))
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            inferred_offset = to_offset(_canonicalize_offset_alias(inferred))
+    except ValueError as exc:  # pragma: no cover - defensive guard for invalid freq
+        raise ValueError(f"Unknown inferred frequency '{inferred}'.") from exc
 
     # Check if frequencies are equivalent (e.g., ME and BME for monthly data)
     if _frequencies_are_equivalent(expected_offset.rule_code, inferred_offset.rule_code):
