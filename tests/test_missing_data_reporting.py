@@ -10,7 +10,6 @@ import tempfile
 from types import SimpleNamespace
 
 import pandas as pd
-import pytest
 import yaml
 
 from trend import cli
