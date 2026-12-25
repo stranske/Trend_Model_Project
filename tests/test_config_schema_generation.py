@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -104,6 +105,25 @@ def test_portfolio_constraints_groups_is_string_mapping_in_schema() -> None:
         }
     }
     assert validate_config_data(payload, schema) == []
+
+
+def test_groups_payload_rejected_when_schema_omits_groups_property() -> None:
+    """Deliberate-break contract (#6365): schema must declare portfolio.constraints.groups."""
+    schema = copy.deepcopy(generate_schema())
+    constraints_props = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]
+    constraints_props.pop("groups")
+    payload = {
+        "portfolio": {
+            "cost_model": _COST_MODEL,
+            "constraints": {
+                "group_caps": {"Trend": 0.55},
+                "groups": {"FundA": "Trend", "FundB": "Trend"},
+            },
+        }
+    }
+    errors = validate_config_data(payload, schema)
+    assert errors
+    assert any("groups" in err.lower() for err in errors)
 
 
 def test_schema_matches_volatility_window_runtime_bounds() -> None:
