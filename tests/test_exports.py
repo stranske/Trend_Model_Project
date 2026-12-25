@@ -38,7 +38,7 @@ def test_metrics_export_includes_row_identifier(tmp_path):
         {"cagr": [0.1, 0.2], "sharpe": [1.0, 1.1]},
         index=pd.Index(["FundA", "FundB"], name=label_col),
     )
-    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json", "txt"])
+    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json", "txt", "xlsx"])
 
     csv_df = pd.read_csv(tmp_path / "multi_metrics.csv")
     assert label_col in csv_df.columns
@@ -49,6 +49,10 @@ def test_metrics_export_includes_row_identifier(tmp_path):
 
     multi_txt = (tmp_path / "multi_metrics.txt").read_text(encoding="utf-8")
     assert "FundA" in multi_txt and "FundB" in multi_txt
+
+    xlsx_df = pd.read_excel(tmp_path / "multi.xlsx", sheet_name="metrics")
+    assert label_col in xlsx_df.columns
+    assert list(xlsx_df[label_col]) == ["FundA", "FundB"]
 
     portfolio = pd.DataFrame(
         {"cagr": [0.15], "sharpe": [1.2]},
