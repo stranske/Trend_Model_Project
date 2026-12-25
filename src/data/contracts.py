@@ -11,7 +11,7 @@ import pandas as pd
 from pandas.api.types import is_numeric_dtype
 from pandas.tseries.frequencies import to_offset
 
-__all__ = ["coerce_to_utc", "validate_prices"]
+__all__ = ["coerce_to_utc", "mixed_frequency_error_message", "validate_prices"]
 
 UTC = timezone.utc
 
@@ -166,7 +166,7 @@ def _first_cadence_gap(
     return None
 
 
-def _mixed_frequency_message(idx: pd.DatetimeIndex, expected_offset: Any) -> str:
+def mixed_frequency_error_message(idx: pd.DatetimeIndex, expected_offset: Any) -> str:
     base = "Unable to infer a stable cadence from price data; mixed frequencies detected."
     gap = _first_cadence_gap(idx, expected_offset)
     if gap is None:
@@ -194,7 +194,7 @@ def _check_frequency(idx: pd.DatetimeIndex, freq: str | None) -> None:
 
     inferred = pd.infer_freq(idx)
     if inferred is None:
-        raise ValueError(_mixed_frequency_message(idx, expected_offset))
+        raise ValueError(mixed_frequency_error_message(idx, expected_offset))
 
     try:
         with warnings.catch_warnings():
