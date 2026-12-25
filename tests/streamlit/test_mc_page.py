@@ -719,14 +719,22 @@ def test_tbill_missing_effective_rf_blocks_run_before_simulation(
     stub.button_responses = [True, True]
 
     button = Mock(wraps=page.st.button)
-    runner = Mock(side_effect=AssertionError("Risk-free preflight should block the runner"))
+    runner_calls: list[Any] = []
+
+    class _RecordingRunner:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            runner_calls.append((_args, _kwargs))
+
+        def run(self, **_kwargs: Any) -> None:
+            runner_calls.append("run")
+
     monkeypatch.setattr(page.st, "button", button)
-    monkeypatch.setattr(page, "MonteCarloRunner", runner)
+    monkeypatch.setattr(page, "MonteCarloRunner", _RecordingRunner)
 
     page.render()
 
     button.assert_any_call("Run simulation", type="primary", disabled=True)
-    runner.assert_not_called()
+    assert runner_calls == []
 
     resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
     assert resolution["winner"] == expected_winner
@@ -1392,6 +1400,38 @@ def test_analysis_frame_respects_explicit_fund_selection(
 
     fund_cols = [c for c in frame.columns if c.startswith("Mgr_")]
     assert fund_cols == ["Mgr_01", "Mgr_02"]
+
+
+def test_analysis_frame_retains_preset_risk_free_when_excluded_from_fund_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preset RF must stay in the analysis frame as auxiliary, not an investable fund."""
+    page, stub = _load_page(monkeypatch)
+    returns = _universe_returns()
+    investable = [c for c in returns.columns if c not in {"SPX", "RF"}]
+    stub.session_state.clear()
+    stub.session_state["returns_df"] = returns
+    stub.session_state["model_state"] = {"metric_weights": {"sharpe": 1.0}}
+    stub.session_state["analysis_fund_columns"] = investable
+    stub.session_state["selected_risk_free"] = None
+    stub.session_state["selected_benchmark"] = "SPX"
+
+    frame = page._analysis_frame_from_session(
+        returns,
+        {},
+        "SPX",
+        preset_risk_free="RF",
+    )
+
+    assert "RF" in frame.columns
+    assert "RF" not in investable
+    assert set(investable).issubset(frame.columns)
+    assert "SPX" in frame.columns
+
+    runner_kwargs, err = page._session_runner_kwargs(preset_risk_free="RF")
+    assert err is None
+    history = runner_kwargs["price_history"]
+    assert "RF" in history.columns
 
 
 def _unequal_fold_results_frame() -> pd.DataFrame:
