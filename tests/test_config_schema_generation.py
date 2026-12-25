@@ -87,6 +87,14 @@ def test_checked_in_schemas_match_generator() -> None:
     )
 
 
+def test_checked_in_config_schema_declares_groups_mapping() -> None:
+    """Checked-in schema (#6365): deliberate removal of `groups` must fail acceptance tests."""
+    schema = json.loads(Path("config.schema.json").read_text(encoding="utf-8"))
+    constraints_props = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]
+    assert "groups" in constraints_props
+    assert constraints_props["groups"].get("additionalProperties") == {"type": "string"}
+
+
 def test_portfolio_constraints_groups_is_string_mapping_in_schema() -> None:
     """Issue #6365: groups must be mapping(str,str) under portfolio.constraints."""
     schema = generate_schema()
