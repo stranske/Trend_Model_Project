@@ -1,0 +1,129 @@
+"""Regression tests for naming funds dropped by missing-data handling."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import pathlib
+import tempfile
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+import yaml
+
+from trend import cli
+from trend.commands import report_export as report_export_cmd
+from trend_analysis import export
+from trend_analysis.reporting.dropped_assets import collect_dropped_asset_entries
+
+
+def _minimal_stats(name: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        cagr=0.1,
+        vol=0.2,
+        sharpe=1.0,
+        sortino=0.9,
+        information_ratio=0.3,
+        max_drawdown=-0.15,
+    )
+
+
+def _summary_details(*, drops: list[dict[str, str]]) -> dict[str, object]:
+    fund_a = _minimal_stats("A")
+    return {
+        "in_ew_stats": fund_a,
+        "out_ew_stats": fund_a,
+        "in_user_stats": fund_a,
+        "out_user_stats": fund_a,
+        "in_sample_stats": {"FundA": fund_a},
+        "out_sample_stats": {"FundA": fund_a},
+        "fund_weights": {"FundA": 1.0},
+        "benchmark_ir": {},
+        "in_sample_scaled": pd.DataFrame({"FundA": [0.01, 0.02]}),
+        "out_sample_scaled": pd.DataFrame({"FundA": [0.01, 0.02]}),
+        "data_quality": {"dropped": drops, "dropped_count": len(drops)},
+    }
+
+
+def test_dropped_fund_named_in_summary() -> None:
+    blank_details = _summary_details(
+        drops=[{"name": "BlankFund", "reason": "blank_column"}],
+    )
+    inception_details = _summary_details(
+        drops=[{"name": "GhostFund", "reason": "inception_mask"}],
+    )
+
+    for label, details, fund, reason_phrase in (
+        ("blank column", blank_details, "BlankFund", "blank column"),
+        ("inception mask", inception_details, "GhostFund", "inception mask"),
+    ):
+        summary = export.format_summary_text(details, "2020-01", "2020-06", "2020-07", "2020-12")
+        assert fund in summary, label
+        assert reason_phrase in summary, label
+        assert "Excluded funds:" in summary, label
+
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    base = yaml.safe_load(open("config/single_period.yml"))
+    data = pd.read_csv("demo/demo_returns.csv")
+    data.loc[60:90, "Mgr_07"] = None
+    returns_path = tmp / "returns.csv"
+    data.to_csv(returns_path, index=False)
+
+    def run() -> tuple[int, str]:
+        cfg = copy.deepcopy(base)
+        cfg["data"]["csv_path"] = str(returns_path.resolve())
+        cfg["export"]["directory"] = str(tmp / "out")
+        cfg_path = tmp / "config.yml"
+        cfg_path.write_text(yaml.safe_dump(cfg))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
+            rc = cli.main(["run", "-c", str(cfg_path), "--returns", str(returns_path)])
+        return rc, stdout.getvalue()
+
+    rc, output = run()
+    assert rc == 0
+    assert "Mgr_07" in output
+    assert "missing data policy" in output
+
+    export_dir = tmp / "out"
+    summary_files = list(export_dir.glob("analysis_summary.*")) + list(
+        export_dir.glob("summary_*.txt")
+    )
+    combined = b"".join(path.read_bytes() for path in export_dir.rglob("*") if path.is_file())
+    assert b"Mgr_07" in combined
+    assert summary_files or b"Excluded funds" in combined
+
+
+def test_collect_dropped_asset_entries_blank_and_inception_mask() -> None:
+    dates = pd.date_range("2024-01-31", periods=3, freq="ME")
+    frame = pd.DataFrame(
+        {
+            "Date": dates,
+            "Good": [0.01, 0.02, 0.03],
+        }
+    )
+    frame.attrs["market_data"] = {"metadata": {"blank_column_dropped": ["Blank"]}}
+    entries = collect_dropped_asset_entries({}, returns=frame)
+    blank = [e for e in entries if e["name"] == "Blank"]
+    assert blank and blank[0]["reason"] == "blank_column"
+
+    masked = pd.DataFrame(
+        {
+            "Date": dates.strftime("%Y-%m-%d"),
+            "Alive": [0.01, 0.02, 0.03],
+            "Ghost": [0.0, 0.0, 0.0],
+        }
+    )
+    masked.attrs["inception_mask_dropped"] = ["Ghost"]
+    ghost_entries = collect_dropped_asset_entries({}, returns=masked)
+    assert {"name": "Ghost", "reason": "inception_mask"} in ghost_entries
+
+
+def test_report_export_summary_includes_dropped_banner() -> None:
+    details = _summary_details(drops=[{"name": "Mgr_07", "reason": "missing_data_policy"}])
+    cfg = SimpleNamespace(sample_split={})
+    text = report_export_cmd._summary_text(cfg, details)
+    assert "Mgr_07" in text
+    assert "Excluded funds" in text

@@ -764,6 +764,9 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
         return result
     res_dict = cast(dict[str, Any], payload)
     if isinstance(res_dict, dict):
+        from .reporting.dropped_assets import attach_data_quality_reporting
+
+        attach_data_quality_reporting(res_dict, returns=returns)
         _attach_reporting_metadata(res_dict, config)
 
     _log_step(run_id, "metrics_build", "Building metrics dataframe")
@@ -811,9 +814,17 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
     except AttributeError:  # pragma: no cover - defensive (non-frame input)
         policy_summary = None
     if policy_summary:
-        collected_warnings.append(
-            {"code": "missing_data_policy", "summary": _normalise_for_json(policy_summary)}
-        )
+        from .reporting.dropped_assets import collect_dropped_asset_entries
+
+        policy_warning: dict[str, Any] = {
+            "code": "missing_data_policy",
+            "summary": _normalise_for_json(policy_summary),
+        }
+        dropped_entries = collect_dropped_asset_entries(res_dict, returns=returns)
+        if dropped_entries:
+            policy_warning["dropped_assets"] = [entry["name"] for entry in dropped_entries]
+            policy_warning["dropped"] = [_normalise_for_json(entry) for entry in dropped_entries]
+        collected_warnings.append(policy_warning)
     if ignored_cost_bps:
         collected_warnings.append(
             {

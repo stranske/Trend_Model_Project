@@ -375,7 +375,8 @@ def test_resolve_datetime_index_duplicates_raise() -> None:
 
 def test_coerce_numeric_reports_non_numeric_columns() -> None:
     df = pd.DataFrame({"A": [1, 2], "B": ["x", "y"]})
-    numeric, issues = _coerce_numeric(df)
+    numeric, issues, blank_dropped = _coerce_numeric(df)
+    assert blank_dropped == ["B"]
     assert "Column 'B'" in issues[0]
     assert numeric.shape[1] == 1
 
@@ -433,7 +434,8 @@ class TestStripPercent:
 def test_coerce_numeric_handles_percentage_strings() -> None:
     """Test that _coerce_numeric correctly handles percentage strings."""
     df = pd.DataFrame({"A": ["0.37%", "1.5%"], "B": [1.0, 2.0]})
-    numeric, issues = _coerce_numeric(df)
+    numeric, issues, blank_dropped = _coerce_numeric(df)
+    assert blank_dropped == []
     assert len(issues) == 0
     assert numeric.shape == (2, 2)
     assert numeric["A"].iloc[0] == pytest.approx(0.0037, rel=1e-6)
