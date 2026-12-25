@@ -192,6 +192,7 @@ def test_mc_page_declares_scenario_provenance(monkeypatch: pytest.MonkeyPatch) -
     assert any("standalone registry scenario" in message for message in stub.info_messages)
     assert stub.page_links == [("pages/1_Data.py", "Open the Data page")]
 
+    stub.session_state["model_state"] = {}
     monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({"base_config": object()}, None))
     page.render()
 

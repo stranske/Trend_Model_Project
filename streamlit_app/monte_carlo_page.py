@@ -63,12 +63,13 @@ REGISTRY_SCENARIO_PROVENANCE = (
 )
 
 
-def _scenario_provenance_message(*, uses_session_state: bool) -> str:
+def _scenario_provenance_message(*, uses_session_state: bool, has_model_state: bool) -> str:
     """Explain whether the active run uses the current Data/Model session state."""
 
     if uses_session_state:
+        source = "Data and Model" if has_model_state else "Data"
         return (
-            f"{REGISTRY_SCENARIO_PROVENANCE} The loaded Data and Model state is "
+            f"{REGISTRY_SCENARIO_PROVENANCE} The loaded {source} state is "
             "supplied as runtime input, while the scenario assumptions remain registry-defined."
         )
     return (
@@ -152,12 +153,17 @@ def _returns_to_price_history(returns: pd.DataFrame) -> pd.DataFrame:
 
 def _session_runner_kwargs() -> tuple[dict[str, Any], str | None]:
     returns = st.session_state.get("returns_df")
+    if not isinstance(returns, pd.DataFrame):
+        return {}, None
+
+    selected_rf = st.session_state.get("selected_risk_free")
     model_state = st.session_state.get("model_state")
-    if not isinstance(returns, pd.DataFrame) or not isinstance(model_state, Mapping):
+    if model_state is None and selected_rf:
+        model_state = {}
+    if not isinstance(model_state, Mapping):
         return {}, None
 
     benchmark = st.session_state.get("selected_benchmark")
-    selected_rf = st.session_state.get("selected_risk_free")
     effective_model_state = dict(model_state)
     if selected_rf:
         effective_model_state["risk_free_column"] = selected_rf
@@ -1030,7 +1036,10 @@ def render() -> None:
     runner_kwargs, session_error = _session_runner_kwargs()
     runner_kwargs, rf_reconciliation = _reconcile_session_risk_free(scenario, runner_kwargs)
     st.session_state[MC_RISK_FREE_RESOLUTION_KEY] = rf_reconciliation.as_dict()
-    provenance = _scenario_provenance_message(uses_session_state=bool(runner_kwargs))
+    provenance = _scenario_provenance_message(
+        uses_session_state=bool(runner_kwargs),
+        has_model_state=isinstance(st.session_state.get("model_state"), Mapping),
+    )
     st.info(provenance)
     if rf_reconciliation.overrode_preset and rf_reconciliation.effective_column:
         st.caption(

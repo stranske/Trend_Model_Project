@@ -109,9 +109,11 @@ def test_mc_page_uses_session_model_when_available(monkeypatch: pytest.MonkeyPat
     pd.testing.assert_frame_equal(run_captured.get("price_history"), price_history)
 
 
+@pytest.mark.parametrize("with_model", [True, False], ids=["data-and-model", "data-only"])
 def test_mc_page_real_runner_uses_renamed_tbill_risk_free_column(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    with_model: bool,
 ) -> None:
     import numpy as np
 
@@ -168,6 +170,8 @@ def test_mc_page_real_runner_uses_renamed_tbill_risk_free_column(
             "selected_risk_free": "TBill",
         }
     )
+    if not with_model:
+        del stub.session_state["model_state"]
 
     observed_rf_columns: list[str | None] = []
     real_run_simulation = runner_module.run_simulation
@@ -201,3 +205,5 @@ def test_mc_page_real_runner_uses_renamed_tbill_risk_free_column(
     assert np.isfinite(results.results_frame["cagr"]).all()
     assert observed_rf_columns and set(observed_rf_columns) == {"TBill"}
     assert "Simulation completed." in stub.success_messages
+    if not with_model:
+        assert any("The loaded Data state is supplied" in message for message in stub.info_messages)
