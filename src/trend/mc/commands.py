@@ -217,18 +217,42 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         print(f"Scenario run failed: {exc}", file=sys.stderr)
         return 2
     failed_evaluations = count_failed_evaluations(results)
+    total_evaluations = _count_total_evaluations(results)
+    usable_evaluations = max(total_evaluations - failed_evaluations, 0)
+    results_files = [
+        Path(path).name for key, path in exported.items() if key.startswith("results_")
+    ]
+    results_hint = ", ".join(results_files) if results_files else "exported results"
     if failed_evaluations > 0:
-        results_files = [
-            Path(path).name for key, path in exported.items() if key.startswith("results_")
-        ]
-        results_hint = ", ".join(results_files) if results_files else "exported results"
         print(
             f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
             f"(see reason_code in {results_hint}).",
             file=sys.stderr,
         )
+    if usable_evaluations == 0:
+        if results.errors:
+            print(
+                "Monte Carlo run failed: no strategy evaluation produced a usable result "
+                f"({len(results.errors)} error(s); see {results_hint} in {output_dir}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Monte Carlo run failed: all strategy evaluations produced no result "
+                f"(see reason_code in {results_hint}; output: {output_dir}).",
+                file=sys.stderr,
+            )
+        return 1
     print(f"Monte Carlo run completed. Output: {output_dir}")
     return 0
+
+
+def _count_total_evaluations(results: MonteCarloResults) -> int:
+    frame = getattr(results, "results_frame", None)
+    if isinstance(frame, pd.DataFrame) and len(frame) > 0:
+        return int(len(frame))
+    evaluations = getattr(results, "evaluations", ()) or ()
+    return len(evaluations)
 
 
 def _parse_tags(raw: Sequence[str] | None) -> list[str]:
