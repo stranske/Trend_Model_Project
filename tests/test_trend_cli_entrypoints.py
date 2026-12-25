@@ -646,6 +646,17 @@ def test_run_result_exit_code_maps_hard_pipeline_diagnostic_to_failure() -> None
     result.details = {"portfolio_equal_weight": [1.0]}
     assert run_result_exit_code(result) == 0
 
+    # Regression case: error-only details should map to failure
+    error_result = SimpleNamespace(
+        diagnostic=DiagnosticPayload(
+            reason_code="PIPELINE_MULTI_PERIOD_ERROR",
+            message="Multi-period simulation failed: boom",
+        ),
+        details={"error": "simulation failed"},
+    )
+    assert run_result_exit_code(error_result) == 1
+    assert run_result_exit_code(error_result, dry_run=True) == 0
+
 
 def test_write_report_files_creates_expected_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

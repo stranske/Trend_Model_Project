@@ -90,7 +90,9 @@ def run_result_exit_code(result: object, *, dry_run: bool = False) -> int:
         return 0
     details = getattr(result, "details", None)
     if isinstance(details, Mapping) and details:
-        return 0
+        # Only treat as success if details contains non-error payload keys
+        if any(key not in {"error", "error_type"} for key in details):
+            return 0
     return 1
 
 
