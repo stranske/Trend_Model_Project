@@ -270,7 +270,12 @@ def _handle_exports(cfg: Any, result: RunResult, structured_log: bool, run_id: s
         "Beginning export",
         formats=format_list,
     )
-    data = {"metrics": result.metrics}
+    data = {
+        "metrics": export.metrics_frame_for_export(
+            result.metrics,
+            result.details if isinstance(result.details, Mapping) else None,
+        )
+    }
     export.append_narrative_section(data, result.details, config=cfg)
     split = getattr(cfg, "sample_split", {})
     in_start = str(split.get("in_start")) if split else ""

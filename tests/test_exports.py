@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,9 +12,53 @@ from trend_analysis.export import (
     export_execution_metrics,
     export_to_excel,
     manager_contrib_table,
+    metrics_frame_for_export,
     register_formatter_excel,
     reset_formatters_excel,
 )
+from trend_analysis.stages.portfolio import _Stats
+
+
+def test_metrics_frame_for_export_keeps_portfolio_row_labels():
+    metrics = pd.DataFrame({"cagr": [0.1]}, index=["FundA"])
+    ew = _Stats(0.11, 0.2, 1.0, 1.0, -0.1, 0.5)
+    user = _Stats(0.15, 0.18, 1.2, 1.1, -0.08, 0.6)
+    frame = metrics_frame_for_export(
+        metrics,
+        {"out_ew_stats": ew, "out_user_stats": user},
+    )
+    assert {"FundA", "equal_weight", "user_weight"}.issubset(set(frame.index))
+    assert frame.loc["equal_weight", "cagr"] == pytest.approx(0.11)
+    assert frame.loc["user_weight", "cagr"] == pytest.approx(0.15)
+
+
+def test_metrics_export_includes_row_identifier(tmp_path):
+    label_col = "fund"
+    multi = pd.DataFrame(
+        {"cagr": [0.1, 0.2], "sharpe": [1.0, 1.1]},
+        index=pd.Index(["FundA", "FundB"], name=label_col),
+    )
+    export_data({"metrics": multi}, str(tmp_path / "multi"), formats=["csv", "json"])
+
+    csv_df = pd.read_csv(tmp_path / "multi_metrics.csv")
+    assert label_col in csv_df.columns
+    assert list(csv_df[label_col]) == ["FundA", "FundB"]
+
+    json_records = json.loads((tmp_path / "multi_metrics.json").read_text(encoding="utf-8"))
+    assert [row[label_col] for row in json_records] == ["FundA", "FundB"]
+
+    portfolio = pd.DataFrame(
+        {"cagr": [0.15], "sharpe": [1.2]},
+        index=pd.Index(["equal_weight"]),
+    )
+    export_data({"metrics": portfolio}, str(tmp_path / "single"), formats=["csv", "json"])
+
+    csv_single = pd.read_csv(tmp_path / "single_metrics.csv")
+    assert "name" in csv_single.columns
+    assert csv_single["name"].iloc[0] == "equal_weight"
+
+    json_single = json.loads((tmp_path / "single_metrics.json").read_text(encoding="utf-8"))
+    assert json_single[0]["name"] == "equal_weight"
 
 
 def test_export_data(tmp_path):
