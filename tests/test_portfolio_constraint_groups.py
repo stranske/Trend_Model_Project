@@ -105,6 +105,10 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path, monkeypatch: pytest.Mo
     ]
     assert "groups" in constraints_schema
     assert constraints_schema["groups"].get("additionalProperties") == {"type": "string"}
+    generated_groups = generate_schema()["properties"]["portfolio"]["properties"]["constraints"][
+        "properties"
+    ]["groups"]
+    assert generated_groups.get("additionalProperties") == {"type": "string"}
 
     csv_path = tmp_path / "returns.csv"
     returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
