@@ -14,6 +14,7 @@ from trend_analysis.monte_carlo.folds import (
 )
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models.bootstrap import StationaryBootstrapModel
+from trend_analysis.monte_carlo.results import export_results
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario
 from trend_analysis.monte_carlo.strategy import StrategyVariant
@@ -690,7 +691,7 @@ def test_effective_min_calibration_observations_never_below_twice_block_length()
     assert effective_min == 40
 
 
-def test_runner_summary_csv_includes_fold_calibration_observations() -> None:
+def test_runner_summary_csv_includes_fold_calibration_observations(tmp_path: Path) -> None:
     demo_path = Path("demo/demo_returns.csv")
     cfg = {"enabled": True, "mode": "count_spaced", "n_folds": 1}
     results = _runner_for_folds(demo_path, cfg).run(jobs=1)
@@ -700,6 +701,12 @@ def test_runner_summary_csv_includes_fold_calibration_observations() -> None:
     assert "calibration_observations" in summary.columns
     fold_obs = summary.drop_duplicates(subset=["fold_id"])[["fold_id", "calibration_observations"]]
     assert fold_obs.loc[fold_obs["fold_id"] == 1, "calibration_observations"].iloc[0] >= 36
+
+    exported = export_results(results, tmp_path, formats=["csv"])
+    csv_summary = pd.read_csv(exported["summary_csv"])
+    assert "calibration_observations" in csv_summary.columns
+    csv_fold_obs = csv_summary.drop_duplicates(subset=["fold_id"])
+    assert csv_fold_obs.loc[csv_fold_obs["fold_id"] == 1, "calibration_observations"].iloc[0] >= 36
 
 
 def test_runner_warns_when_explicit_fold_calibration_below_minimum(
