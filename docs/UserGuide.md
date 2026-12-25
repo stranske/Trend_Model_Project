@@ -47,10 +47,11 @@ For detailed explanations of each configuration parameter, see the [Model Config
 ## 4. Configuration presets
 
 Ready-made presets live in `config/presets/` and provide sensible defaults for common risk profiles.
-Select a preset on the Streamlit **Configure** page or load it from the command line:
+Select a preset on the Streamlit **Configure** page or apply one from the command line
+on top of a full YAML configuration with `--preset`:
 
 ```bash
-PYTHONPATH=./src python -m trend.cli run -c config/presets/balanced.yml
+trend run -c config/demo.yml --preset balanced
 ```
 
 Replace `balanced` with `conservative` or `aggressive` as needed. See

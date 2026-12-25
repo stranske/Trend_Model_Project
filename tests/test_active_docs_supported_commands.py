@@ -348,3 +348,132 @@ def test_readme_configuration_block_overlays_defaults() -> None:
     assert loaded.portfolio["rank"]["inclusion_approach"] == "top_n"
     assert loaded.portfolio["rank"]["n"] == rank_overlay["n"]
     assert resolve_portfolio_weighting_name(loaded.portfolio) == weighting_overlay["name"]
+
+
+def _extract_section_bash_commands(doc_path: Path, heading_pattern: str) -> list[str]:
+    lines = doc_path.read_text(encoding="utf-8").splitlines()
+    level = len(heading_pattern) - len(heading_pattern.lstrip("#"))
+    heading_re = re.compile(rf"^{heading_pattern}\s*$")
+    stop_re = re.compile(rf"^#{{1,{level}}}\s" if level > 0 else r"^##\s")
+
+    in_section = False
+    in_fence = False
+    in_bash = False
+    current_block: list[str] = []
+    blocks: list[str] = []
+
+    for line in lines:
+        if not in_section:
+            if heading_re.match(line):
+                in_section = True
+            continue
+
+        stripped = line.strip()
+        if not in_fence and stop_re.match(line):
+            break
+        if stripped.startswith("```"):
+            if not in_fence:
+                in_fence = True
+                in_bash = stripped == "```bash"
+                current_block = []
+            else:
+                if in_bash:
+                    blocks.append("\n".join(current_block))
+                in_fence = False
+                in_bash = False
+                current_block = []
+            continue
+        if in_bash:
+            current_block.append(line)
+
+    assert in_section, f"{doc_path} is missing section matching {heading_pattern!r}"
+    commands: list[str] = []
+    for block in blocks:
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for raw_line in joined.splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#"):
+                commands.append(line)
+    return commands
+
+
+def _parse_trend_cli_argv(command: str) -> list[str] | None:
+    import shlex
+
+    tokens = shlex.split(command)
+    while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
+        tokens = tokens[1:]
+    if not tokens:
+        return None
+    if tokens[0] == "trend":
+        return tokens[1:]
+    if (
+        len(tokens) >= 4
+        and Path(tokens[0]).name in {"python", "python3"}
+        and tokens[1] == "-m"
+        and tokens[2] == "trend.cli"
+    ):
+        return tokens[3:]
+    return None
+
+
+def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
+    """Execute documented CLI run/report, preset, and stress snippets and assert exit 0."""
+    import shutil
+
+    from trend import cli
+
+    root = Path(__file__).resolve().parents[1]
+
+    cli_doc = root / "docs" / "CLI.md"
+    cli_commands = _extract_section_bash_commands(
+        cli_doc, r"## Running analyses headlessly \(`trend run`\)"
+    )
+    cli_invocations: list[tuple[Path, str, list[str]]] = []
+    for cmd in cli_commands:
+        argv = _parse_trend_cli_argv(cmd)
+        if argv and argv[0] in {"run", "report"}:
+            cli_invocations.append((cli_doc, cmd, argv))
+    assert any(
+        argv[0] == "run" for _, _, argv in cli_invocations
+    ), f"{cli_doc} must document a runnable 'trend run' command"
+    assert any(
+        argv[0] == "report" for _, _, argv in cli_invocations
+    ), f"{cli_doc} must document a runnable 'trend report' command"
+
+    user_guide = root / "docs" / "UserGuide.md"
+    preset_commands = _extract_section_bash_commands(user_guide, r"## 4\. Configuration presets")
+    assert preset_commands, f"{user_guide} must document a runnable preset command"
+    first_preset_cmd = preset_commands[0]
+    first_preset_argv = _parse_trend_cli_argv(first_preset_cmd)
+    assert (
+        first_preset_argv is not None and first_preset_argv[0] == "run"
+    ), f"{user_guide}: unexpected preset command {first_preset_cmd!r}"
+    preset_invocations: list[tuple[Path, str, list[str]]] = [
+        (user_guide, first_preset_cmd, first_preset_argv)
+    ]
+
+    readme = root / "README.md"
+    readme_commands = _extract_section_bash_commands(readme, r"### Command-Line Examples")
+    stress_invocations: list[tuple[Path, str, list[str]]] = []
+    for cmd in readme_commands:
+        argv = _parse_trend_cli_argv(cmd)
+        if argv and argv[0] == "stress":
+            stress_invocations.append((readme, cmd, argv))
+    assert stress_invocations, f"{readme} must document a runnable 'trend stress' command"
+
+    shutil.copytree(root / "config", tmp_path / "config")
+    demo_dst = tmp_path / "demo" / "demo_returns.csv"
+    demo_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / "demo" / "demo_returns.csv", demo_dst)
+    monkeypatch.chdir(tmp_path)
+
+    for doc, command, argv in (*cli_invocations, *preset_invocations, *stress_invocations):
+        rc = cli.main(argv)
+        captured = capsys.readouterr()
+        assert rc == 0, f"{doc}: documented command failed ({command!r}):\n{captured.err}"
+        if argv[0] == "report" and "--output" in argv:
+            html_path = tmp_path / argv[argv.index("--output") + 1]
+            assert (
+                html_path.is_file() and html_path.stat().st_size > 0
+            ), f"{doc}: expected non-empty HTML report at {html_path} for {command!r}"

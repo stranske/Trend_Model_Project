@@ -27,7 +27,7 @@ via `pip install -e .`). The supported entry point is `trend`.
 
 | Command | Supported purpose | Current state |
 | --- | --- | --- |
-| `trend run` | Execute an analysis from YAML, TOML, or a Streamlit JSON export. | Supported |
+| `trend run` | Execute an analysis from a YAML config or a Streamlit JSON export. | Supported |
 | `trend report` | Generate report artefacts from a configuration. | Supported |
 | `trend quick-report` | Build a compact report from existing run artefacts. | Supported |
 | `trend app` | Launch the Streamlit application. | Supported |
@@ -63,10 +63,13 @@ trend app --server.headless true --server.port 8502
 ## Running analyses headlessly (`trend run`)
 
 The `trend run` command executes the full volatility-adjusted trend pipeline
-using a YAML configuration file. The repository now ships with a TOML example
-at `config/trend.toml` for configuration reference.
+using a YAML configuration file such as `config/demo.yml` (multi-period) or
+`config/single_period.yml` (single-period). The repository also ships a TOML
+reference file at `config/trend.toml` for programmatic spec loading
+(`trend.spec.load_run_spec_from_file`), whereas the `trend` CLI consumes YAML
+configs and Streamlit JSON exports.
 
-If you pass a Streamlit JSON export instead of YAML/TOML, the `run` command will
+If you pass a Streamlit JSON export instead of YAML, the `run` command will
 auto-detect it and replay the UI settings using the same mapping logic as the
 app.
 
@@ -74,7 +77,7 @@ Generate the demo dataset first (see the prerequisites above), then invoke the
 command:
 
 ```bash
-trend run -c config/trend.toml
+trend run -c config/demo.yml
 ```
 
 Use `trend report` when you need an HTML report or summary artefacts. It accepts
@@ -84,7 +87,7 @@ Use `trend report` when you need an HTML report or summary artefacts. It accepts
 Example:
 
 ```bash
-trend report -c config/trend.toml \
+trend report -c config/demo.yml \
   --output reports/cli_demo.html \
   --out reports/artefacts \
   --formats csv json xlsx
@@ -99,11 +102,11 @@ command writes `<output>.pdf` next to the HTML file.
 ### Configuration tips
 
 * Relative paths inside the configuration are resolved relative to the config
-  file, so `config/trend.toml` can reference `demo/demo_returns.csv` without an
+  file, so `config/demo.yml` can reference `../demo/demo_returns.csv` without an
   absolute path.
-* TOML and YAML configs share the same schema. You can base your own TOML files
-  on the provided example or convert existing YAML configs by matching the key
-  structure.
+* For single-period evaluation, pass `config/single_period.yml` to `trend run`
+  or `trend report`. The TOML reference file `config/trend.toml` mirrors the
+  same schema for programmatic spec loading (`trend.spec.load_run_spec_from_file`).
 * The `seed` parameter ensures deterministic behaviour. Adjust it or pass
   `--seed` on the command line to override per run.
 
