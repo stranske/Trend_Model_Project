@@ -9,6 +9,7 @@ import pytest
 
 from tests._pipeline_test_utils import run_analysis_payload
 from trend_analysis.core import rank_selection as rs
+from trend_analysis.core.metric_cache import clear_metric_cache
 from trend_analysis.core.rank_selection import RiskStatsConfig
 from trend_analysis.stages import portfolio as portfolio_stage
 
@@ -496,3 +497,43 @@ def test_rank_select_matches_manual_sharpe_for_rf_column_window() -> None:
     }
     assert res["selected_funds"][0] == max(manual_sharpe, key=manual_sharpe.get)
     assert res["score_frame"].loc["FundA", "Sharpe"] == pytest.approx(manual_sharpe["FundA"])
+
+
+def test_scalar_metric_cache_key_includes_rf_fingerprint() -> None:
+    """Scalar metric cache keys must include the effective risk-free fingerprint.
+
+    When enable_metric_cache is True, ensure_metric must produce different cache
+    keys for different risk_free_override values, so that a primed cache with
+    default RF does not return stale Sharpe for a non-default RF series.
+    """
+    df, rf_w1, rf_w1_inv, _, _ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    # Enable scalar metric cache
+    setattr(cfg, "enable_metric_cache", True)
+
+    window_one = df.iloc[:3]
+    bundle = rs.WindowMetricBundle(
+        key=None,
+        start="2020-01",
+        end="2020-03",
+        freq="M",
+        stats_cfg_hash=rs._stats_cfg_hash(cfg),
+        universe=tuple(window_one.columns),
+        in_sample_df=window_one.copy(),
+        _metrics=pd.DataFrame(index=window_one.columns, dtype=float),
+    )
+
+    clear_metric_cache()
+
+    # Compute default Sharpe (with cfg.risk_free=0.0)
+    default_sharpe = bundle.ensure_metric("Sharpe", cfg)
+
+    # Compute Sharpe with RF series override - must differ from default
+    rf_sharpe = bundle.ensure_metric("Sharpe", cfg, risk_free_override=rf_w1)
+
+    # Verify they are different
+    assert not default_sharpe.equals(rf_sharpe)
+
+    # Verify the RF-override Sharpe equals what _path_metric_series would produce
+    expected_rf_sharpe = rs._path_metric_series(window_one, "Sharpe", cfg, risk_free_override=rf_w1)
+    pd.testing.assert_series_equal(rf_sharpe, expected_rf_sharpe, check_names=False)

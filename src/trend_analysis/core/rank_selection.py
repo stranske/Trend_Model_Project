@@ -228,7 +228,7 @@ class WindowMetricBundle:
                 end=self.end,
                 universe_cols=tuple(self.in_sample_df.columns.astype(str)),
                 metric_name=canonical,
-                cfg_hash=self.stats_cfg_hash,
+                cfg_hash=f"{self.stats_cfg_hash}|{rf_key}",
                 compute=lambda: _path_metric_series(
                     self.in_sample_df,
                     canonical,
