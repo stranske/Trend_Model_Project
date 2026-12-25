@@ -115,6 +115,9 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path, monkeypatch: pytest.Mo
 
     # 1. Documented constraints snippet from docs/UserGuide.md (portfolio constraints)
     documented_constraints = _portfolio_constraints_from_user_guide()
+    assert documented_constraints.get("group_caps")
+    assert documented_constraints.get("groups")
+    assert "cash_weight" in documented_constraints
     doc_payload = _documented_config_payload(csv_path, constraints=documented_constraints)
     doc_validation = validate_config(doc_payload, base_path=tmp_path)
     assert doc_validation.valid, [issue.model_dump() for issue in doc_validation.errors]
