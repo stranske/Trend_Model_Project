@@ -100,6 +100,12 @@ def _documented_config_payload(
 
 def test_groups_accepted_and_cap_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Documented example loads cleanly, caps are enforced, and missing mappings fail pre-run."""
+    constraints_schema = load_schema()["properties"]["portfolio"]["properties"]["constraints"][
+        "properties"
+    ]
+    assert "groups" in constraints_schema
+    assert constraints_schema["groups"].get("additionalProperties") == {"type": "string"}
+
     csv_path = tmp_path / "returns.csv"
     returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
 
