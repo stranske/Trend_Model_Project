@@ -357,3 +357,8 @@ def test_published_example_scenario_runs_all_three_folds_on_demo(
     fold_one = folds[0]
     assert fold_one.calibration_observations is not None
     assert fold_one.calibration_observations >= 36
+    summary = results.summary_frame
+    assert "calibration_observations" in summary.columns
+    summary_fold_one = int(summary.loc[summary["fold_id"] == 1, "calibration_observations"].iloc[0])
+    assert summary_fold_one == fold_one.calibration_observations
+    assert summary_fold_one >= 36
