@@ -329,6 +329,14 @@ def _format_frequency_policy_line(res: Mapping[str, Any]) -> str:
     dropped_count = len(dropped_assets) if isinstance(dropped_assets, list) else 0
     if dropped_count:
         extras.append(f"dropped {dropped_count} asset{'s' if dropped_count != 1 else ''}")
+    from trend_analysis.reporting.dropped_assets import collect_dropped_asset_entries
+
+    named_drops = collect_dropped_asset_entries(res)
+    if named_drops:
+        preview = ", ".join(entry["name"] for entry in named_drops[:5])
+        if len(named_drops) > 5:
+            preview += "…"
+        extras.append(f"excluded: {preview}")
     if extras:
         policy_part = f"{policy_part} ({', '.join(extras)})"
     return f"Frequency: {freq_part}; NA policy: {policy_part}"
@@ -471,6 +479,21 @@ def append_narrative_section(
     frame = narrative_frame_from_result(res, config=config)
     if frame is not None and not frame.empty:
         data["narrative"] = frame
+
+
+def append_data_quality_section(
+    data: dict[str, pd.DataFrame],
+    res: Mapping[str, Any],
+    *,
+    returns: pd.DataFrame | None = None,
+) -> None:
+    """Append excluded-fund rows when missing-data handling removed instruments."""
+
+    from trend_analysis.reporting.dropped_assets import dropped_assets_export_frame
+
+    frame = dropped_assets_export_frame(res, returns=returns)
+    if frame is not None and not frame.empty:
+        data["data_quality"] = frame
 
 
 def _build_summary_formatter(
@@ -909,6 +932,9 @@ def format_summary_text(
         f"Out: {out_start} → {out_end}",
     ]
     header.extend(_metadata_summary_lines(res))
+    from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
+
+    header.extend(format_dropped_assets_banner_lines(res))
     risk_diag = cast(Mapping[str, Any] | None, res.get("risk_diagnostics"))
     if isinstance(risk_diag, Mapping) and risk_diag:
         asset_vol = risk_diag.get("asset_volatility")
@@ -2009,6 +2035,7 @@ __all__ = [
     "SummaryResultContractError",
     "narrative_frame_from_result",
     "append_narrative_section",
+    "append_data_quality_section",
     "export_to_excel",
     "export_to_csv",
     "export_to_json",

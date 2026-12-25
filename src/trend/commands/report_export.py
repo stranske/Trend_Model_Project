@@ -34,6 +34,7 @@ from trend_analysis.util.json_compat import (
     json_compatible,
     json_primitive,
 )
+from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.util.paths import proj_path
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,7 @@ def _resolved_export_settings(cfg: Any) -> tuple[str, list[str] | str, str] | No
 
 def _summary_text(cfg: Any, details: Any) -> str:
     split = getattr(cfg, "sample_split", {})
-    return cast(
+    text = cast(
         str,
         export.format_summary_text(
             details,
@@ -130,6 +131,16 @@ def _summary_text(cfg: Any, details: Any) -> str:
             str(split.get("out_end", "")),
         ),
     )
+    if not isinstance(details, Mapping):
+        return text
+    banner_lines = format_dropped_assets_banner_lines(details)
+    if not banner_lines or any(line in text for line in banner_lines):
+        return text
+    lines = text.splitlines()
+    insert_at = min(3, len(lines))
+    for offset, line in enumerate(banner_lines):
+        lines.insert(insert_at + offset, line)
+    return "\n".join(lines)
 
 
 def _prepare_export_config(cfg: Any, directory: Path | None, formats: Iterable[str] | None) -> None:
@@ -272,6 +283,8 @@ def _handle_exports(cfg: Any, result: RunResult, structured_log: bool, run_id: s
     )
     data = {"metrics": result.metrics}
     export.append_narrative_section(data, result.details, config=cfg)
+    if isinstance(result.details, Mapping):
+        export.append_data_quality_section(data, result.details)
     split = getattr(cfg, "sample_split", {})
     in_start = str(split.get("in_start")) if split else ""
     in_end = str(split.get("in_end")) if split else ""
@@ -352,6 +365,7 @@ def _write_trend_run_artifacts(
     if isinstance(result.details, Mapping):
         narrative_data: dict[str, Any] = {"metrics": result.metrics}
         export.append_narrative_section(narrative_data, result.details, config=cfg)
+        export.append_data_quality_section(narrative_data, result.details)
         data_keys = list(narrative_data.keys())
         if any(fmt.lower() == "xlsx" for fmt in fmt_list):
             data_keys.append("summary")
