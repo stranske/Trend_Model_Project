@@ -14,6 +14,7 @@ from trend import cli as trend_cli
 from trend_analysis import pipeline as pipeline_mod
 from trend_analysis.api import run_simulation
 from trend_analysis.config import load, validate_config
+from trend_analysis.config import validation as config_validation
 from trend_analysis.config.validation import collect_group_constraint_errors
 from trend_analysis.config.schema_generator import generate_schema
 from trend_analysis.config import schema_validation
@@ -240,10 +241,7 @@ def test_groups_schema_deliberate_break_gate(
     ]
     constraints_props.pop("groups")
 
-    monkeypatch.setattr(
-        "trend_analysis.config.validation.load_schema",
-        lambda: broken_schema,
-    )
+    monkeypatch.setattr(config_validation, "load_schema", lambda: broken_schema)
 
     csv_path = tmp_path / "returns.csv"
     _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
@@ -254,10 +252,7 @@ def test_groups_schema_deliberate_break_gate(
     assert not broken_result.valid
     assert any(issue.path == "portfolio.constraints.groups" for issue in broken_result.errors)
 
-    monkeypatch.setattr(
-        "trend_analysis.config.validation.load_schema",
-        schema_validation.load_schema,
-    )
+    monkeypatch.setattr(config_validation, "load_schema", schema_validation.load_schema)
     restored_result = validate_config(payload, base_path=tmp_path)
     assert restored_result.valid, [issue.model_dump() for issue in restored_result.errors]
 
