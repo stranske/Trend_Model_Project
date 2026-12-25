@@ -248,7 +248,7 @@ def _finish_structured_log(
             run_id,
             "cache_stats",
             "Cache statistics summary",
-            **cache_stats,
+            **cast(dict[str, Any], cache_stats),
         )
     maybe_log_step(
         enabled,
