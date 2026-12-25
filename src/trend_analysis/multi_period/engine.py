@@ -1982,12 +1982,29 @@ def run(
         from ..data import compute_inception_dates
 
         inception_raw = compute_inception_dates(cleaned)
+        benchmarks_cfg_for_mask = cast(object, getattr(cfg, "benchmarks", None))
+        benchmarks_cfg_mapping_for_mask: Mapping[str, Any] | None = (
+            benchmarks_cfg_for_mask if isinstance(benchmarks_cfg_for_mask, Mapping) else None
+        )
+        inception_mask_skip_cols: set[str] = set()
+        if risk_free_column_cfg:
+            inception_mask_skip_cols.add(str(risk_free_column_cfg))
+        if benchmarks_cfg_mapping_for_mask:
+            for bench_col in _canonical_benchmark_columns(
+                benchmarks_cfg_mapping_for_mask,
+                available_columns=cleaned.columns,
+            ):
+                inception_mask_skip_cols.add(str(bench_col))
+        portfolio_cfg = getattr(cfg, "portfolio", None) or {}
+        if isinstance(portfolio_cfg, Mapping):
+            indices_for_mask = cast(list[str] | None, portfolio_cfg.get("indices_list")) or []
+            inception_mask_skip_cols |= {str(col) for col in indices_for_mask}
         # Apply: before inception -> NaN; never-active columns -> NaN
         for col, inc in inception_raw.items():
             if col not in cleaned.columns:
                 continue
-            if risk_free_column_cfg and str(col) == str(risk_free_column_cfg):
-                # Flat risk-free series are valid and must survive masking.
+            if str(col) in inception_mask_skip_cols:
+                # Flat risk-free / benchmark / index series are valid inputs.
                 continue
             if inc is None:
                 cleaned[col] = np.nan
