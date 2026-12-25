@@ -1986,6 +1986,9 @@ def run(
         for col, inc in inception_raw.items():
             if col not in cleaned.columns:
                 continue
+            if risk_free_column_cfg and str(col) == str(risk_free_column_cfg):
+                # Flat risk-free series are valid and must survive masking.
+                continue
             if inc is None:
                 cleaned[col] = np.nan
                 continue
