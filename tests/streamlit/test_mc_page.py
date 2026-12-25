@@ -744,6 +744,44 @@ def test_tbill_missing_effective_rf_blocks_run_before_simulation(
     assert any(expected_missing in msg for msg in stub.error_messages)
 
 
+def test_tbill_run_checks_curated_risk_free_override_without_validate_click(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.strategy import StrategyVariant
+
+    page, stub = _load_page(monkeypatch)
+    scenario = page.load_scenario("hf_equity_ls_10y")
+    scenario.strategy_set = {
+        "curated": [
+            StrategyVariant(
+                name="RequiresPresetRF",
+                overrides={"data": {"risk_free_column": "RF"}},
+                curated=True,
+            )
+        ]
+    }
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    launch_runner = Mock()
+    monkeypatch.setattr(page, "MonteCarloRunner", launch_runner)
+
+    stub.session_state.update(_demo_session_state(rename_rf_to="TBill", selected_risk_free="TBill"))
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+
+    page.render()
+
+    launch_runner.assert_not_called()
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is False
+    (issue,) = validation["errors"]
+    assert "strategy_set.curated[RequiresPresetRF].data.risk_free_column" in issue
+    assert "Configured risk-free column 'RF' was not found in the dataset" in issue
+    assert stub.session_state[page.MC_LAST_ERROR_KEY] == issue
+    assert f"Simulation blocked by validation: {issue}" in stub.error_messages
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+
+
 def test_tbill_cash_override_allows_runner_generated_cash_column(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -828,8 +866,10 @@ def test_tbill_preset_cash_override_reconciles_and_allows_generated_cash(
     assert "Validation completed successfully." in stub.success_messages
 
 
+@pytest.mark.parametrize("has_failed_row", [False, True], ids=["empty", "diagnostic-only"])
 def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
     monkeypatch: pytest.MonkeyPatch,
+    has_failed_row: bool,
 ) -> None:
     from trend_analysis.monte_carlo.results import MonteCarloPathError, MonteCarloResults
 
@@ -849,7 +889,16 @@ def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
     monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
 
     missing_rf_error = "Configured risk-free column 'RF' was not found in the dataset"
-    empty_with_errors = MonteCarloResults(
+    results_frame = pd.DataFrame()
+    if has_failed_row:
+        results_frame = pd.DataFrame(
+            {
+                "strategy": ["Rank_12_Equal_TightTurnover"],
+                "path_id": [1],
+                "reason_code": ["empty_out_of_sample"],
+            }
+        )
+    unusable_results = MonteCarloResults(
         mode="two_layer",
         evaluations=[],
         errors=[
@@ -861,7 +910,7 @@ def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
                 message=missing_rf_error,
             )
         ],
-        results_frame=pd.DataFrame(),
+        results_frame=results_frame,
         summary_frame=pd.DataFrame(),
     )
 
@@ -870,7 +919,7 @@ def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
             return None
 
         def run(self, **_kwargs: object) -> MonteCarloResults:
-            return empty_with_errors
+            return unusable_results
 
     monkeypatch.setattr(page, "MonteCarloRunner", FailingPathRunner)
     stub.button_responses = [True, False]
@@ -882,10 +931,9 @@ def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
     assert any(missing_rf_error in msg for msg in stub.error_messages)
     assert not any("selected fold" in msg for msg in stub.warning_messages)
 
-    # Direct _render_results call on empty results with path errors also avoids blaming folds.
     stub.error_messages.clear()
     stub.warning_messages.clear()
-    page._render_results(empty_with_errors, fold_selection=None)
+    page._render_results(unusable_results, fold_selection="Fold 0")
     assert any(missing_rf_error in msg for msg in stub.error_messages)
     assert not any("selected fold" in msg for msg in stub.warning_messages)
 
