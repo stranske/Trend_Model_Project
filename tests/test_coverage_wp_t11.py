@@ -337,6 +337,22 @@ def test_report_pipeline_diagnostic(
     }
 
 
+def test_report_pipeline_diagnostic_non_hard_reason_logs_info_severity(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: calls.append((a, k)))
+    diag = DiagnosticPayload(reason_code="VALIDATION_FAILED", message="soft skip")
+    _report_pipeline_diagnostic(diag, structured_log=True, run_id="run-soft")
+    assert capsys.readouterr().out.startswith("Pipeline skipped (VALIDATION_FAILED):")
+    assert len(calls) == 1
+    assert calls[0][1] == {
+        "level": "INFO",
+        "reason_code": "VALIDATION_FAILED",
+        "severity": "info",
+    }
+
+
 def test_resolve_export_artifact_paths_dedup() -> None:
     out = Path("/tmp/o")
     paths = _resolve_export_artifact_paths(
