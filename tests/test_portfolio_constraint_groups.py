@@ -351,6 +351,54 @@ def test_pipeline_fails_closed_when_group_caps_cannot_be_applied(tmp_path: Path)
     assert res_infeasible.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
 
 
+def test_cli_demo_universe_accepts_groups_and_rejects_missing_mappings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #6365 reproduction on demo_returns.csv: schema accepts groups; missing mappings fail pre-run."""
+    base = yaml.safe_load(Path("config/single_period.yml").read_text(encoding="utf-8"))
+    demo_csv = Path("demo/demo_returns.csv").resolve()
+
+    def write_cfg(*, with_groups: bool) -> Path:
+        cfg = copy.deepcopy(base)
+        cfg["data"]["csv_path"] = str(demo_csv)
+        cfg["export"]["directory"] = str(tmp_path / "out")
+        constraints: dict[str, Any] = {"long_only": True, "group_caps": {"A": 0.3, "B": 0.8}}
+        if with_groups:
+            constraints["groups"] = {f"Mgr_{i:02d}": "A" if i < 11 else "B" for i in range(1, 21)}
+        cfg["portfolio"]["constraints"] = constraints
+        path = tmp_path / ("with_groups.yml" if with_groups else "without_groups.yml")
+        path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+        return path
+
+    rc_ok = trend_cli.main(
+        [
+            "run",
+            "-c",
+            str(write_cfg(with_groups=True)),
+            "--returns",
+            str(demo_csv),
+            "--no-structured-log",
+        ]
+    )
+    assert rc_ok == 0
+    capsys.readouterr()
+
+    rc_missing = trend_cli.main(
+        [
+            "run",
+            "-c",
+            str(write_cfg(with_groups=False)),
+            "--returns",
+            str(demo_csv),
+            "--no-structured-log",
+        ]
+    )
+    assert rc_missing != 0
+    err = capsys.readouterr().err
+    assert "portfolio.constraints.groups" in err
+    assert "falling back" not in err.lower()
+
+
 def test_cli_fails_closed_for_missing_mapping_and_infeasible_group_caps(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
