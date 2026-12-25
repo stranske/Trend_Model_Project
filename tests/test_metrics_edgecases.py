@@ -81,6 +81,20 @@ def test_information_ratio_ignores_roundoff_in_tracking_error() -> None:
     assert ratios["varying"] == pytest.approx(expected)
 
 
+def test_ratios_ignore_subtraction_cancellation_roundoff() -> None:
+    col = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    identical = pd.DataFrame({"a": col, "b": col, "c": col})
+
+    assert np.isnan(metrics.sharpe_ratio(col, risk_free=col - 0.001))
+    assert np.isnan(metrics.sortino_ratio(col, target=col + 0.001))
+    assert np.isnan(metrics.information_ratio(col, benchmark=col - 0.001))
+
+    ir_identical = metrics.information_ratio(identical)
+    assert isinstance(ir_identical, pd.Series)
+    assert ir_identical.isna().all()
+    assert ir_identical.name == "information_ratio"
+
+
 def test_information_ratio_edge_cases():
     short = pd.Series([0.1])
     assert np.isnan(metrics.information_ratio(short, benchmark=0.0))

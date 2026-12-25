@@ -124,21 +124,31 @@ def _compute_ratio_with_zero_handling(
     periods_per_year: int,
     *,
     empty_name: str | None = None,
+    scale_reference: Series | DataFrame | None = None,
 ) -> float | pd.Series:
     """Mask volatility at the scale of floating-point roundoff in the returns."""
     # pandas accumulates variance in float64. Scale the roundoff to annualized units.
     roundoff = 8 * np.finfo(float).eps * math.sqrt(max(periods_per_year, 0))
     if isinstance(returns, Series):
         denom = float(cast(float, denominator))
-        tolerance = roundoff * returns.abs().max()
+        scale = float(returns.abs().max())
+        if scale_reference is not None:
+            assert isinstance(scale_reference, Series)
+            scale = float(np.fmax(scale, float(scale_reference.abs().max())))
+        tolerance = roundoff * scale
         if denom == 0 or (math.isfinite(denom) and abs(denom) <= tolerance):
             return np.nan
         return float(cast(float, numerator)) / denom
 
     assert isinstance(numerator, pd.Series)
     assert isinstance(denominator, pd.Series)
-    tolerance = roundoff * returns.abs().max()
-    zero = (denominator == 0) | (np.isfinite(denominator) & (denominator.abs() <= tolerance))
+    scale_series = cast(pd.Series, returns.abs().max())
+    if scale_reference is not None:
+        assert isinstance(scale_reference, DataFrame)
+        ref_scale = cast(pd.Series, scale_reference.abs().max())
+        scale_series = cast(pd.Series, np.fmax(scale_series, ref_scale))
+    tolerance_series = roundoff * scale_series
+    zero = (denominator == 0) | (np.isfinite(denominator) & (denominator.abs() <= tolerance_series))
     if empty_name is not None and bool(zero.fillna(False).all()):
         return _empty_like(returns, empty_name)
     return numerator / denominator.mask(zero)
@@ -239,7 +249,9 @@ def sharpe_ratio(
     ann_ret = annual_return(excess, periods_per_year)
     sigma = volatility(excess, periods_per_year)
 
-    return _compute_ratio_with_zero_handling(excess, ann_ret, sigma, periods_per_year)
+    return _compute_ratio_with_zero_handling(
+        excess, ann_ret, sigma, periods_per_year, scale_reference=returns
+    )
 
 
 # Backwards-compatible short name
@@ -266,8 +278,9 @@ def sortino_ratio(
 
     excess = returns - target
 
-    def _calc_col(col_excess: Series) -> float:
-        downside = col_excess[col_excess < 0]
+    def _calc_col(col_excess: Series, col_returns: Series) -> float:
+        downside_mask = col_excess < 0
+        downside = col_excess[downside_mask]
         if downside.empty:
             return np.nan
 
@@ -281,12 +294,25 @@ def sortino_ratio(
 
         ann_ret = annual_return(col_excess, periods_per_year)
         return cast(
-            float, _compute_ratio_with_zero_handling(downside, ann_ret, down_vol, downside_periods)
+            float,
+            _compute_ratio_with_zero_handling(
+                downside,
+                ann_ret,
+                down_vol,
+                downside_periods,
+                scale_reference=col_returns[downside_mask],
+            ),
         )
 
     if isinstance(excess, Series):
-        return _calc_col(excess)
-    return excess.apply(_calc_col)
+        assert isinstance(returns, Series)
+        return _calc_col(excess, returns)
+    assert isinstance(returns, DataFrame)
+    return pd.Series(
+        {col: _calc_col(excess[col], returns[col]) for col in excess.columns},
+        index=excess.columns,
+        dtype=float,
+    )
 
 
 ###############################################################################
@@ -365,7 +391,12 @@ def information_ratio(
     tr_error = active.std(ddof=1) * np.sqrt(periods_per_year)
 
     return _compute_ratio_with_zero_handling(
-        active, ann_act, tr_error, periods_per_year, empty_name="information_ratio"
+        active,
+        ann_act,
+        tr_error,
+        periods_per_year,
+        empty_name="information_ratio",
+        scale_reference=returns,
     )
 
 
