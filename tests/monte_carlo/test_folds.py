@@ -736,3 +736,11 @@ def test_runner_warns_when_explicit_fold_calibration_below_minimum(
         expected_label in message and "calibration observations" in message and "minimum" in message
         for message in warning_messages
     ), f"expected fold label {expected_label!r} in warnings: {warning_messages!r}"
+
+
+# Alias for acceptance path tests/monte_carlo/test_folds.py::… (#6373).
+from . import test_folds_implicit_calibration_minimum as _implicit_calibration_minimum  # noqa: E402
+
+test_first_implicit_fold_has_enough_calibration_history = (
+    _implicit_calibration_minimum.test_first_implicit_fold_has_enough_calibration_history
+)
