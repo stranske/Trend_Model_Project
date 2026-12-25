@@ -438,6 +438,8 @@ def _extract_cli_option(argv: list[str], flags: tuple[str, ...]) -> str | None:
         for flag in flags:
             if flag.startswith("--") and token.startswith(f"{flag}="):
                 return token.split("=", maxsplit=1)[1]
+            if not flag.startswith("--") and token.startswith(flag) and len(token) > len(flag):
+                return token[len(flag) :].removeprefix("=")
     return None
 
 
@@ -454,7 +456,7 @@ def _extract_shell_commands_from_text(text: str) -> list[str]:
     text_without_fences = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
     for span in re.findall(r"`([^`\n]+)`", text_without_fences):
         argv = _parse_trend_cli_argv(span.strip())
-        if argv and len(argv) > 1:
+        if argv:
             commands.append(span.strip())
     return commands
 
@@ -530,6 +532,9 @@ def test_unsupported_cli_invocation_guard_rejects_known_broken_patterns() -> Non
             "preset passed directly",
         ),
         ("```bash\ntrend stress -c config/demo.yml\n```", "missing --scenario"),
+        ("`trend stress`", "missing --scenario"),
+        ("```bash\ntrend run -cconfig/presets/balanced.yml\n```", "preset passed directly"),
+        ("```bash\ntrend run -c=config/trend.toml\n```", "TOML passed"),
         (
             "```bash\ntrend stress -c config/demo.yml --scenario config/scenarios/example_scenario.yml\n```",
             "unsupported --scenario",
@@ -544,6 +549,7 @@ def test_unsupported_cli_invocation_guard_rejects_known_broken_patterns() -> Non
 
     valid_doc = "\n".join(
         (
+            "Use `trend run` for analyses.",
             "```bash",
             "trend run -c config/demo.yml",
             "trend run -c config/single_period.yml",
