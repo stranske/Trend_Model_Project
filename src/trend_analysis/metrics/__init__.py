@@ -117,6 +117,16 @@ def _check_shapes(
         raise ValueError(f"{fn}: inputs must have identical shape")
 
 
+_ZERO_DENOM_ROUNDOFF_ULPS = 8
+
+
+def _zero_denominator_roundoff(periods_per_year: int) -> float:
+    """Return relative float64 roundoff scale for volatility/tracking error."""
+    return (
+        _ZERO_DENOM_ROUNDOFF_ULPS * float(np.finfo(float).eps) * math.sqrt(max(periods_per_year, 0))
+    )
+
+
 def _compute_ratio_with_zero_handling(
     returns: Series | DataFrame,
     numerator: float | Series,
@@ -128,7 +138,7 @@ def _compute_ratio_with_zero_handling(
 ) -> float | pd.Series:
     """Mask volatility at the scale of floating-point roundoff in the returns."""
     # pandas accumulates variance in float64. Scale the roundoff to annualized units.
-    roundoff = 8 * np.finfo(float).eps * math.sqrt(max(periods_per_year, 0))
+    roundoff = _zero_denominator_roundoff(periods_per_year)
     if isinstance(returns, Series):
         denom = float(cast(float, denominator))
         scale = float(returns.abs().max())

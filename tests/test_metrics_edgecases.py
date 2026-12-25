@@ -29,6 +29,7 @@ def test_max_drawdown_type_error():
 @pytest.mark.parametrize("as_table", [False, True], ids=["series", "table"])
 def test_ratio_of_constant_returns_is_empty(months: int, as_table: bool) -> None:
     constant = pd.Series(0.1, index=range(months))
+    constant_issue = pd.Series(0.0178, index=range(months))
     offsets = np.arange(months, dtype=float)
     monthly_volatility = 0.0001
     low_volatility = pd.Series(0.01 + offsets * (monthly_volatility / offsets.std(ddof=1)))
@@ -38,15 +39,21 @@ def test_ratio_of_constant_returns_is_empty(months: int, as_table: bool) -> None
 
     if not as_table:
         assert np.isnan(metrics.sharpe_ratio(constant))
+        assert np.isnan(metrics.sharpe_ratio(constant_issue))
         assert metrics.sharpe_ratio(low_volatility) == pytest.approx(expected)
         return
 
     table = pd.DataFrame(
-        {"constant": constant, "another_constant": constant * 7, "low_volatility": low_volatility}
+        {
+            "constant": constant,
+            "constant_issue": constant_issue,
+            "another_constant": constant * 7,
+            "low_volatility": low_volatility,
+        }
     )
     ratios = metrics.sharpe_ratio(table)
     assert isinstance(ratios, pd.Series)
-    assert ratios[["constant", "another_constant"]].isna().all()
+    assert ratios[["constant", "constant_issue", "another_constant"]].isna().all()
     assert ratios["low_volatility"] == pytest.approx(expected)
 
 
