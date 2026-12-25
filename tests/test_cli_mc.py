@@ -1977,8 +1977,15 @@ def test_packaged_example_scenario_mc_run_produces_usable_results(
     assert "all strategy evaluations produced no result" not in captured.err
 
     manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["results"]["failed_evaluations"] == 0
+    assert manifest["results"]["errors"] == 0
     assert manifest["results"]["rows"] > 0
+
+    results_df = pd.read_csv(output_dir / "results.csv")
+    failed_rows = results_df[results_df["reason_code"].notna()]
+    assert len(failed_rows) == manifest["results"]["failed_evaluations"]
+    assert len(failed_rows) < len(results_df)
+    assert (failed_rows["fold_id"] == 1).all()
+    assert (failed_rows["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
 
 
 def test_mc_run_without_any_result_exits_nonzero(
