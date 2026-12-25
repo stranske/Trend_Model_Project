@@ -372,7 +372,7 @@ def count_calibration_observations(
     """Return inclusive observation count for a calibration window on ``index``."""
 
     window = index[(index >= calibration_start) & (index <= calibration_end)]
-    return int(len(window))
+    return int(window.unique().size)
 
 
 def _is_monthly_index(index: pd.DatetimeIndex) -> bool:

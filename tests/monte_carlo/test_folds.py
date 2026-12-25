@@ -11,6 +11,7 @@ from trend_analysis.monte_carlo.folds import (
     FoldGenerator,
     _align_to_index,
     _previous_in_index,
+    count_calibration_observations,
 )
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models.bootstrap import StationaryBootstrapModel
@@ -666,6 +667,18 @@ def test_explicit_bounds_normalize_timezone_aware_timestamps() -> None:
         pd.Timestamp("2020-03-31"),
         pd.Timestamp("2020-06-30"),
     ]
+
+
+def test_count_calibration_observations_counts_distinct_dates() -> None:
+    index = pd.DatetimeIndex(["2020-01-31", "2020-01-31", "2020-02-29", "2020-03-31", "2020-03-31"])
+    assert (
+        count_calibration_observations(
+            pd.Timestamp("2020-01-31"),
+            pd.Timestamp("2020-03-31"),
+            index,
+        )
+        == 3
+    )
 
 
 def test_effective_min_calibration_observations_defaults_on_monthly_demo() -> None:

@@ -4,13 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from trend_analysis.monte_carlo.folds import FoldGenerator
+from trend_analysis.monte_carlo.folds import FoldGenerator, count_calibration_observations
 from trend_analysis.monte_carlo.history import load_price_history
-
-
-def _distinct_calibration_dates(calibration_start, calibration_end, index):
-    window = index[(index >= calibration_start) & (index <= calibration_end)]
-    return int(window.unique().size)
 
 
 def test_first_implicit_fold_has_enough_calibration_history() -> None:
@@ -26,7 +21,9 @@ def test_first_implicit_fold_has_enough_calibration_history() -> None:
         folds = gen.generate(index)
         assert folds, f"expected folds for config {cfg!r}"
         fold_one = folds[0]
-        obs = _distinct_calibration_dates(
+        obs = fold_one.calibration_observations
+        assert obs is not None
+        assert obs == count_calibration_observations(
             fold_one.calibration_start,
             fold_one.calibration_end,
             index,
