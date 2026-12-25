@@ -94,7 +94,8 @@ def test_build_trend_spec_clamps_invalid_min_periods(sample_config: dict[str, An
     spec = presets._build_trend_spec(sample_config)
     assert isinstance(spec, TrendSpec)
     assert spec.window == 126
-    assert spec.min_periods == 126  # clamped to window
+    # 200 exceeds lookback_periods=48 months, so it is read as trading days.
+    assert spec.min_periods == 10
     assert spec.lag == 2
     assert spec.vol_adjust is False
     assert spec.vol_target == pytest.approx(0.7)

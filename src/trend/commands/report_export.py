@@ -119,6 +119,17 @@ def _resolved_export_settings(cfg: Any) -> tuple[str, list[str] | str, str] | No
     return str(out_dir), formats, str(filename)
 
 
+def _signal_warning_text(details: Any) -> str:
+    """Return summary lines explaining signals that could not fire."""
+
+    if not isinstance(details, Mapping):
+        return ""
+    warmup = details.get("signal_warmup")
+    if not isinstance(warmup, Mapping) or not warmup.get("message"):
+        return ""
+    return f"\nSignal warnings:\n  - {warmup['message']}"
+
+
 def _summary_text(cfg: Any, details: Any) -> str:
     split = getattr(cfg, "sample_split", {})
     text = cast(
@@ -133,14 +144,15 @@ def _summary_text(cfg: Any, details: Any) -> str:
     )
     if not isinstance(details, Mapping):
         return text
+    signal_text = _signal_warning_text(details)
     banner_lines = format_dropped_assets_banner_lines(details)
     if not banner_lines or any(line in text for line in banner_lines):
-        return text
+        return text + signal_text
     lines = text.splitlines()
     insert_at = min(3, len(lines))
     for offset, line in enumerate(banner_lines):
         lines.insert(insert_at + offset, line)
-    return "\n".join(lines)
+    return "\n".join(lines) + signal_text
 
 
 def _prepare_export_config(cfg: Any, directory: Path | None, formats: Iterable[str] | None) -> None:

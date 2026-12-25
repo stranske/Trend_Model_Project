@@ -60,7 +60,7 @@ def test_as_signal_config_includes_optional_fields(
         "lag": 1,
         "vol_adjust": True,
         "zscore": True,
-        "min_periods": 63,
+        "min_periods": 3,
         "vol_target": 0.10,
     }
 

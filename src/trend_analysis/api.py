@@ -807,6 +807,9 @@ def run_simulation(config: ConfigType, returns: pd.DataFrame) -> RunResult:
                 "condition_threshold": fallback_info.get("condition_threshold"),
             }
         )
+    signal_warmup = res_dict.get("signal_warmup")
+    if isinstance(signal_warmup, Mapping):
+        collected_warnings.append(_normalise_for_json(dict(signal_warmup)))
     # Fold in the missing-data policy summary recorded on the returns frame at
     # ingestion (``data.py``: ``market_data_missing_policy_summary``) when present.
     try:

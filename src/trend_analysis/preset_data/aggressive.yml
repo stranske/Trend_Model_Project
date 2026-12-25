@@ -13,7 +13,7 @@ metrics:
   volatility: 0.15
 signals:
   window: 42
-  min_periods: 30
+  min_periods: 2
   lag: 1
   vol_adjust: true
   vol_target: 0.15
