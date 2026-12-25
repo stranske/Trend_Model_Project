@@ -185,6 +185,8 @@ def handle_mc_command(args: argparse.Namespace) -> int:
         )
         try:
             runner = MonteCarloRunner(scenario, base_config=None, price_history=price_history)
+            # Pre-flight check: warn about manual_list funds missing from data
+            _warn_manual_funds_missing(runner, price_history)
             results = runner.run(
                 progress_callback=progress_callback,
                 jobs=getattr(args, "jobs", None),
@@ -224,11 +226,35 @@ def handle_mc_command(args: argparse.Namespace) -> int:
     ]
     results_hint = ", ".join(results_files) if results_files else "exported results"
     if failed_evaluations > 0:
-        print(
-            f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
-            f"(see reason_code in {results_hint}).",
-            file=sys.stderr,
-        )
+        # Build a summary of failed strategies with their reason codes
+        frame = getattr(results, "results_frame", None)
+        failed_strategies: dict[str, set[str]] = {}
+        if isinstance(frame, pd.DataFrame) and "reason_code" in frame.columns:
+            failed_rows = frame[frame["reason_code"].notna()]
+            for _, row in failed_rows.iterrows():
+                strategy = row.get("strategy")
+                reason = row.get("reason_code")
+                if strategy and reason:
+                    if strategy not in failed_strategies:
+                        failed_strategies[strategy] = set()
+                    failed_strategies[strategy].add(str(reason))
+        # Format the warning message
+        if failed_strategies:
+            strategy_details = "; ".join(
+                f"{strategy}: {', '.join(sorted(reasons))}"
+                for strategy, reasons in sorted(failed_strategies.items())
+            )
+            print(
+                f"Warning: {failed_evaluations} strategy evaluation(s) produced no result: "
+                f"{strategy_details} (see {results_hint}).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"Warning: {failed_evaluations} strategy evaluation(s) produced no result "
+                f"(see reason_code in {results_hint}).",
+                file=sys.stderr,
+            )
     if usable_evaluations == 0:
         if results.errors:
             print(
@@ -469,6 +495,49 @@ def validate_effective_mc_scenario(
 def _config_for_mc_preflight(config: Mapping[str, Any]) -> dict[str, Any]:
     """Drop optional sections left as ``null`` by the UI model dump."""
     return {key: value for key, value in dict(config).items() if value is not None}
+
+
+def _warn_manual_funds_missing(
+    runner: MonteCarloRunner, price_history: pd.DataFrame | None
+) -> None:
+    """Warn about manual_list funds that are missing from the data columns."""
+    if price_history is None or price_history.empty:
+        return
+    available_columns = set(price_history.columns)
+    try:
+        resolved_strategies = runner.resolve_strategies(history=price_history)
+    except (OSError, TypeError, ValueError, RuntimeError):
+        return
+    for strategy in resolved_strategies:
+        overrides = getattr(strategy, "overrides", {})
+        if not isinstance(overrides, Mapping):
+            continue
+        portfolio = overrides.get("portfolio")
+        if not isinstance(portfolio, Mapping):
+            continue
+        if portfolio.get("selection_mode") != "manual":
+            continue
+        manual_list = portfolio.get("manual_list")
+        if not isinstance(manual_list, (list, tuple)):
+            continue
+        manual_funds = set(manual_list)
+        missing_funds = manual_funds - available_columns
+        if missing_funds:
+            present_funds = manual_funds & available_columns
+            if present_funds:
+                # Some funds are present, some are missing
+                print(
+                    f"Warning: strategy '{strategy.name}': manual_list contains "
+                    f"missing funds {sorted(missing_funds)}; present funds: {sorted(present_funds)}",
+                    file=sys.stderr,
+                )
+            else:
+                # All funds are missing
+                print(
+                    f"Warning: strategy '{strategy.name}': all manual_list funds "
+                    f"{sorted(missing_funds)} are missing from data columns",
+                    file=sys.stderr,
+                )
 
 
 def validate_mc_scenario(
