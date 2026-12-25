@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
+import copy
+import io
 import json
 import textwrap
 import types
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+
+import yaml
 
 import pandas as pd
 import pytest
@@ -833,6 +839,47 @@ def test_main_run_command_uses_extracted_shared_preparation(
     assert received["cfg"] is cfg
     assert received["returns_path"] == prepared.returns_path
     assert received["returns_df"].equals(prepared.returns_df)
+
+
+def test_run_exits_nonzero_on_empty_sample_window(tmp_path: Path) -> None:
+    base_config = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "config/single_period.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    returns_path = (Path(__file__).resolve().parents[1] / "demo/demo_returns.csv").resolve()
+    export_dir = tmp_path / "out"
+    export_dir.mkdir()
+
+    def invoke(split_change: Callable[[dict[str, object]], None]) -> int:
+        cfg = copy.deepcopy(base_config)
+        split_change(cfg["sample_split"])  # type: ignore[index]
+        cfg["data"]["csv_path"] = str(returns_path)  # type: ignore[index]
+        cfg["export"]["directory"] = str(export_dir)  # type: ignore[index]
+        config_path = tmp_path / "empty_window.yml"
+        config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+            return trend_cli.main(
+                ["run", "--config", str(config_path), "--returns", str(returns_path)]
+            )
+
+    out_sample_rc = invoke(
+        lambda split: split.update({"out_start": "2025-01", "out_end": "2025-01"})
+    )
+    in_sample_rc = invoke(
+        lambda split: split.update(
+            {
+                "in_start": "2000-01",
+                "in_end": "2000-12",
+                "out_start": "2023-01",
+                "out_end": "2024-12",
+            }
+        )
+    )
+
+    assert out_sample_rc == 1
+    assert in_sample_rc == 1
 
 
 def test_skip_if_exists_emits_complete_structured_log(tmp_path: Path) -> None:

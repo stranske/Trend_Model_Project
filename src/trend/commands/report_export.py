@@ -14,6 +14,7 @@ import pandas as pd
 
 from trend.cli_support import (
     extract_cache_stats,
+    is_pipeline_hard_failure,
     maybe_log_step,
 )
 from trend.diagnostics import DiagnosticPayload, DiagnosticResult
@@ -59,12 +60,15 @@ def _report_pipeline_diagnostic(
     text = f"Pipeline skipped ({diagnostic.reason_code}): {diagnostic.message}"
     print(text)
     safe_fields = {k: v for k, v in context.items() if isinstance(k, str)}
+    hard_failure = is_pipeline_hard_failure(diagnostic)
     maybe_log_step(
         structured_log,
         run_id,
         "pipeline_diagnostic",
         diagnostic.message,
+        level="ERROR" if hard_failure else "INFO",
         reason_code=diagnostic.reason_code,
+        severity="failure" if hard_failure else "info",
         **safe_fields,
     )
 

@@ -12,9 +12,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from trend.diagnostics import DiagnosticPayload
 from trend_analysis import logging as run_logging
 from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FORMATS
+from trend_analysis.diagnostics import PipelineReasonCode
 from trend_analysis.reporting.run_artifacts import find_existing_run
+
+_PIPELINE_HARD_FAILURE_CODES = frozenset(code.value for code in PipelineReasonCode)
 
 LOCK_PATH = Path(__file__).resolve().parents[2] / "requirements.lock"
 
@@ -50,11 +54,44 @@ def check_environment(lock_path: Path | None = None) -> int:
     return 0
 
 
-def maybe_log_step(enabled: bool, run_id: str, event: str, message: str, **fields: Any) -> None:
+def maybe_log_step(
+    enabled: bool,
+    run_id: str,
+    event: str,
+    message: str,
+    *,
+    level: str = "INFO",
+    **fields: Any,
+) -> None:
     """Emit a structured run-log event only when requested."""
 
     if enabled:
-        run_logging.log_step(run_id, event, message, **fields)
+        run_logging.log_step(run_id, event, message, level=level, **fields)
+
+
+def is_pipeline_hard_failure(diagnostic: DiagnosticPayload | None) -> bool:
+    """Return True when *diagnostic* signals a hard pipeline early exit."""
+
+    if diagnostic is None:
+        return False
+    code = (diagnostic.reason_code or "").strip()
+    if code in _PIPELINE_HARD_FAILURE_CODES:
+        return True
+    return code.startswith("PIPELINE_")
+
+
+def run_result_exit_code(result: object, *, dry_run: bool = False) -> int:
+    """Map a pipeline ``RunResult`` to a process exit status for ``trend run``."""
+
+    if dry_run:
+        return 0
+    diagnostic = getattr(result, "diagnostic", None)
+    if not isinstance(diagnostic, DiagnosticPayload) or not is_pipeline_hard_failure(diagnostic):
+        return 0
+    details = getattr(result, "details", None)
+    if isinstance(details, Mapping) and details:
+        return 0
+    return 1
 
 
 def extract_cache_stats(payload: object) -> dict[str, int] | None:

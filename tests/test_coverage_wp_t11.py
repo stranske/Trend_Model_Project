@@ -320,14 +320,21 @@ def test_report_pipeline_diagnostic(
     calls: list[tuple[Any, ...]] = []
     monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: calls.append((a, k)))
     diag = DiagnosticPayload(
-        reason_code="SKIP1", message="no data", context={"a": 1, 2: "bad"}  # type: ignore[dict-item]
+        reason_code="PIPELINE_SAMPLE_WINDOW_EMPTY",
+        message="no data",
+        context={"a": 1, 2: "bad"},  # type: ignore[dict-item]
     )
     _report_pipeline_diagnostic(diag, structured_log=True, run_id="run9")
     err = capsys.readouterr()
-    assert err.out == "Pipeline skipped (SKIP1): no data\n" and err.err == ""
+    assert err.out == "Pipeline skipped (PIPELINE_SAMPLE_WINDOW_EMPTY): no data\n" and err.err == ""
     assert len(calls) == 1
     assert calls[0][0] == (True, "run9", "pipeline_diagnostic", "no data")
-    assert calls[0][1] == {"reason_code": "SKIP1", "a": 1}
+    assert calls[0][1] == {
+        "level": "ERROR",
+        "reason_code": "PIPELINE_SAMPLE_WINDOW_EMPTY",
+        "severity": "failure",
+        "a": 1,
+    }
 
 
 def test_resolve_export_artifact_paths_dedup() -> None:
