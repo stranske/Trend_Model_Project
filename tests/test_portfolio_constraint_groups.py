@@ -490,3 +490,100 @@ def test_validation_respects_manual_selection_and_rf_fallback(tmp_path: Path) ->
     )
     res_rf = validate_config(rf_fallback_payload, base_path=tmp_path)
     assert res_rf.valid, [issue.model_dump() for issue in res_rf.errors]
+
+
+def test_load_fails_closed_when_group_validator_import_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken validator import must never silently accept configured group constraints."""
+    from trend_analysis.config import load_config
+
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "Trend"},  # FundB unmapped: must not slip through
+        },
+    )
+    cfg_path = tmp_path / "cfg.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    # Sanity: with the validator available the config is rejected for the missing mapping.
+    with pytest.raises(ValueError, match="portfolio.constraints.groups"):
+        load(cfg_path)
+
+    monkeypatch.delattr(config_validation, "collect_group_constraint_errors")
+    with pytest.raises(ValueError, match="group constraint validation is unavailable"):
+        load(cfg_path)
+    with pytest.raises(ValueError, match="group constraint validation is unavailable"):
+        load_config(payload)
+
+
+@pytest.mark.parametrize("kind", ["empty", "undecodable"])
+def test_malformed_csv_header_reports_issue_instead_of_skipping(tmp_path: Path, kind: str) -> None:
+    csv_path = tmp_path / "returns.csv"
+    if kind == "empty":
+        csv_path.write_bytes(b"")
+    else:
+        csv_path.write_bytes(b"\xff\xfe\x00\xd8\xff\xff,\x80\x81\n1,2\n")
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "Trend"},
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert [issue.path for issue in issues] == ["data.csv_path"]
+    assert "Cannot read the configured CSV header" in issues[0].message
+
+
+def test_missing_csv_still_defers_universe_checks(tmp_path: Path) -> None:
+    payload = _documented_config_payload(
+        tmp_path / "does_not_exist.csv",
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "Trend"},
+        },
+    )
+    assert collect_group_constraint_errors(payload, base_path=tmp_path) == []
+
+
+def test_group_names_compared_exactly_but_blank_check_uses_stripped_text(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    def _payload(cap_name: str) -> dict[str, Any]:
+        return _documented_config_payload(
+            csv_path,
+            constraints={
+                "long_only": True,
+                "max_weight": 0.60,
+                "group_caps": {cap_name: 0.60},
+                "groups": {"FundA": " Trend ", "FundB": " Trend "},
+            },
+        )
+
+    matching = _payload(" Trend ")
+    assert collect_group_constraint_errors(matching, base_path=tmp_path) == []
+    cfg_path = tmp_path / "padded.yml"
+    cfg_path.write_text(yaml.safe_dump(matching, sort_keys=False), encoding="utf-8")
+    load(cfg_path)
+
+    mismatched = _payload("Trend")
+    issues = collect_group_constraint_errors(mismatched, base_path=tmp_path)
+    assert any(issue.path == "portfolio.constraints.group_caps.Trend" for issue in issues)
+    bad_path = tmp_path / "mismatch.yml"
+    bad_path.write_text(yaml.safe_dump(mismatched, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.group_caps.Trend"):
+        load(bad_path)

@@ -1133,8 +1133,12 @@ def _validate_group_constraints_on_load(data: Mapping[str, Any], *, base_path: P
         return
     try:
         from trend_analysis.config.validation import collect_group_constraint_errors
-    except Exception:  # pragma: no cover - pydantic-free fallback
-        return
+    except Exception as exc:
+        # Fail closed: configured group constraints must never be silently unchecked.
+        raise ValueError(
+            "portfolio.constraints: group constraint validation is unavailable "
+            f"({exc}); refusing to load a config with group_caps/groups."
+        ) from exc
     issues = collect_group_constraint_errors(data, base_path=base_path)
     if issues:
         first = issues[0]

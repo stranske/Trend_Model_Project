@@ -742,8 +742,22 @@ def collect_group_constraint_errors(
     return errors
 
 
+class _UniverseReadError(Exception):
+    """Raised when an existing configured CSV cannot be read for its header."""
+
+    def __init__(self, path: Path, cause: Exception) -> None:
+        super().__init__(f"{path}: {cause}")
+        self.path = path
+        self.cause = cause
+
+
 def _available_universe_assets(config: Mapping[str, Any], base: Path) -> set[str] | None:
-    """Return investable asset identifiers from the configured data source, if readable."""
+    """Return investable asset identifiers from the configured data source, if readable.
+
+    Returns ``None`` (deferred validation) when no data source file exists. Raises
+    :class:`_UniverseReadError` when ``csv_path`` resolves to an existing file whose
+    header cannot be read, so callers can report it instead of skipping checks.
+    """
     data = config.get("data")
     if not isinstance(data, Mapping):
         return None
@@ -793,8 +807,8 @@ def _available_universe_assets(config: Mapping[str, Any], base: Path) -> set[str
                 return None
         try:
             header = pd.read_csv(path, nrows=0)
-        except Exception:
-            return None
+        except Exception as exc:
+            raise _UniverseReadError(path, exc) from exc
         cols = [str(col) for col in header.columns]
         selected_columns = data.get("columns")
         if isinstance(selected_columns, list) and selected_columns:
@@ -866,7 +880,8 @@ def _check_portfolio_group_constraints(
                     ),
                 )
             else:
-                mapped_groups.add(cleaned)
+                # Keep the exact name: the optimizer matches group names unstripped.
+                mapped_groups.add(group)
 
     if has_group_caps:
         for raw_group_name in group_caps:
@@ -889,7 +904,23 @@ def _check_portfolio_group_constraints(
                     ),
                 )
 
-    universe_assets = _available_universe_assets(config, base)
+    try:
+        universe_assets = _available_universe_assets(config, base)
+    except _UniverseReadError as exc:
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="data.csv_path",
+                message=(
+                    "Cannot read the configured CSV header, so portfolio.constraints.groups "
+                    f"cannot be checked against the universe: {exc.cause}"
+                ),
+                expected="readable CSV file with a header row",
+                actual=str(exc.path),
+                suggestion="Fix or replace the CSV so its header can be parsed.",
+            ),
+        )
+        return
     if universe_assets is None:
         return
 
