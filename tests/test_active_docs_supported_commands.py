@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 ACTIVE_DOCS = (
+    Path("README.md"),
     Path("Agents.md"),
     Path("DOCKER_QUICKSTART.md"),
     *Path("docs").rglob("*.md"),
@@ -400,7 +401,10 @@ def _extract_section_bash_commands(doc_path: Path, heading_pattern: str) -> list
 def _parse_trend_cli_argv(command: str) -> list[str] | None:
     import shlex
 
-    tokens = shlex.split(command)
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
     while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
         tokens = tokens[1:]
     if not tokens:
@@ -415,6 +419,50 @@ def _parse_trend_cli_argv(command: str) -> list[str] | None:
     ):
         return tokens[3:]
     return None
+
+
+def _extract_bash_commands_from_text(text: str) -> list[str]:
+    blocks = re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
+    commands: list[str] = []
+    for block in blocks:
+        joined = re.sub(r"\\\n\s*", " ", block)
+        for raw_line in joined.splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#"):
+                commands.append(line)
+    return commands
+
+
+def test_active_docs_do_not_advertise_unsupported_cli_invocations() -> None:
+    """Guard active docs against the three unsupported CLI patterns (#6370)."""
+    offenders: list[str] = []
+    for path, text in _active_doc_texts():
+        for cmd in _extract_bash_commands_from_text(text):
+            argv = _parse_trend_cli_argv(cmd)
+            if not argv:
+                continue
+            subcommand = argv[0]
+            if subcommand in {"run", "report"} and any(
+                "config/trend.toml" in token for token in argv[1:]
+            ):
+                offenders.append(f"{path}: TOML passed to 'trend {subcommand}': {cmd}")
+            if subcommand == "run":
+                for index, token in enumerate(argv[1:], start=1):
+                    cfg_target: str | None = None
+                    if token in {"-c", "--config"} and index + 1 < len(argv):
+                        cfg_target = argv[index + 1]
+                    elif token.startswith("--config="):
+                        cfg_target = token.split("=", maxsplit=1)[1]
+                    if cfg_target and cfg_target.startswith("config/presets/"):
+                        offenders.append(f"{path}: preset passed directly as --config: {cmd}")
+            if subcommand == "stress" and not any(
+                token == "--scenario" or token.startswith("--scenario=") for token in argv[1:]
+            ):
+                offenders.append(f"{path}: 'trend stress' missing --scenario: {cmd}")
+
+    assert not offenders, "Active documentation contains unsupported CLI commands:\n" + "\n".join(
+        offenders
+    )
 
 
 def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
@@ -441,26 +489,49 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
         argv[0] == "report" for _, _, argv in cli_invocations
     ), f"{cli_doc} must document a runnable 'trend report' command"
 
+    usage_doc = root / "docs" / "usage.md"
+    usage_commands = _extract_section_bash_commands(usage_doc, r"### CLI Tools")
+    usage_invocations: list[tuple[Path, str, list[str]]] = []
+    for cmd in usage_commands:
+        argv = _parse_trend_cli_argv(cmd)
+        if argv and argv[0] in {"run", "report"}:
+            usage_invocations.append((usage_doc, cmd, argv))
+    assert usage_invocations, f"{usage_doc} must document a runnable 'trend run' command"
+
     user_guide = root / "docs" / "UserGuide.md"
     preset_commands = _extract_section_bash_commands(user_guide, r"## 4\. Configuration presets")
     assert preset_commands, f"{user_guide} must document a runnable preset command"
-    first_preset_cmd = preset_commands[0]
-    first_preset_argv = _parse_trend_cli_argv(first_preset_cmd)
-    assert (
-        first_preset_argv is not None and first_preset_argv[0] == "run"
-    ), f"{user_guide}: unexpected preset command {first_preset_cmd!r}"
-    preset_invocations: list[tuple[Path, str, list[str]]] = [
-        (user_guide, first_preset_cmd, first_preset_argv)
-    ]
+    preset_invocations: list[tuple[Path, str, list[str]]] = []
+    for cmd in preset_commands:
+        argv = _parse_trend_cli_argv(cmd)
+        assert (
+            argv is not None and argv[0] == "run"
+        ), f"{user_guide}: unexpected preset command {cmd!r}"
+        preset_invocations.append((user_guide, cmd, argv))
+
+    for doc_path, heading in (
+        (root / "docs" / "PresetStrategies.md", r"### Aggressive"),
+        (root / "docs" / "config.md", r"### Using Presets"),
+    ):
+        extra_cmds = _extract_section_bash_commands(doc_path, heading)
+        assert extra_cmds, f"{doc_path} must document a runnable preset command"
+        for cmd in extra_cmds:
+            argv = _parse_trend_cli_argv(cmd)
+            assert (
+                argv is not None and argv[0] == "run"
+            ), f"{doc_path}: unexpected preset command {cmd!r}"
+            preset_invocations.append((doc_path, cmd, argv))
 
     readme = root / "README.md"
     readme_commands = _extract_section_bash_commands(readme, r"### Command-Line Examples")
-    stress_invocations: list[tuple[Path, str, list[str]]] = []
+    readme_invocations: list[tuple[Path, str, list[str]]] = []
     for cmd in readme_commands:
         argv = _parse_trend_cli_argv(cmd)
-        if argv and argv[0] == "stress":
-            stress_invocations.append((readme, cmd, argv))
-    assert stress_invocations, f"{readme} must document a runnable 'trend stress' command"
+        if argv and argv[0] in {"run", "report", "stress"}:
+            readme_invocations.append((readme, cmd, argv))
+    assert any(
+        argv[0] == "stress" for _, _, argv in readme_invocations
+    ), f"{readme} must document a runnable 'trend stress' command"
 
     shutil.copytree(root / "config", tmp_path / "config")
     demo_dst = tmp_path / "demo" / "demo_returns.csv"
@@ -468,7 +539,12 @@ def test_documented_cli_snippets_execute(tmp_path, monkeypatch, capsys) -> None:
     shutil.copyfile(root / "demo" / "demo_returns.csv", demo_dst)
     monkeypatch.chdir(tmp_path)
 
-    for doc, command, argv in (*cli_invocations, *preset_invocations, *stress_invocations):
+    for doc, command, argv in (
+        *cli_invocations,
+        *usage_invocations,
+        *preset_invocations,
+        *readme_invocations,
+    ):
         rc = cli.main(argv)
         captured = capsys.readouterr()
         assert rc == 0, f"{doc}: documented command failed ({command!r}):\n{captured.err}"

@@ -9,7 +9,7 @@ This document catalogues configuration and environment templates in the reposito
 | `config/demo.yml` | End-to-end demo scenario used by CI and helper scripts. | Loaded in `scripts/run_multi_demo.py`, `scripts/generate_demo.py`, `scripts/run_threshold_churn_demo.py`, and `scripts/demo_os_summary.py`. |
 | `config/single_period.yml` | One in-sample/out-of-sample phase-3 evaluation. | Used by the README single-period CLI and Python examples. |
 | `config/portfolio_test.yml` | Portfolio-selection baseline for debugging and regression tests. | Referenced by `examples/debug_fund_selection.py` and `tests/test_multi_period_selection.py`. |
-| `config/trend.toml` | TOML example for the `trend run` CLI command. | Exercised in `tests/test_spec_loader.py` and documented in `docs/CLI.md`. |
+| `config/trend.toml` | TOML reference config for programmatic spec loading (`trend.spec.load_run_spec_from_file`); the `trend` CLI consumes YAML configs. | Exercised in `tests/test_spec_loader.py` and noted in `docs/CLI.md`. |
 | `config/robust_demo.yml` | Scenario for exercising robustness controls. | Referenced in `ROBUSTNESS_GUIDE.md` test steps. |
 | `config/long_backtest.yml` | Default config for the real-model runner. | Default argument in `scripts/run_real_model.py`. |
 | `config/walk_forward.yml` | Walk-forward/grid search example. | Default argument in `scripts/walk_forward.py`. |

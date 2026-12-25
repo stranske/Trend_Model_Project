@@ -126,10 +126,10 @@ verification checklist (live URL, screenshots, network evidence).
 
 ```bash
 # Basic analysis with config file
-trend run -c config/demo.yml --returns data/returns.csv
+trend run -c config/demo.yml --returns demo/demo_returns.csv
 
 # Use a preset strategy
-trend run -c config/demo.yml --returns data/returns.csv --preset conservative
+trend run -c config/demo.yml --returns demo/demo_returns.csv --preset conservative
 
 # Generate a unified HTML report from a config and returns
 trend report -c config/demo.yml -i demo/demo_returns.csv --output report.html

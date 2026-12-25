@@ -63,7 +63,7 @@ parameters (window, lag, volatility scaling, and z-score toggle) are injected
 before the analysis starts:
 
 ```bash
-trend run -c config/demo.yml --returns data/returns.csv --preset Aggressive
+trend run -c config/demo.yml --returns demo/demo_returns.csv --preset Aggressive
 ```
 
 On the Streamlit side the **Trend Signal Settings** card mirrors the registry.

@@ -28,7 +28,7 @@ Use when seeking higher returns and willing to accept larger drawdowns. Shorter 
 To run the pipeline with a preset on demo data:
 
 ```bash
-PYTHONPATH=./src python -m trend.cli run -c config/presets/balanced.yml
+trend run -c config/demo.yml --preset balanced
 ```
 
 Replace `balanced` with `conservative` or `aggressive` as needed.

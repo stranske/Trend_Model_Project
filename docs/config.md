@@ -163,7 +163,7 @@ Pre-built risk profiles in `config/presets/`:
 ### Using Presets
 
 ```bash
-PYTHONPATH="./src" python -m trend.cli run -c config/presets/balanced.yml
+trend run -c config/demo.yml --preset balanced
 ```
 
 ## Environment Variables
