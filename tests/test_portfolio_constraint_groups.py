@@ -182,6 +182,12 @@ def test_groups_accepted_and_cap_enforced(tmp_path: Path, monkeypatch: pytest.Mo
     res_no_groups = validate_config(missing_groups_payload, base_path=tmp_path)
     assert not res_no_groups.valid
     assert any(issue.path == "portfolio.constraints.groups" for issue in res_no_groups.errors)
+
+    empty_groups_payload = copy.deepcopy(binding_payload)
+    empty_groups_payload["portfolio"]["constraints"]["groups"] = {}
+    res_empty_groups = validate_config(empty_groups_payload, base_path=tmp_path)
+    assert not res_empty_groups.valid
+    assert any(issue.path == "portfolio.constraints.groups" for issue in res_empty_groups.errors)
     missing_cfg_path = tmp_path / "missing_groups.yml"
     missing_cfg_path.write_text(
         yaml.safe_dump(missing_groups_payload, sort_keys=False), encoding="utf-8"
