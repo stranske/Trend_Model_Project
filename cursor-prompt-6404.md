@@ -104,12 +104,12 @@ The PR is complete when ALL of these are satisfied:
 ### Recently Attempted Tasks
 Avoid repeating these unless a task needs explicit follow-up:
 
-- In src/trend/cli.py `_infer_cadence_freq_hint`, stop defaulting to 'D'. When neither config nor the error text gives a cadence, classify the cadence from the CSV dates with `trend_analysis.io.market_data.classify_frequency` on the frame from `_cadence_preview_frame`. Map code 'M' to 'ME', 'W' to 'W' and 'D' to 'D'. Return None for anything else (quarterly, annual, unknown). In `_market_data_validation_cli_error`, skip the contracts re-validation when the hint is None and keep the loader's original message and issue list.
 - In tests/test_data_contracts.py add tests that call `validate_prices(..., freq='ME')` and expect 'First gap at period 2024-03' for ['2024-01-31','2024-02-29','2024-04-29','2024-05-31'], 'First gap at period 2024-03' for ['2024-01-15','2024-02-15','2024-05-15'], and 'First gap at period 2024-04' for business-month-end ['2024-01-31','2024-02-29','2024-03-29','2024-05-31'].
 - In tests/test_trend_cli_entrypoints.py add a test where `trend_cli.load_csv` is monkeypatched to raise `MarketDataValidationError('Unable to infer a stable cadence from price data', issues=[...])` with no frequency keyword, on a monthly CSV with a missing month. Assert the TrendCLIError names the missing month and does not contain a daily-style date such as '2024-02-01'. Add a second test for a quarterly CSV that keeps the loader's original message.
+- `python -m pytest tests/test_data_contracts.py tests/test_trend_cli_entrypoints.py -q -k 'gap or cadence or frequency'` passes, including the new off-anchor, business-month-end and unlabelled-CLI tests.
 
 ### Suggested Next Task
-- `python -m pytest tests/test_data_contracts.py tests/test_trend_cli_entrypoints.py -q -k 'gap or cadence or frequency'` passes, including the new off-anchor, business-month-end and unlabelled-CLI tests.
+- All tasks complete — ready for verifier / merge.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_

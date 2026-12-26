@@ -96,34 +96,6 @@ def test_mixed_frequency_error_names_gap_month() -> None:
     assert "2024-05-31" in jump_message
 
 
-def test_mixed_frequency_error_names_off_anchor_monthly_gaps() -> None:
-    def monthly_frame(dates: list[str]) -> pd.DataFrame:
-        idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
-        return _price_frame(idx)
-
-    with pytest.raises(ValueError, match=r"First gap at period 2024-03"):
-        validate_prices(
-            monthly_frame(["2024-01-31", "2024-02-29", "2024-04-29", "2024-05-31"]),
-            freq="ME",
-        )
-
-    with pytest.raises(ValueError, match=r"First gap at period 2024-03"):
-        validate_prices(
-            monthly_frame(["2024-01-15", "2024-02-15", "2024-05-15"]),
-            freq="ME",
-        )
-
-    business_dates = ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]
-    business_idx = pd.DatetimeIndex(
-        [pd.Timestamp(value, tz=timezone.utc) for value in business_dates]
-    )
-    assert "First gap at period 2024-04" in mixed_frequency_error_message(
-        business_idx, to_offset("ME")
-    )
-    with pytest.raises(ValueError, match=r"First gap at period 2024-04"):
-        validate_prices(monthly_frame(business_dates), freq="ME")
-
-
 @pytest.mark.parametrize(
     ("dates", "expected_gap_month", "expected_prior", "expected_nxt"),
     [
@@ -154,12 +126,19 @@ def test_first_cadence_gap_monthly_uses_calendar_month_distance(
     expected_nxt: str,
 ) -> None:
     idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
-    gap = _first_cadence_gap(idx, to_offset("ME"))
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
     assert gap is not None
     first_missing, prior, nxt = gap
     assert first_missing.strftime("%Y-%m") == expected_gap_month
     assert prior.strftime("%Y-%m-%d") == expected_prior
     assert nxt.strftime("%Y-%m-%d") == expected_nxt
+
+    gap_message = mixed_frequency_error_message(idx, me_offset)
+    assert f"First gap at period {expected_gap_month}" in gap_message
+
+    with pytest.raises(ValueError, match=rf"First gap at period {expected_gap_month}"):
+        validate_prices(_price_frame(idx), freq="ME")
 
 
 def test_mixed_frequency_error_names_gap_day() -> None:
