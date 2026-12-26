@@ -177,6 +177,13 @@ def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
     csv_df = pd.read_csv(tmp_path / "x_csv_returns.csv")
     assert list(csv_df.columns) == ["r"]
     assert csv_df["r"].iloc[0] == pytest.approx(1.0)
+    export_module.export_to_txt({"returns": frame}, str(tmp_path / "x_txt"))
+    txt = (tmp_path / "x_txt_returns.txt").read_text(encoding="utf-8")
+    assert "d" not in txt.splitlines()[0]
+    export_to_excel({"returns": frame}, str(tmp_path / "x_xlsx") + ".xlsx")
+    xlsx_df = pd.read_excel(tmp_path / "x_xlsx.xlsx", sheet_name="returns")
+    assert list(xlsx_df.columns) == ["r"]
+    assert xlsx_df["r"].iloc[0] == pytest.approx(1.0)
 
 
 def test_export_data(tmp_path):
