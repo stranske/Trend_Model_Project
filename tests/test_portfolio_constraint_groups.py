@@ -492,6 +492,24 @@ def test_validation_respects_manual_selection_and_rf_fallback(tmp_path: Path) ->
     assert res_rf.valid, [issue.model_dump() for issue in res_rf.errors]
 
 
+def test_validation_allows_groups_for_custom_weight_subset_only(tmp_path: Path) -> None:
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"], include_rf=True)
+
+    custom_payload = _documented_config_payload(
+        csv_path,
+        custom_weights={"FundA": 50.0, "FundC": 50.0},
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60, "Macro": 0.60},
+            "groups": {"FundA": "Trend", "FundC": "Macro"},
+        },
+    )
+    res_custom = validate_config(custom_payload, base_path=tmp_path)
+    assert res_custom.valid, [issue.model_dump() for issue in res_custom.errors]
+
+
 def test_load_fails_closed_when_group_validator_import_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

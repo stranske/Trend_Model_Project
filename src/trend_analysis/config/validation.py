@@ -775,9 +775,6 @@ def _available_universe_assets(config: Mapping[str, Any], base: Path) -> set[str
         indices_list = portfolio.get("indices_list")
         if isinstance(indices_list, list):
             excluded.update(str(item) for item in indices_list if isinstance(item, str))
-    benchmarks = config.get("benchmarks")
-    if isinstance(benchmarks, Mapping):
-        excluded.update(str(val) for val in benchmarks.values() if isinstance(val, str))
 
     if isinstance(managers_glob, str) and managers_glob.strip():
         pattern = _resolve_path(managers_glob, base)
@@ -814,8 +811,30 @@ def _available_universe_assets(config: Mapping[str, Any], base: Path) -> set[str
         if isinstance(selected_columns, list) and selected_columns:
             allowed = {str(col) for col in selected_columns if isinstance(col, str)}
             cols = [col for col in cols if col in allowed]
+        universe_cols = set(cols)
+        primary_benchmark = _primary_benchmark_column_for_universe(config, universe_cols)
+        if primary_benchmark:
+            excluded = excluded | {primary_benchmark}
         return {col for col in cols if col not in excluded}
 
+    return None
+
+
+def _primary_benchmark_column_for_universe(
+    config: Mapping[str, Any], universe_columns: set[str]
+) -> str | None:
+    """Return the first configured benchmark column present in ``universe_columns``.
+
+    Matches runtime fund selection, which excludes only one benchmark column.
+    """
+    benchmarks = config.get("benchmarks")
+    if not isinstance(benchmarks, Mapping):
+        return None
+    for column in benchmarks.values():
+        if isinstance(column, str):
+            cleaned = column.strip()
+            if cleaned and cleaned in universe_columns:
+                return cleaned
     return None
 
 
@@ -985,6 +1004,7 @@ def _check_portfolio_group_constraints(
         mapped_assets = valid_mapped_assets
         selection_mode = portfolio.get("selection_mode")
         manual_list = portfolio.get("manual_list")
+        custom_weights = portfolio.get("custom_weights")
         if (
             selection_mode == "manual"
             and isinstance(manual_list, list)
@@ -992,6 +1012,10 @@ def _check_portfolio_group_constraints(
             and manual_list
         ):
             required_assets = {item for item in manual_list if item in universe_assets}
+        elif isinstance(custom_weights, Mapping) and custom_weights:
+            required_assets = {
+                str(asset) for asset in custom_weights if str(asset) in universe_assets
+            }
         else:
             data = config.get("data")
             rf_col = data.get("risk_free_column") if isinstance(data, Mapping) else None
