@@ -89,6 +89,36 @@ def test_mixed_frequency_error_names_gap_month() -> None:
     assert "2024-05-31" in jump_message
 
 
+def test_mixed_frequency_error_names_gap_off_anchor_month_end() -> None:
+    def monthly_frame(dates: list[str]) -> pd.DataFrame:
+        idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
+        return _price_frame(idx)
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-03") as exc:
+        validate_prices(
+            monthly_frame(["2024-01-31", "2024-02-29", "2024-04-29", "2024-05-31"]),
+            freq="ME",
+        )
+    message = str(exc.value)
+    assert "2024-02-29" in message
+    assert "2024-04-29" in message
+
+
+def test_mixed_frequency_error_names_gap_off_anchor_mid_month() -> None:
+    def monthly_frame(dates: list[str]) -> pd.DataFrame:
+        idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
+        return _price_frame(idx)
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-03") as exc:
+        validate_prices(
+            monthly_frame(["2024-01-15", "2024-02-15", "2024-05-15"]),
+            freq="ME",
+        )
+    message = str(exc.value)
+    assert "2024-02-15" in message
+    assert "2024-05-15" in message
+
+
 def test_mixed_frequency_error_names_gap_day() -> None:
     idx = pd.DatetimeIndex(
         [

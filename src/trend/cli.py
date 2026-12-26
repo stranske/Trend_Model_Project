@@ -84,7 +84,7 @@ from trend_analysis.config.coverage import (
 from trend_analysis.config.schema_validation import load_config as load_schema_config
 from trend_analysis.config.ui_mapping import build_config_from_ui_state
 from trend_analysis.data import load_csv
-from trend_analysis.io.market_data import MarketDataValidationError
+from trend_analysis.io.market_data import MarketDataValidationError, classify_frequency
 from trend_analysis.io.ui_ingest import inspect_ui_date_issues, load_ui_dataset
 from trend_analysis.llm import (
     build_deterministic_feedback,
@@ -471,15 +471,37 @@ def _data_frequency_from_config(config: Any | None) -> str | None:
     return None
 
 
-def _infer_cadence_freq_hint(exc: MarketDataValidationError, config_freq: str | None) -> str:
+def _infer_cadence_freq_hint(
+    exc: MarketDataValidationError,
+    config_freq: str | None,
+    *,
+    path: Path | None = None,
+    date_column: str = "Date",
+) -> str | None:
     if config_freq:
         return config_freq
     blob = f"{exc.user_message} {' '.join(exc.issues)}".lower()
+    if "quarterly" in blob or "annual" in blob:
+        return None
     if "monthly" in blob:
         return "ME"
     if "weekly" in blob:
         return "W"
-    return "D"
+    if "daily" in blob:
+        return "D"
+    if path is None:
+        return None
+    frame = _cadence_preview_frame(path, date_column=date_column)
+    if frame is None:
+        return None
+    code = classify_frequency(frame.index).get("code")
+    if code == "M":
+        return "ME"
+    if code == "W":
+        return "W"
+    if code == "D":
+        return "D"
+    return None
 
 
 def _is_likely_cadence_validation_failure(exc: MarketDataValidationError) -> bool:
@@ -531,7 +553,7 @@ def _contracts_cadence_validation_message(
         validate_prices(coerce_to_utc(frame), freq=freq)
     except ValueError as exc:
         message = str(exc)
-        if "First gap at period" in message or "mixed frequencies detected" in message:
+        if "First gap at period" in message:
             return message
     return None
 
@@ -548,10 +570,13 @@ def _market_data_validation_cli_error(
             return TrendCLIError(exc.user_message)
 
         config_freq = _data_frequency_from_config(config)
-        freq = _infer_cadence_freq_hint(exc, config_freq)
-        cadence = _contracts_cadence_validation_message(path, freq=freq, date_column=date_column)
-        if cadence:
-            return TrendCLIError(cadence)
+        freq = _infer_cadence_freq_hint(exc, config_freq, path=path, date_column=date_column)
+        if freq is not None:
+            cadence = _contracts_cadence_validation_message(
+                path, freq=freq, date_column=date_column
+            )
+            if cadence:
+                return TrendCLIError(cadence)
 
     details = "\n".join(f"- {issue}" for issue in exc.issues)
     suffix = f"\n{details}" if details else ""
