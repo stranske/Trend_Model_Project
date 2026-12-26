@@ -489,7 +489,10 @@ def _infer_cadence_freq_hint(
     frame = _cadence_preview_frame(path, date_column=date_column)
     if frame is None:
         return None
-    code = classify_frequency(frame.index).get("code")
+    try:
+        code = classify_frequency(frame.index).get("code")
+    except MarketDataValidationError:
+        return None
     if code == "M":
         return "ME"
     if code == "W":
