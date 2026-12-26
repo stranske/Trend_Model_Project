@@ -141,6 +141,29 @@ def test_first_cadence_gap_monthly_uses_calendar_month_distance(
         validate_prices(_price_frame(idx), freq="ME")
 
 
+def test_first_cadence_gap_monthly_detects_missing_december_across_year() -> None:
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp("2024-10-31", tz=timezone.utc),
+            pd.Timestamp("2024-11-30", tz=timezone.utc),
+            pd.Timestamp("2025-01-31", tz=timezone.utc),
+        ]
+    )
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
+    assert gap is not None
+    first_missing, prior, nxt = gap
+    assert first_missing.strftime("%Y-%m") == "2024-12"
+    assert prior.strftime("%Y-%m-%d") == "2024-11-30"
+    assert nxt.strftime("%Y-%m-%d") == "2025-01-31"
+
+    gap_message = mixed_frequency_error_message(idx, me_offset)
+    assert "First gap at period 2024-12" in gap_message
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-12"):
+        validate_prices(_price_frame(idx), freq="ME")
+
+
 def test_mixed_frequency_error_names_gap_day() -> None:
     idx = pd.DatetimeIndex(
         [
