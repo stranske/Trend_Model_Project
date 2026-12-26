@@ -481,10 +481,14 @@ def _infer_cadence_freq_hint(
     if config_freq:
         return config_freq
     blob = f"{exc.user_message} {' '.join(exc.issues)}".lower()
+    if "quarterly" in blob or "annual" in blob:
+        return None
     if "monthly" in blob:
         return "ME"
     if "weekly" in blob:
         return "W"
+    if "daily" in blob:
+        return "D"
 
     frame = _cadence_preview_frame(path, date_column=date_column)
     if frame is None:
@@ -551,7 +555,7 @@ def _contracts_cadence_validation_message(
         validate_prices(coerce_to_utc(frame), freq=freq)
     except ValueError as exc:
         message = str(exc)
-        if "First gap at period" in message or "mixed frequencies detected" in message:
+        if "First gap at period" in message:
             return message
     return None
 
