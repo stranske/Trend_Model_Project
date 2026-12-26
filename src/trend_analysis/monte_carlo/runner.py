@@ -76,7 +76,7 @@ from trend_analysis.util.risk_free import resolve_risk_free_settings
 from .aggregator import aggregate_monte_carlo_results
 from .cache import PathContextCache
 from .export import export_aggregation_results
-from .folds import Fold, FoldGenerator
+from .folds import Fold, FoldGenerator, count_calibration_observations
 from .results import (
     MonteCarloPathError,
     MonteCarloResults,
@@ -290,7 +290,15 @@ class MonteCarloRunner:
             )
 
         results_frame = build_results_frame(evaluations)
-        summary_frame = build_summary_frame(results_frame)
+        fold_calibration_observations: dict[int, int] | None = None
+        if folds:
+            fold_calibration_observations = {
+                int(fold.fold_id): int(fold.calibration_observations or 0) for fold in folds
+            }
+        summary_frame = build_summary_frame(
+            results_frame,
+            fold_calibration_observations=fold_calibration_observations,
+        )
         diagnostics_frame = build_diagnostics_frame(evaluations)
         nav_paths_by_fold: dict[int, pd.DataFrame] | None = None
         nav_paths: pd.DataFrame | None = None
@@ -1406,10 +1414,60 @@ class MonteCarloRunner:
         if not self.scenario.enable_fold_runs:
             return []
         folds_config = cast(Mapping[str, Any] | None, self.scenario.folds)
-        generator = FoldGenerator.from_config(folds_config)
+        generator = FoldGenerator.from_config(
+            folds_config,
+            bootstrap_mean_block_len=self._bootstrap_mean_block_len(),
+        )
         if generator is None:
             return []
-        return generator.generate(history.index)
+        folds = generator.generate(history.index)
+        self._warn_short_fold_calibration_windows(generator, folds, history.index)
+        return folds
+
+    def _bootstrap_mean_block_len(self) -> float | None:
+        return_model = self.scenario.return_model
+        if not isinstance(return_model, Mapping):
+            return None
+        params = return_model.get("params")
+        if not isinstance(params, Mapping):
+            return None
+        if "mean_block_len" not in params and "block_size" not in params:
+            # Default block size in _build_price_model is 6; align here for consistency
+            return 6.0
+        raw = params.get("mean_block_len", params.get("block_size"))
+        try:
+            value = float(cast(SupportsFloat | str, raw))
+        except (TypeError, ValueError):
+            return None
+        if value <= 0:
+            return None
+        return value
+
+    def _warn_short_fold_calibration_windows(
+        self,
+        generator: FoldGenerator,
+        folds: Sequence[Fold],
+        index: pd.DatetimeIndex,
+    ) -> None:
+        if not folds:
+            return
+        min_obs = generator.effective_min_calibration_observations(index)
+        for fold in folds:
+            count = fold.calibration_observations
+            if count is None:
+                count = count_calibration_observations(
+                    fold.calibration_start,
+                    fold.calibration_end,
+                    index,
+                )
+            if count < min_obs:
+                label = fold.label or str(fold.fold_id)
+                self._logger.warning(
+                    "Fold %s has %s calibration observations (minimum %s)",
+                    label,
+                    count,
+                    min_obs,
+                )
 
     def _slice_history(self, history: pd.DataFrame, fold: Fold) -> pd.DataFrame:
         sliced = history.loc[fold.calibration_start : fold.calibration_end]
