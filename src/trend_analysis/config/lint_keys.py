@@ -58,6 +58,7 @@ _CONSUMED_PORTFOLIO_KEYS = {
     "constraints.min_weight_strikes",
     "constraints.max_active_positions",
     "constraints.group_caps",
+    "constraints.groups",
     "constraints.cash_weight",
     "constraints.allowed_assets",
     "robustness",
@@ -85,6 +86,7 @@ _DYNAMIC_PORTFOLIO_SUBTREES = {
     "threshold_hold",
     "weighting.params",
     "constraints.group_caps",
+    "constraints.groups",
     "constraints.allowed_assets",
 }
 

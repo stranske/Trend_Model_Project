@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from analysis.results import build_metadata
 
 from ..config_contract import normalise_weighting_name
-from ..diagnostics import PipelineResult, pipeline_success
+from ..diagnostics import PipelineReasonCode, PipelineResult, pipeline_failure, pipeline_success
 from ..metrics import (
     annual_return,
     information_ratio,
@@ -322,7 +322,7 @@ def _compute_weights_and_stats(
     stats_cfg: Any,
     weight_engine_params: Mapping[str, Any] | None,
     risk_free_override: float | pd.Series | None = None,
-) -> _ComputationStage:
+) -> _ComputationStage | PipelineResult:
     fund_cols = selection.fund_cols
 
     def _enforce_window_bounds(
@@ -517,15 +517,98 @@ def _compute_weights_and_stats(
     if max_active_val is not None and max_active_val <= 0:
         max_active_val = None
     raw_group_caps = constraints_cfg.get("group_caps")
-    group_caps_map = (
-        {str(k): float(v) for k, v in raw_group_caps.items()}
-        if isinstance(raw_group_caps, Mapping)
-        else None
-    )
+    group_caps_map: dict[str, float] | None = None
+    if raw_group_caps is not None and not isinstance(raw_group_caps, Mapping):
+        logger.error(
+            "Group cap constraints must be a mapping, got %s", type(raw_group_caps).__name__
+        )
+        return pipeline_failure(
+            PipelineReasonCode.GROUP_CAPS_FAILED,
+            message=f"Group cap constraints must be a mapping, got {type(raw_group_caps).__name__}.",
+            context={
+                "group_caps": raw_group_caps,
+                "selected_funds": list(fund_cols),
+            },
+        )
+    if isinstance(raw_group_caps, Mapping):
+        try:
+            group_caps_map = {str(k): float(v) for k, v in raw_group_caps.items()}
+        except (TypeError, ValueError) as exc:
+            logger.error("Group cap constraints could not be parsed: %s", exc, exc_info=True)
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group cap constraints could not be applied: {exc}",
+                context={
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "group_caps": dict(raw_group_caps),
+                    "selected_funds": list(fund_cols),
+                },
+            )
     raw_groups = constraints_cfg.get("groups")
     groups_map = (
         {str(k): str(v) for k, v in raw_groups.items()} if isinstance(raw_groups, Mapping) else None
     )
+    if group_caps_map:
+        # Reject non-mapping groups container when group_caps are present
+        if raw_groups is not None and not isinstance(raw_groups, Mapping):
+            logger.error(
+                "Group mapping must be a mapping when group_caps is set, got %s",
+                type(raw_groups).__name__,
+            )
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group mapping must be a mapping, got {type(raw_groups).__name__}.",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": raw_groups,
+                    "selected_funds": list(fund_cols),
+                },
+            )
+        # Reject non-string or blank values in groups mapping when group_caps are present
+        if groups_map and isinstance(raw_groups, Mapping):
+            for asset_name, group_val in raw_groups.items():
+                if not isinstance(group_val, str) or not str(group_val).strip():
+                    logger.error(
+                        "Group mapping contains non-string or blank value for asset '%s'",
+                        asset_name,
+                    )
+                    return pipeline_failure(
+                        PipelineReasonCode.GROUP_CAPS_FAILED,
+                        message=f"Group mapping for '{asset_name}' must be a non-empty string.",
+                        context={
+                            "group_caps": dict(group_caps_map),
+                            "groups": dict(raw_groups) if raw_groups else None,
+                            "invalid_asset": asset_name,
+                            "invalid_value": group_val,
+                            "selected_funds": list(fund_cols),
+                        },
+                    )
+        if not groups_map:
+            logger.error("Group cap constraints require portfolio.constraints.groups")
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message="Group mapping is required when group_caps is set.",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": None,
+                    "selected_funds": list(fund_cols),
+                },
+            )
+        missing_group_assets = [col for col in fund_cols if col not in groups_map]
+        if missing_group_assets:
+            listed = ", ".join(missing_group_assets)
+            logger.error("Missing group mapping for selected assets: %s", listed)
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Missing group mapping for assets: {listed}",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": dict(groups_map),
+                    "missing_assets": missing_group_assets,
+                    "selected_funds": list(fund_cols),
+                },
+            )
 
     base_series = pd.Series(
         {c: float(custom_weights.get(c, 0.0)) / 100.0 for c in fund_cols},
@@ -616,6 +699,23 @@ def _compute_weights_and_stats(
             groups=groups_map,
         )
     except Exception as exc:  # pragma: no cover - defensive fallback
+        if group_caps_map:
+            logger.error(
+                "Group cap constraints could not be applied: %s",
+                exc,
+                exc_info=True,
+            )
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group cap constraints could not be applied: {exc}",
+                context={
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "group_caps": dict(group_caps_map),
+                    "groups": dict(groups_map) if groups_map is not None else None,
+                    "selected_funds": list(fund_cols),
+                },
+            )
         logger.warning("Risk controls failed; falling back to base weights: %s", exc, exc_info=True)
         weights_series = base_series.copy()
         asset_vol = realised_volatility(

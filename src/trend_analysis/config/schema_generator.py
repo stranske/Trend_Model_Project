@@ -84,6 +84,7 @@ _FREEFORM_MAPS: dict[str, dict[str, Any]] = {
     "preprocessing.missing_data.per_asset": {"type": "string"},
     "preprocessing.missing_data.per_asset_limit": {"type": ["integer", "null"]},
     "portfolio.constraints.group_caps": {"type": "number"},
+    "portfolio.constraints.groups": {"type": "string"},
     "portfolio.rank.blended_weights": {"type": "number"},
     "portfolio.custom_weights": {"type": "number"},
     "portfolio.max_turnover": {"type": "number", "minimum": 0, "maximum": MAX_TURNOVER_CEILING},
@@ -169,6 +170,7 @@ _MANUAL_DESCRIPTIONS: dict[str, str] = {
     "portfolio.constraints.max_weight": "Maximum weight per position.",
     "portfolio.constraints.max_active_positions": "Maximum number of active positions.",
     "portfolio.constraints.group_caps": "Group-level exposure caps by tag.",
+    "portfolio.constraints.groups": "Asset-to-group mapping for group-level exposure caps.",
     "portfolio.robustness": "Robust covariance settings.",
     "portfolio.robustness.shrinkage": "Covariance shrinkage settings.",
     "portfolio.robustness.shrinkage.enabled": "Enable covariance shrinkage.",
@@ -658,6 +660,25 @@ def generate_schema(
             model_overrides=model_overrides,
         )
     properties_dict.setdefault("identity", _IDENTITY_SCHEMA)
+    constraints_props = (
+        properties_dict.get("portfolio", {})
+        .get("properties", {})
+        .get("constraints", {})
+        .get("properties")
+    )
+    if isinstance(constraints_props, dict):
+        constraints_props.setdefault(
+            "groups",
+            {
+                "type": ["null", "object"],
+                "description": _MANUAL_DESCRIPTIONS["portfolio.constraints.groups"],
+                "constraints": {},
+                "nl_editable": True,
+                "properties": {},
+                "additionalProperties": _FREEFORM_MAPS["portfolio.constraints.groups"],
+                "default": None,
+            },
+        )
     return schema
 
 

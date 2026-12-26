@@ -19,6 +19,9 @@ from trend_analysis.time_utils import resolve_period_bound
 from trend_analysis.util.paths import proj_path
 
 _PATH_PATTERN = re.compile(r"^([A-Za-z0-9_.\[\]-]+)(:|\s+)(.+)$")
+_RF_LIKE_COLUMNS = frozenset(
+    {"RF", "RISK_FREE", "RISK-FREE", "CASH", "TBILL", "TBILLS", "T-BILL", "T-BILLS"}
+)
 
 
 class ConfigIssue(BaseModel):
@@ -163,6 +166,7 @@ def _run_portfolio_validation(
     _check_rank_value_ranges(config, errors)
     _check_rank_fund_count(config, errors, warnings, base)
     _check_portfolio_feasibility(config, errors, warnings, base)
+    _check_portfolio_group_constraints(config, errors, base)
 
 
 def format_validation_messages(
@@ -727,6 +731,292 @@ def collect_feasibility_errors(
     warnings: list[ConfigIssue] = []
     _check_portfolio_feasibility(config, errors, warnings, base_path or Path("."))
     return errors
+
+
+def collect_group_constraint_errors(
+    config: Mapping[str, Any], *, base_path: Path | None = None
+) -> list[ConfigIssue]:
+    """Run ONLY the portfolio group-cap / group-mapping checks and return any errors."""
+    errors: list[ConfigIssue] = []
+    _check_portfolio_group_constraints(config, errors, base_path or proj_path())
+    return errors
+
+
+class _UniverseReadError(Exception):
+    """Raised when an existing configured CSV cannot be read for its header."""
+
+    def __init__(self, path: Path, cause: Exception) -> None:
+        super().__init__(f"{path}: {cause}")
+        self.path = path
+        self.cause = cause
+
+
+def _available_universe_assets(config: Mapping[str, Any], base: Path) -> set[str] | None:
+    """Return investable asset identifiers from the configured data source, if readable.
+
+    Returns ``None`` (deferred validation) when no data source file exists. Raises
+    :class:`_UniverseReadError` when ``csv_path`` resolves to an existing file whose
+    header cannot be read, so callers can report it instead of skipping checks.
+    """
+    data = config.get("data")
+    if not isinstance(data, Mapping):
+        return None
+    managers_glob = data.get("managers_glob")
+    csv_path = data.get("csv_path")
+    date_column = str(data.get("date_column") or "Date")
+    risk_free_column = data.get("risk_free_column")
+
+    excluded: set[str] = {date_column}
+    if isinstance(risk_free_column, str) and risk_free_column.strip():
+        excluded.add(risk_free_column.strip())
+
+    portfolio = config.get("portfolio")
+    if isinstance(portfolio, Mapping):
+        indices_list = portfolio.get("indices_list")
+        if isinstance(indices_list, list):
+            excluded.update(str(item) for item in indices_list if isinstance(item, str))
+    benchmarks = config.get("benchmarks")
+    if isinstance(benchmarks, Mapping):
+        excluded.update(str(val) for val in benchmarks.values() if isinstance(val, str))
+
+    if isinstance(managers_glob, str) and managers_glob.strip():
+        pattern = _resolve_path(managers_glob, base)
+        matches = glob.glob(str(pattern))
+        if not matches:
+            repo_root = proj_path()
+            if repo_root != base:
+                matches = glob.glob(str(_resolve_path(managers_glob, repo_root)))
+        files = [
+            Path(match)
+            for match in matches
+            if Path(match).is_file() and Path(match).suffix.lower() == ".csv"
+        ]
+        if not files:
+            return None
+        return {path.stem for path in files if path.stem not in excluded}
+
+    if isinstance(csv_path, str) and csv_path.strip():
+        path = _resolve_path(csv_path, base)
+        if not path.exists() or not path.is_file():
+            for candidate_base in (base.parent, proj_path()):
+                alt = _resolve_path(csv_path, candidate_base)
+                if alt.exists() and alt.is_file():
+                    path = alt
+                    break
+            else:
+                return None
+        try:
+            header = pd.read_csv(path, nrows=0)
+        except Exception as exc:
+            raise _UniverseReadError(path, exc) from exc
+        cols = [str(col) for col in header.columns]
+        selected_columns = data.get("columns")
+        if isinstance(selected_columns, list) and selected_columns:
+            allowed = {str(col) for col in selected_columns if isinstance(col, str)}
+            cols = [col for col in cols if col in allowed]
+        return {col for col in cols if col not in excluded}
+
+    return None
+
+
+def _check_portfolio_group_constraints(
+    config: Mapping[str, Any],
+    errors: list[ConfigIssue],
+    base: Path,
+) -> None:
+    """Validate that capped groups and mapped assets are consistent with the universe."""
+    portfolio = config.get("portfolio")
+    if not isinstance(portfolio, Mapping):
+        return
+    constraints = portfolio.get("constraints")
+    if not isinstance(constraints, Mapping):
+        return
+
+    raw_group_caps = constraints.get("group_caps")
+    raw_groups = constraints.get("groups")
+
+    # Reject non-mapping containers for group_caps
+    if raw_group_caps is not None and not isinstance(raw_group_caps, Mapping):
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.group_caps",
+                message=f"Expected a mapping for group_caps, got {type(raw_group_caps).__name__}.",
+                expected="mapping (dict) of group names to cap values",
+                actual=raw_group_caps,
+                suggestion="Use a YAML mapping (key: value) for portfolio.constraints.group_caps.",
+            ),
+        )
+
+    # Reject non-mapping containers for groups
+    if raw_groups is not None and not isinstance(raw_groups, Mapping):
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.groups",
+                message=f"Expected a mapping for groups, got {type(raw_groups).__name__}.",
+                expected="mapping (dict) of asset identifiers to group names",
+                actual=raw_groups,
+                suggestion="Use a YAML mapping (key: value) for portfolio.constraints.groups.",
+            ),
+        )
+
+    group_caps = raw_group_caps if isinstance(raw_group_caps, Mapping) else {}
+    groups = raw_groups if isinstance(raw_groups, Mapping) else None
+
+    has_group_caps = bool(group_caps)
+    has_groups = bool(groups)
+
+    if not has_group_caps and not has_groups:
+        return
+
+    if has_group_caps and not has_groups:
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.groups",
+                message="Group mapping is required when group_caps is set.",
+                expected="non-empty mapping of asset identifiers to group names",
+                actual="missing" if raw_groups is None else raw_groups,
+                suggestion=(
+                    "Add portfolio.constraints.groups mapping every asset in the "
+                    "universe to a group."
+                ),
+            ),
+        )
+        return
+
+    assert groups is not None
+
+    mapped_groups: set[str] = set()
+    valid_mapped_assets: set[str] = set()
+    for raw_asset, group in groups.items():
+        asset_name = str(raw_asset)
+        if not isinstance(group, str):
+            _append_issue(
+                errors,
+                ConfigIssue(
+                    path=f"portfolio.constraints.groups.{asset_name}",
+                    message=f"Expected a non-empty string for group name, got {type(group).__name__}.",
+                    expected="non-empty string",
+                    actual=group,
+                    suggestion=f"Assign a string group name to '{asset_name}'.",
+                ),
+            )
+        else:
+            cleaned = group.strip()
+            if not cleaned:
+                _append_issue(
+                    errors,
+                    ConfigIssue(
+                        path=f"portfolio.constraints.groups.{asset_name}",
+                        message="Group name cannot be blank.",
+                        expected="non-empty string",
+                        actual=group,
+                        suggestion=f"Assign a non-empty group name to '{asset_name}'.",
+                    ),
+                )
+            else:
+                # Keep the exact name: the optimizer matches group names unstripped.
+                mapped_groups.add(group)
+                valid_mapped_assets.add(asset_name)
+
+    if has_group_caps:
+        for raw_group_name in group_caps:
+            group_name = str(raw_group_name)
+            if group_name not in mapped_groups:
+                _append_issue(
+                    errors,
+                    ConfigIssue(
+                        path=f"portfolio.constraints.group_caps.{group_name}",
+                        message=(
+                            f"Capped group '{group_name}' does not appear in "
+                            "portfolio.constraints.groups."
+                        ),
+                        expected="group referenced in portfolio.constraints.groups",
+                        actual=group_name,
+                        suggestion=(
+                            f"Map at least one asset to '{group_name}' under "
+                            "portfolio.constraints.groups or remove the cap."
+                        ),
+                    ),
+                )
+
+    try:
+        universe_assets = _available_universe_assets(config, base)
+    except _UniverseReadError as exc:
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="data.csv_path",
+                message=(
+                    "Cannot read the configured CSV header, so portfolio.constraints.groups "
+                    f"cannot be checked against the universe: {exc.cause}"
+                ),
+                expected="readable CSV file with a header row",
+                actual=str(exc.path),
+                suggestion="Fix or replace the CSV so its header can be parsed.",
+            ),
+        )
+        return
+    if universe_assets is None:
+        return
+
+    for raw_asset in groups:
+        asset_name = str(raw_asset)
+        if asset_name not in universe_assets:
+            _append_issue(
+                errors,
+                ConfigIssue(
+                    path=f"portfolio.constraints.groups.{asset_name}",
+                    message=(
+                        f"Mapped asset '{asset_name}' does not exist in the " "configured universe."
+                    ),
+                    expected="asset identifier present in data universe",
+                    actual=asset_name,
+                    suggestion=(
+                        f"Remove '{asset_name}' from portfolio.constraints.groups or "
+                        "update the dataset."
+                    ),
+                ),
+            )
+
+    if has_group_caps:
+        mapped_assets = valid_mapped_assets
+        selection_mode = portfolio.get("selection_mode")
+        manual_list = portfolio.get("manual_list")
+        if (
+            selection_mode == "manual"
+            and isinstance(manual_list, list)
+            and all(isinstance(item, str) for item in manual_list)
+            and manual_list
+        ):
+            required_assets = {item for item in manual_list if item in universe_assets}
+        else:
+            data = config.get("data")
+            rf_col = data.get("risk_free_column") if isinstance(data, Mapping) else None
+            allow_rf_fallback = (
+                bool(data.get("allow_risk_free_fallback")) if isinstance(data, Mapping) else False
+            )
+            required_assets = set(universe_assets)
+            if not rf_col and allow_rf_fallback:
+                rf_candidates = {col for col in required_assets if col.upper() in _RF_LIKE_COLUMNS}
+                if rf_candidates:
+                    required_assets -= rf_candidates
+
+        missing_assets = sorted(required_assets - mapped_assets)
+        if missing_assets:
+            listed = ", ".join(missing_assets)
+            _append_issue(
+                errors,
+                ConfigIssue(
+                    path="portfolio.constraints.groups",
+                    message=f"Missing group mapping for universe assets: {listed}.",
+                    expected="group mapping for every asset in the universe",
+                    actual=sorted(mapped_assets),
+                    suggestion=f"Add entries for {listed} to portfolio.constraints.groups.",
+                ),
+            )
 
 
 def _coerce_float(value: Any) -> float | None:
