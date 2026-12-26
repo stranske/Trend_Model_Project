@@ -1058,8 +1058,9 @@ def _dataframe_with_row_labels(df: pd.DataFrame) -> pd.DataFrame:
         labels = np.asarray(["|".join(str(v) for v in tup) for tup in df.index], dtype=object)
     else:
         labels = df.index.to_numpy()
+    label_strings = [str(x) for x in labels]
     if label_col in df.columns:
-        if df[label_col].astype(str).tolist() == [str(x) for x in df.index]:
+        if df[label_col].astype(str).tolist() == label_strings:
             return df.reset_index(drop=True)
         base = "row_label" if label_col == "name" else f"{label_col}_index"
         target_col, suffix = base, 1

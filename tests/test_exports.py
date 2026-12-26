@@ -141,6 +141,18 @@ def test_metrics_export_handles_label_column_collisions(tmp_path):
     unnamed_json = json.loads((tmp_path / "coll_metrics_unnamed.json").read_text(encoding="utf-8"))
     assert [row["row_label"] for row in unnamed_json] == ["A", "B"]
 
+    multi_same = pd.DataFrame(
+        {"name": ["A|x", "B|y"], "cagr": [0.1, 0.2]},
+        index=pd.MultiIndex.from_tuples([("A", "x"), ("B", "y")], names=["fund", "leg"]),
+    )
+    export_data({"metrics": multi_same}, str(tmp_path / "multi"), formats=["csv", "json"])
+    multi_csv = pd.read_csv(tmp_path / "multi_metrics.csv")
+    assert list(multi_csv.columns) == ["name", "cagr"]
+    assert list(multi_csv["name"]) == ["A|x", "B|y"]
+    multi_json = json.loads((tmp_path / "multi_metrics.json").read_text(encoding="utf-8"))
+    assert [row["name"] for row in multi_json] == ["A|x", "B|y"]
+    assert "row_label" not in multi_csv.columns
+
 
 def test_non_metrics_frames_do_not_gain_row_label_column(tmp_path):
     returns = pd.DataFrame({"r": [0.1, 0.2]}, index=pd.Index(["d1", "d2"], name="date"))
