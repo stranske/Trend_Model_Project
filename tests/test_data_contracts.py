@@ -136,6 +136,9 @@ def test_first_cadence_gap_business_month_end_missing_april() -> None:
 
     assert "First gap at period 2024-04" in mixed_frequency_error_message(idx, offset)
 
+    with pytest.raises(ValueError, match=r"First gap at period 2024-04"):
+        validate_prices(_price_frame(idx), freq="ME")
+
 
 def test_mixed_frequency_error_names_gap_day() -> None:
     idx = pd.DatetimeIndex(
