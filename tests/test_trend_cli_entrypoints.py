@@ -153,6 +153,60 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
     assert "2024-03-31" in message
 
 
+def test_ensure_dataframe_preserves_quarterly_cadence_error_without_daily_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    csv_path = tmp_path / "quarterly.csv"
+    pd.DataFrame({"Date": ["2024-01-01", "2024-04-01"], "Fund": [1.0, 2.0]}).to_csv(
+        csv_path, index=False
+    )
+
+    def raise_quarterly(_path: str, **_kwargs: object) -> pd.DataFrame:
+        raise trend_cli.MarketDataValidationError(
+            "Irregular quarterly spacing detected",
+            issues=["expected quarterly cadence"],
+        )
+
+    monkeypatch.setattr(trend_cli, "load_csv", raise_quarterly)
+
+    with pytest.raises(trend_cli.TrendCLIError, match="Irregular quarterly spacing") as exc:
+        trend_cli._ensure_dataframe(csv_path)
+
+    message = str(exc.value)
+    assert "First gap at period" not in message
+    assert "expected quarterly cadence" in message
+
+
+def test_ensure_dataframe_infers_monthly_gap_without_frequency_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    csv_path = tmp_path / "unlabelled_monthly.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-02-29", "2024-04-29", "2024-05-31"],
+            "Fund": [100.0, 101.0, 102.0, 103.0],
+        }
+    ).to_csv(csv_path, index=False)
+
+    def raise_generic_cadence(_path: str, **_kwargs: object) -> pd.DataFrame:
+        raise trend_cli.MarketDataValidationError(
+            "Unable to infer a stable cadence from price data",
+            issues=["stable cadence check failed"],
+        )
+
+    monkeypatch.setattr(trend_cli, "load_csv", raise_generic_cadence)
+
+    with pytest.raises(trend_cli.TrendCLIError, match=r"First gap at period 2024-03") as exc:
+        trend_cli._ensure_dataframe(csv_path)
+
+    message = str(exc.value)
+    assert "2024-01-02" not in message
+    assert "2024-02-29" in message
+    assert "2024-04-29" in message
+
+
 def test_ensure_dataframe_forwards_configured_ingestion_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

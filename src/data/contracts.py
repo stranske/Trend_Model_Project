@@ -158,7 +158,25 @@ def _first_cadence_gap(
     if len(ordered) < 2:
         return None
 
+    rule_code = offset.rule_code
+    monthly = _EQUIVALENT_FREQUENCIES.get("monthly", set())
+    weekly = _EQUIVALENT_FREQUENCIES.get("weekly", set())
+
     for prior, nxt in zip(ordered[:-1], ordered[1:], strict=True):
+        if rule_code in monthly:
+            month_dist = (nxt.year - prior.year) * 12 + (nxt.month - prior.month)
+            if month_dist > 1:
+                next_month = prior.month % 12 + 1
+                next_year = prior.year + (1 if prior.month == 12 else 0)
+                first_missing = pd.Timestamp(year=next_year, month=next_month, day=1, tz=prior.tz)
+                return first_missing, prior, nxt
+            continue
+
+        if rule_code in weekly and not (offset.is_on_offset(prior) and offset.is_on_offset(nxt)):
+            if (nxt - prior) > pd.Timedelta(days=10):
+                first_missing = prior + pd.Timedelta(days=7)
+                return first_missing, prior, nxt
+
         steps = len(pd.date_range(prior, nxt, freq=offset)) - 1
         if steps > 1:
             first_missing = prior + offset
