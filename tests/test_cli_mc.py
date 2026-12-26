@@ -153,6 +153,124 @@ def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None
     assert any("top_n must be a positive integer" in error for error in result["errors"])
 
 
+def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() -> None:
+    from trend.mc import commands as mc_commands
+    from trend_analysis.config.ui_mapping import build_config_from_ui_state
+    from trend_analysis.monte_carlo.registry import load_scenario
+
+    scenario = MonteCarloScenario(
+        name="cash_override_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=MonteCarloSettings(
+            mode="two_layer",
+            n_paths=1,
+            horizon_years=2,
+            frequency="M",
+            seed=1,
+            jobs=1,
+        ),
+        raw={
+            "data": {"risk_free_column": "CASH", "allow_risk_free_fallback": False},
+            "metrics": {"rf_override_enabled": True, "rf_rate_annual": 0.03},
+        },
+    )
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    returns = pd.DataFrame(
+        {"FundA": [0.01] * len(dates), "FundB": [0.005] * len(dates)},
+        index=dates,
+    )
+    price_history = (1.0 + returns).cumprod() * 100.0
+
+    # Standalone scenario (base_config=None): preset CASH + rf_override_enabled is valid.
+    standalone_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        price_history=price_history,
+    )
+    assert standalone_result["ok"] is True
+    assert standalone_result["errors"] == []
+
+    # Standalone scenario (base_config=None) without rf_override_enabled must fail preflight.
+    standalone_disabled = MonteCarloScenario(
+        name="cash_override_disabled_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=scenario.monte_carlo,
+        raw={
+            "data": {"risk_free_column": "CASH", "allow_risk_free_fallback": False},
+            "metrics": {"rf_override_enabled": False},
+        },
+    )
+    standalone_disabled_result = mc_commands.validate_effective_mc_scenario(
+        standalone_disabled,
+        price_history=price_history,
+    )
+    assert standalone_disabled_result["ok"] is False
+    assert any("CASH" in err for err in standalone_disabled_result["errors"])
+
+    # Standalone preset requiring RF must fail preflight when history only has TBill.
+    tbill_history = price_history.assign(TBill=(1.0 + pd.Series(0.001, index=dates)).cumprod())
+    hf_scenario = load_scenario("hf_equity_ls_10y")
+    standalone_missing_rf = mc_commands.validate_effective_mc_scenario(
+        hf_scenario,
+        price_history=tbill_history,
+    )
+    assert standalone_missing_rf["ok"] is False
+    assert any(
+        "Configured risk-free column 'RF' was not found in the dataset" in err and "TBill" in err
+        for err in standalone_missing_rf["errors"]
+    )
+
+    # Caller-supplied session config with CASH + rf_override_enabled=True is valid.
+    session_config = build_config_from_ui_state(
+        returns=returns,
+        model_state={
+            "metric_weights": {"sharpe": 1.0},
+            "selection_count": 2,
+            "multi_period_frequency": "M",
+            "lookback_periods": 6,
+            "evaluation_periods": 3,
+            "max_weight": 0.5,
+            "risk_free_column": "CASH",
+            "rf_override_enabled": True,
+            "rf_rate_annual": 0.03,
+        },
+        benchmark=None,
+        frequency="M",
+        csv_path=None,
+    )
+    enabled_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        base_config=session_config,
+        price_history=price_history,
+    )
+    assert enabled_result["ok"] is True
+    assert enabled_result["errors"] == []
+    assert (
+        mc_commands.validate_mc_risk_free_history(
+            scenario,
+            base_config=session_config,
+            price_history=price_history,
+        )
+        == []
+    )
+
+    # Without rf_override_enabled, CASH is not injected and must still be rejected.
+    disabled_config = session_config.model_copy(
+        update={
+            "metrics": {
+                **dict(session_config.metrics),
+                "rf_override_enabled": False,
+            }
+        }
+    )
+    disabled_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        base_config=disabled_config,
+        price_history=price_history,
+    )
+    assert disabled_result["ok"] is False
+    assert any("CASH" in err for err in disabled_result["errors"])
+
+
 def test_streamlit_mc_validation_uses_canonical_preflight() -> None:
     from streamlit_app.monte_carlo_page import (
         validate_effective_mc_scenario as streamlit_preflight,

@@ -68,7 +68,7 @@ from trend_analysis.regime_utils import alias_regime_key, normalize_regime_key
 from trend_analysis.regimes import compute_regimes, normalise_settings
 from trend_analysis.risk import periods_per_year_from_code
 from trend_analysis.stages.portfolio import _compute_stats
-from trend_analysis.stages.selection import single_period_run
+from trend_analysis.stages.selection import _resolve_risk_free_column, single_period_run
 from trend_analysis.time_utils import resolve_period_bound
 from trend_analysis.util.frequency import detect_frequency
 from trend_analysis.util.risk_free import resolve_risk_free_settings
@@ -76,7 +76,7 @@ from trend_analysis.util.risk_free import resolve_risk_free_settings
 from .aggregator import aggregate_monte_carlo_results
 from .cache import PathContextCache
 from .export import export_aggregation_results
-from .folds import Fold, FoldGenerator
+from .folds import Fold, FoldGenerator, count_calibration_observations
 from .results import (
     MonteCarloPathError,
     MonteCarloResults,
@@ -290,7 +290,15 @@ class MonteCarloRunner:
             )
 
         results_frame = build_results_frame(evaluations)
-        summary_frame = build_summary_frame(results_frame)
+        fold_calibration_observations: dict[int, int] | None = None
+        if folds:
+            fold_calibration_observations = {
+                int(fold.fold_id): int(fold.calibration_observations or 0) for fold in folds
+            }
+        summary_frame = build_summary_frame(
+            results_frame,
+            fold_calibration_observations=fold_calibration_observations,
+        )
         diagnostics_frame = build_diagnostics_frame(evaluations)
         nav_paths_by_fold: dict[int, pd.DataFrame] | None = None
         nav_paths: pd.DataFrame | None = None
@@ -381,6 +389,172 @@ class MonteCarloRunner:
         """Return the resolved strategy variants for the scenario."""
 
         return self._resolve_strategies(history=history)
+
+    def validate_risk_free_preflight(
+        self,
+        price_history: pd.DataFrame | None = None,
+    ) -> list[str]:
+        """Validate effective risk-free settings against ``price_history``.
+
+        Delegates directly to ``stages.selection._resolve_risk_free_column`` using
+        the runner's merged ``base_config`` (after scenario overrides) and
+        ``CASH`` injection rules so runtime missing-RF errors surface during
+        preflight.
+        """
+        history = price_history if isinstance(price_history, pd.DataFrame) else self._price_history
+        if not isinstance(history, pd.DataFrame):
+            return []
+
+        available_cols = [str(col) for col in history.columns]
+        probe_df = history.copy()
+        if self._will_inject_cash(probe_df):
+            probe_df["CASH"] = 0.0
+
+        errors = self._validate_risk_free_config(
+            self._base_config,
+            probe_df,
+            available_cols=available_cols,
+            prefix="data.risk_free_column",
+        )
+        base_sig = self._risk_free_config_signature(self._base_config)
+        try:
+            resolved_strategies = self._resolve_strategies(history=history)
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            errors.append(f"strategy_set: {exc}")
+            return errors
+        for strategy in resolved_strategies:
+            if not strategy.curated:
+                continue
+            try:
+                applied = strategy.apply_to(self._base_config)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(applied, Mapping):
+                continue
+            if self._risk_free_config_signature(applied) != base_sig:
+                errors.extend(
+                    self._validate_risk_free_config(
+                        applied,
+                        probe_df,
+                        available_cols=available_cols,
+                        prefix=f"strategy_set.curated[{strategy.name}].data.risk_free_column",
+                    )
+                )
+        return errors
+
+    def _will_inject_cash(self, frame: pd.DataFrame) -> bool:
+        """Return True when ``_apply_cash_handling`` will inject ``CASH``."""
+        if frame.empty:
+            return False
+        if any(str(col).upper() == "CASH" for col in frame.columns):
+            return False
+        metrics_settings = self._base_metrics_settings()
+        if not self._should_inject_cash(metrics_settings):
+            return False
+        raw_rate = metrics_settings.get("rf_rate_annual", 0.0)
+        try:
+            rate = float(raw_rate or 0.0)
+        except (TypeError, ValueError):
+            return False
+        if not (math.isfinite(rate) and rate > -1.0):
+            return False
+        try:
+            Config(**self._base_config)
+        except Exception:
+            return False
+        return True
+
+    @staticmethod
+    def _risk_free_indices_from_config(config: Mapping[str, Any]) -> list[str]:
+        portfolio_cfg = config.get("portfolio")
+        portfolio_map = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
+        benchmarks_cfg = config.get("benchmarks")
+        benchmarks_map = benchmarks_cfg if isinstance(benchmarks_cfg, Mapping) else {}
+        indices: list[str] = []
+        seen: set[str] = set()
+        raw_indices = portfolio_map.get("indices_list")
+        if isinstance(raw_indices, (list, tuple, set)):
+            for item in raw_indices:
+                if item is not None:
+                    text = str(item)
+                    if text not in seen:
+                        seen.add(text)
+                        indices.append(text)
+        for key, value in benchmarks_map.items():
+            for item in (key, value):
+                if item is not None:
+                    text = str(item)
+                    if text not in seen:
+                        seen.add(text)
+                        indices.append(text)
+        return indices
+
+    @classmethod
+    def _risk_free_config_signature(
+        cls, config: Mapping[str, Any]
+    ) -> tuple[str | None, bool, str, tuple[str, ...]]:
+        data_cfg = config.get("data")
+        data_map = data_cfg if isinstance(data_cfg, Mapping) else {}
+        risk_free_col, allow_fallback = resolve_risk_free_settings(data_map)
+        cleaned_rf = (risk_free_col or "").strip() or None
+        date_col = str(data_map.get("date_column") or "Date")
+        indices = tuple(cls._risk_free_indices_from_config(config))
+        return (cleaned_rf, allow_fallback, date_col, indices)
+
+    @classmethod
+    def _prepare_preflight_frame(cls, probe_df: pd.DataFrame, date_col: str) -> pd.DataFrame:
+        frame = probe_df.copy()
+        if date_col not in frame.columns:
+            if pd.api.types.is_integer_dtype(frame.index):
+                dates: Any = pd.date_range("2020-01-31", periods=len(frame), freq="ME")
+            else:
+                parsed = pd.to_datetime(frame.index, errors="coerce")
+                if parsed.isna().any():
+                    dates = pd.date_range("2020-01-31", periods=len(frame), freq="ME")
+                else:
+                    dates = parsed
+            frame = frame.reset_index(drop=True)
+            frame.insert(0, date_col, dates)
+        elif frame.index.name == date_col:
+            frame = frame.reset_index(drop=True)
+        return frame
+
+    @classmethod
+    def _validate_risk_free_config(
+        cls,
+        config: Mapping[str, Any],
+        probe_df: pd.DataFrame,
+        *,
+        available_cols: Sequence[str],
+        prefix: str,
+    ) -> list[str]:
+        data_cfg = config.get("data")
+        data_map = data_cfg if isinstance(data_cfg, Mapping) else {}
+        date_col = str(data_map.get("date_column") or "Date")
+        risk_free_col, allow_fallback = resolve_risk_free_settings(data_map)
+        indices_list = cls._risk_free_indices_from_config(config)
+        frame = cls._prepare_preflight_frame(probe_df, date_col)
+        try:
+            _resolve_risk_free_column(
+                frame,
+                date_col=date_col,
+                indices_list=indices_list,
+                risk_free_column=risk_free_col,
+                allow_risk_free_fallback=allow_fallback,
+            )
+        except ValueError as exc:
+            message = str(exc)
+            if "was not found in the dataset" in message and available_cols:
+                available = ", ".join(available_cols)
+                message = f"{message} (available columns: {available})"
+            return [f"{prefix}: {message}"]
+        cleaned_rf = (risk_free_col or "").strip()
+        if cleaned_rf and cleaned_rf in frame.columns and not frame[cleaned_rf].notna().any():
+            return [
+                f"{prefix}: Configured risk-free column '{cleaned_rf}' has no non-null "
+                "observations in the dataset"
+            ]
+        return []
 
     def _run_mode(
         self,
@@ -1185,28 +1359,38 @@ class MonteCarloRunner:
             return None
         return self._load_history_from_path(candidate)
 
+    def _history_for_universe_count(self, history: pd.DataFrame) -> pd.DataFrame:
+        data_cfg = self._base_config.get("data")
+        data_settings = data_cfg if isinstance(data_cfg, Mapping) else {}
+        date_col = str(data_settings.get("date_column") or "Date").strip()
+
+        work = history.copy()
+        if date_col in work.columns and work.columns.tolist().count(date_col) == 1:
+            if isinstance(work.index, pd.DatetimeIndex) and work.index.name == date_col:
+                work = work.reset_index(drop=True)
+        elif date_col not in work.columns:
+            if isinstance(work.index, pd.DatetimeIndex) or work.index.name:
+                work = work.reset_index(names=date_col)
+            elif not work.empty:
+                work = work.reset_index()
+        return work
+
     def _investable_column_count(self, history: pd.DataFrame | None) -> int | None:
         """Compute investable fund column count from effective history.
 
-        Excludes the configured date column, benchmark/index columns, and the
-        risk-free column (explicitly configured or fallback-selected).
+        Uses the same risk-free resolution and index exclusions as selection
+        so sampled top-N validation matches the runtime fund universe.
         """
         if history is None:
             return None
-        columns = [str(col) for col in history.columns]
-        if not columns:
+        if history.empty and not list(history.columns):
             return 0
 
-        col_lut = {col.strip().lower(): col for col in columns}
-        excluded: set[str] = set()
+        work = self._history_for_universe_count(history)
 
         data_cfg = self._base_config.get("data")
         data_settings = data_cfg if isinstance(data_cfg, Mapping) else {}
         date_col = str(data_settings.get("date_column") or "Date").strip()
-        if date_col:
-            matched_date = col_lut.get(date_col.lower())
-            if matched_date is not None:
-                excluded.add(matched_date)
 
         portfolio_cfg = self._base_config.get("portfolio")
         portfolio_settings = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
@@ -1219,46 +1403,46 @@ class MonteCarloRunner:
             else None
         )
         benchmarks = self._base_config.get("benchmarks")
-        for bench_col in _resolve_indices_list(history, indices_list, benchmarks):
-            excluded.add(bench_col)
+        resolved_indices = _resolve_indices_list(work, indices_list, benchmarks)
 
         risk_free_column, allow_fallback = resolve_risk_free_settings(data_settings)
         if risk_free_column:
-            matched_rf = col_lut.get(str(risk_free_column).strip().lower())
-            if matched_rf is not None:
-                excluded.add(matched_rf)
-        elif allow_fallback and not self._should_inject_cash(self._base_metrics_settings()):
-            try:
-                returns_probe = history.drop(columns=list(excluded), errors="ignore")
-                numeric_probe = returns_probe.select_dtypes("number")
-                if not numeric_probe.empty:
-                    pct = numeric_probe.pct_change().dropna(how="all")
-                    probe_df = (pct if not pct.empty else numeric_probe).copy()
-                    if date_col:
-                        matched_date = col_lut.get(date_col.lower())
-                        if matched_date is not None and matched_date in history.columns:
-                            date_values = history.loc[probe_df.index, matched_date]
-                        else:
-                            date_values = probe_df.index
-                        probe_df = probe_df.reset_index(drop=True)
-                        probe_df.insert(0, date_col, pd.Series(date_values).reset_index(drop=True))
-                    resolution = resolve_risk_free_source(
-                        probe_df,
-                        self._base_config,
-                        indices_list=indices_list,
-                        allow_risk_free_fallback=True,
-                    )
-                    if resolution.column and resolution.column in col_lut.values():
-                        excluded.add(resolution.column)
-            except Exception as exc:
-                self._logger.warning(
-                    "Risk-free fallback probe failed while computing investable column count: %s",
-                    exc,
-                )
+            allow_fallback = False
+        elif not allow_fallback:
+            allow_fallback = False
+        elif self._should_inject_cash(self._base_metrics_settings()):
+            allow_fallback = False
 
-        numeric_cols = [str(col) for col in history.select_dtypes("number").columns]
-        candidate_columns = numeric_cols if numeric_cols or not history.empty else columns
-        return sum(1 for col in candidate_columns if col not in excluded)
+        try:
+            _rf_col, fund_cols, _source = _resolve_risk_free_column(
+                work,
+                date_col=date_col,
+                indices_list=resolved_indices or None,
+                risk_free_column=risk_free_column,
+                allow_risk_free_fallback=allow_fallback,
+            )
+            return len(fund_cols)
+        except Exception as exc:
+            self._logger.warning(
+                "Risk-free fallback probe failed while computing investable column count: %s",
+                exc,
+            )
+            columns = [str(col) for col in work.columns]
+            col_lut = {col.strip().lower(): col for col in columns}
+            excluded: set[str] = set()
+            if date_col:
+                matched_date = col_lut.get(date_col.lower())
+                if matched_date is not None:
+                    excluded.add(matched_date)
+            for bench_col in resolved_indices:
+                excluded.add(bench_col)
+            if risk_free_column:
+                matched_rf = col_lut.get(str(risk_free_column).strip().lower())
+                if matched_rf is not None:
+                    excluded.add(matched_rf)
+            numeric_cols = [str(col) for col in work.select_dtypes("number").columns]
+            candidate_columns = numeric_cols if numeric_cols or not work.empty else columns
+            return sum(1 for col in candidate_columns if col not in excluded)
 
     def _resolve_strategies(self, *, history: pd.DataFrame | None = None) -> list[StrategyVariant]:
         strategy_set = self._strategy_set()
@@ -1339,7 +1523,9 @@ class MonteCarloRunner:
 
         existing_names = [variant.name for variant in existing]
         top_n_constraint = (
-            build_top_n_constraint(investable_count) if investable_count is not None else None
+            build_top_n_constraint(investable_count, self._base_config)
+            if investable_count is not None
+            else None
         )
         try:
             return sample_strategy_variants(
@@ -1406,10 +1592,60 @@ class MonteCarloRunner:
         if not self.scenario.enable_fold_runs:
             return []
         folds_config = cast(Mapping[str, Any] | None, self.scenario.folds)
-        generator = FoldGenerator.from_config(folds_config)
+        generator = FoldGenerator.from_config(
+            folds_config,
+            bootstrap_mean_block_len=self._bootstrap_mean_block_len(),
+        )
         if generator is None:
             return []
-        return generator.generate(history.index)
+        folds = generator.generate(history.index)
+        self._warn_short_fold_calibration_windows(generator, folds, history.index)
+        return folds
+
+    def _bootstrap_mean_block_len(self) -> float | None:
+        return_model = self.scenario.return_model
+        if not isinstance(return_model, Mapping):
+            return None
+        params = return_model.get("params")
+        if not isinstance(params, Mapping):
+            return None
+        if "mean_block_len" not in params and "block_size" not in params:
+            # Default block size in _build_price_model is 6; align here for consistency
+            return 6.0
+        raw = params.get("mean_block_len", params.get("block_size"))
+        try:
+            value = float(cast(SupportsFloat | str, raw))
+        except (TypeError, ValueError):
+            return None
+        if value <= 0:
+            return None
+        return value
+
+    def _warn_short_fold_calibration_windows(
+        self,
+        generator: FoldGenerator,
+        folds: Sequence[Fold],
+        index: pd.DatetimeIndex,
+    ) -> None:
+        if not folds:
+            return
+        min_obs = generator.effective_min_calibration_observations(index)
+        for fold in folds:
+            count = fold.calibration_observations
+            if count is None:
+                count = count_calibration_observations(
+                    fold.calibration_start,
+                    fold.calibration_end,
+                    index,
+                )
+            if count < min_obs:
+                label = fold.label or str(fold.fold_id)
+                self._logger.warning(
+                    "Fold %s has %s calibration observations (minimum %s)",
+                    label,
+                    count,
+                    min_obs,
+                )
 
     def _slice_history(self, history: pd.DataFrame, fold: Fold) -> pd.DataFrame:
         sliced = history.loc[fold.calibration_start : fold.calibration_end]

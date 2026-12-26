@@ -116,6 +116,28 @@ def test_build_summary_frame_groups_by_fold_id() -> None:
     assert summary.loc[0, "metric"] == 2.0
 
 
+def test_build_summary_frame_maps_fold_calibration_observations() -> None:
+    frame = pd.DataFrame(
+        [
+            {"fold_id": 1, "fold_label": "2020-01", "path_id": 1, "strategy": "A", "metric": 1.0},
+            {"fold_id": 2, "fold_label": "2020-02", "path_id": 2, "strategy": "A", "metric": 3.0},
+        ]
+    )
+
+    summary = (
+        build_summary_frame(
+            frame,
+            fold_calibration_observations={1: 36, 2: 48},
+        )
+        .sort_values("fold_id")
+        .reset_index(drop=True)
+    )
+
+    assert "calibration_observations" in summary.columns
+    assert summary.loc[0, "calibration_observations"] == 36
+    assert summary.loc[1, "calibration_observations"] == 48
+
+
 def test_build_summary_frame_empty_includes_fold_id_if_present() -> None:
     frame = pd.DataFrame(columns=list(RESULT_BASE_COLUMNS))
 

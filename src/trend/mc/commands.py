@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import numbers
 import sys
 from datetime import datetime, timezone
@@ -484,17 +485,65 @@ def validate_effective_mc_scenario(
 ) -> MonteCarloPreflightResult:
     """Validate an effective scenario using the same preflight path as ``trend mc validate``."""
 
-    errors = validate_mc_scenario(
-        scenario,
-        base_config=base_config,
-        price_history=price_history,
-    )
+    if validate_mc_scenario is _DEFAULT_VALIDATE_MC_SCENARIO:
+        errors = validate_mc_scenario(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+            check_risk_free=True,
+        )
+    else:
+        errors = validate_mc_scenario(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
     return {"errors": errors, "warnings": [], "ok": not errors}
 
 
 def _config_for_mc_preflight(config: Mapping[str, Any]) -> dict[str, Any]:
     """Drop optional sections left as ``null`` by the UI model dump."""
     return {key: value for key, value in dict(config).items() if value is not None}
+
+
+def runner_generates_cash_column(
+    metrics_cfg: Mapping[str, Any] | None,
+    price_history: pd.DataFrame | None,
+) -> bool:
+    """Return True when ``MonteCarloRunner._apply_cash_handling`` will inject ``CASH``."""
+    if not isinstance(price_history, pd.DataFrame) or price_history.empty:
+        return False
+    if any(str(col).upper() == "CASH" for col in price_history.columns):
+        return False
+    metrics_map = metrics_cfg if isinstance(metrics_cfg, Mapping) else {}
+    if not bool(metrics_map.get("rf_override_enabled", False)):
+        return False
+    raw_rate = metrics_map.get("rf_rate_annual", 0.0)
+    try:
+        rate = float(raw_rate or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(rate) and rate > -1.0
+
+
+def validate_mc_risk_free_history(
+    scenario: MonteCarloScenario,
+    *,
+    base_config: Mapping[str, Any] | None = None,
+    price_history: pd.DataFrame | None = None,
+) -> list[str]:
+    """Validate the effective risk-free column against ``price_history`` columns."""
+    if not isinstance(price_history, pd.DataFrame):
+        return []
+    try:
+        runner = MonteCarloRunner(
+            scenario,
+            base_config=base_config,
+            price_history=price_history,
+        )
+    except Exception as exc:
+        return [f"base_config: {exc}"]
+    return runner.validate_risk_free_preflight(price_history)
 
 
 def _warn_manual_funds_missing(
@@ -545,6 +594,7 @@ def validate_mc_scenario(
     *,
     base_config: Mapping[str, Any] | None = None,
     price_history: pd.DataFrame | None = None,
+    check_risk_free: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     try:
@@ -580,10 +630,14 @@ def validate_mc_scenario(
                 result.model_copy(update={"errors": config_issues}), include_warnings=False
             )
         )
+    if check_risk_free and isinstance(price_history, pd.DataFrame):
+        errors.extend(runner.validate_risk_free_preflight(price_history))
     try:
         resolved_strategies = runner.resolve_strategies(history=price_history)
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
-        errors.append(f"strategy_set: {exc}")
+        strategy_error = f"strategy_set: {exc}"
+        if strategy_error not in errors:
+            errors.append(strategy_error)
     else:
         for strategy in resolved_strategies:
             if not strategy.curated:
@@ -593,6 +647,9 @@ def validate_mc_scenario(
             except (TypeError, ValueError) as exc:
                 errors.append(f"strategy_set.curated[{strategy.name}]: {exc}")
     return errors
+
+
+_DEFAULT_VALIDATE_MC_SCENARIO = validate_mc_scenario
 
 
 def write_mc_manifest(
