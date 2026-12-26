@@ -327,6 +327,77 @@ def test_rank_select_honors_rf_series() -> None:
     assert selected_w2_inverted == expected_w2_inverted
 
 
+def test_single_bundle_successive_risk_free_transitions() -> None:
+    """One cached bundle must track every RF transition without clearing the cache.
+
+    Sequence: configured default -> series -> inverted series -> configured default ->
+    differing scalar override. Each step is compared against an independent computation.
+    """
+    df, rf_w1, rf_w1_inv, _, _ = _bundled_fixture()
+    cfg = RiskStatsConfig(risk_free=0.0, periods_per_year=12)
+    window_one = df.iloc[:3]
+    scalar_rf = 0.03
+
+    rs.clear_window_metric_cache()
+    clear_metric_cache()
+    window_key = rs.make_window_key("2020-01", "2020-03", window_one.columns, cfg)
+    rs.rank_select_funds(
+        window_one,
+        cfg,
+        inclusion_approach="top_n",
+        n=1,
+        score_by="Sharpe",
+        window_key=window_key,
+    )
+    bundle = rs.get_window_metric_bundle(window_key)
+    assert bundle is not None
+
+    steps: list[tuple[str, float | pd.Series | None, pd.Series]] = [
+        ("configured", None, pd.Series(cfg.risk_free, index=window_one.index)),
+        ("series", rf_w1, rf_w1),
+        ("inverted_series", rf_w1_inv, rf_w1_inv),
+        ("configured_restored", None, pd.Series(cfg.risk_free, index=window_one.index)),
+        ("scalar_override", scalar_rf, pd.Series(scalar_rf, index=window_one.index)),
+    ]
+    picks: dict[str, list[str]] = {}
+    for label, rf_arg, rf_independent in steps:
+        expected_scores = rs._path_metric_series(
+            window_one, "Sharpe", cfg, risk_free_override=rf_independent
+        )
+        expected_pick = _sharpe_top_n(window_one, rf_independent, cfg)
+
+        selected = rs.rank_select_funds(
+            window_one,
+            cfg,
+            inclusion_approach="top_n",
+            n=1,
+            score_by="Sharpe",
+            bundle=bundle,
+            window_key=window_key,
+            risk_free=rf_arg,
+        )
+        assert rs.get_window_metric_bundle(window_key) is bundle, label
+        assert list(selected) == expected_pick, label
+
+        bundle_scores = bundle.ensure_metric("Sharpe", cfg, risk_free_override=rf_arg)
+        pd.testing.assert_series_equal(
+            bundle_scores, expected_scores, check_names=False, obj=f"Sharpe[{label}]"
+        )
+        picks[label] = list(selected)
+
+    # The sequence must actually exercise distinct answers, or staleness would be invisible.
+    assert picks["series"] != picks["inverted_series"]
+    assert picks["configured_restored"] == picks["configured"]
+    configured_scores = rs._path_metric_series(window_one, "Sharpe", cfg)
+    scalar_scores = rs._path_metric_series(
+        window_one,
+        "Sharpe",
+        cfg,
+        risk_free_override=pd.Series(scalar_rf, index=window_one.index),
+    )
+    assert not configured_scores.equals(scalar_scores)
+
+
 def _pipeline_rank_pick_for_window(
     rf_in_sample: pd.Series,
     *,
