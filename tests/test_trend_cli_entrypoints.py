@@ -212,6 +212,55 @@ def test_ensure_dataframe_keeps_loader_message_for_unclassified_quarterly_csv(
     assert "First gap at period" not in message
 
 
+def test_infer_cadence_freq_hint_classifies_monthly_csv_without_keyword(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "monthly_regular.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-02-29", "2024-03-31"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+    exc = trend_cli.MarketDataValidationError(
+        "Unable to infer a stable cadence from price data",
+        issues=["Mixed timestamp spacing"],
+    )
+
+    assert trend_cli._infer_cadence_freq_hint(exc, None, csv_path) == "ME"
+
+
+def test_infer_cadence_freq_hint_returns_none_for_quarterly_csv(tmp_path: Path) -> None:
+    csv_path = tmp_path / "quarterly.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-04-30", "2024-07-31"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+    exc = trend_cli.MarketDataValidationError(
+        "Unable to infer a stable cadence from price data",
+        issues=["Irregular spacing"],
+    )
+
+    assert trend_cli._infer_cadence_freq_hint(exc, None, csv_path) is None
+
+
+def test_infer_cadence_freq_hint_prefers_config_over_csv_classification(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "daily.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+    exc = trend_cli.MarketDataValidationError("Unable to infer a stable cadence", issues=[])
+
+    assert trend_cli._infer_cadence_freq_hint(exc, "ME", csv_path) == "ME"
+
+
 def test_ensure_dataframe_forwards_configured_ingestion_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
