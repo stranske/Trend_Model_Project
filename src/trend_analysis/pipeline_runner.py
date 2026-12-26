@@ -151,6 +151,8 @@ def _run_analysis_with_diagnostics(
         weight_engine_params=weight_engine_params,
         risk_free_override=risk_free_override,
     )
+    if isinstance(computation_stage, PipelineResult):
+        return computation_stage
 
     return portfolio_stage._assemble_analysis_output(
         preprocess_stage,
