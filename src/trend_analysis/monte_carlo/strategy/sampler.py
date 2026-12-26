@@ -257,16 +257,25 @@ def build_top_n_constraint(
     resolved_universe_size = int(universe_size)
 
     def _top_n_constraint(overrides: Mapping[str, Any]) -> ConstraintResult:
+        rank: Mapping[str, Any] | None
         if base_config is not None:
             effective = _effective_portfolio_for_draw(overrides, base_config)
             if not _portfolio_uses_top_n_rank(effective):
                 return True
+            effective_rank = effective.get("rank")
+            if not isinstance(effective_rank, Mapping) or "n" not in effective_rank:
+                return True
+            rank = effective_rank
+        else:
+            portfolio = overrides.get("portfolio")
+            if not isinstance(portfolio, Mapping):
+                return True
+            override_rank = portfolio.get("rank")
+            if not isinstance(override_rank, Mapping) or "n" not in override_rank:
+                return True
+            rank = override_rank
 
-        portfolio = overrides.get("portfolio")
-        if not isinstance(portfolio, Mapping):
-            return True
-        rank = portfolio.get("rank")
-        if not isinstance(rank, Mapping) or "n" not in rank:
+        if rank is None:
             return True
         requested = rank.get("n")
         if requested is None:

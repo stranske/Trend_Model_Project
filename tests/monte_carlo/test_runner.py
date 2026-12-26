@@ -1604,6 +1604,51 @@ def test_runner_sampled_mode_override_validates_effective_inclusion_approach() -
     assert "universe" in message.lower()
 
 
+def test_runner_sampled_inclusion_only_override_rejects_inherited_oversized_n() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_inclusion_only_inherited_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["top_n"],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "n": 999, "threshold": 0.5},
+            },
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+    with pytest.raises(ValueError) as exc_info:
+        runner.resolve_strategies()
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+
+
 def test_runner_investable_count_matches_selection_universe_with_low_coverage_fallback() -> None:
     from trend_analysis.stages.selection import _resolve_risk_free_column
 
