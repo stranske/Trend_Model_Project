@@ -60,7 +60,7 @@ A coverage task is NOT complete just because you added tests. It is complete ONL
 ---
 ## PR Tasks and Acceptance Criteria
 
-**Progress:** 14/14 tasks complete
+**Progress:** 14/14 tasks complete, 0 remaining
 
 ### Scope
 The merged fix passes its named test, but `_first_cadence_gap` counts offset steps from the prior observation. For monthly data that is not on calendar month-end dates, it either returns the generic message or names a month that has data, for example '2024-03' when April is missing. The CLI fallback also defaults to a daily cadence when the loader message has no keyword. Both defects remove the value of the original issue on realistic fund data. The fix is small and independent of the original change, and the earlier repair PR #6400 did not land.
@@ -104,9 +104,12 @@ The PR is complete when ALL of these are satisfied:
 ### Recently Attempted Tasks
 Avoid repeating these unless a task needs explicit follow-up:
 
-- In tests/test_trend_cli_entrypoints.py add a test where `trend_cli.load_csv` is monkeypatched to raise `MarketDataValidationError('Unable to infer a stable cadence from price data', issues=[...])` with no frequency keyword, on a monthly CSV with a missing month. Assert the TrendCLIError names the missing month and does not contain a daily-style date such as '2024-02-01'. Add a second test for a quarterly CSV that keeps the loader's original message.
 - `python -m pytest tests/test_data_contracts.py tests/test_trend_cli_entrypoints.py -q -k 'gap or cadence or frequency'` passes, including the new off-anchor, business-month-end and unlabelled-CLI tests.
 - `python -m pytest tests/test_data_contracts.py::test_mixed_frequency_error_names_gap_month -q` still passes unchanged.
+- Deliberate break: temporarily make `_first_cadence_gap` return the old date_range-based result for monthly rules. Confirm the business-month-end test (expected 'First gap at period 2024-04') fails, then revert and confirm it passes.
+
+### Suggested Next Task
+- All PR tasks complete; ready for review/merge.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_

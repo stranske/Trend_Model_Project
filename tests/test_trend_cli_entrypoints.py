@@ -230,6 +230,7 @@ def test_ensure_dataframe_infers_monthly_gap_without_frequency_label(
 
     message = str(exc.value)
     assert "2024-01-02" not in message
+    assert "2024-02-01" not in message
     assert "2024-02-29" in message
     assert "2024-04-29" in message
 
