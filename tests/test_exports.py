@@ -157,12 +157,13 @@ def test_metrics_export_handles_label_column_collisions(tmp_path):
 
 def test_non_metrics_frames_do_not_gain_row_label_column(tmp_path):
     returns = pd.DataFrame({"r": [0.1, 0.2]}, index=pd.Index(["d1", "d2"], name="date"))
-    export_data({"returns": returns}, str(tmp_path / "ret"), formats=["csv", "json", "txt"])
+    export_data({"returns": returns}, str(tmp_path / "ret"), formats=["csv", "json", "txt", "xlsx"])
 
     assert list(pd.read_csv(tmp_path / "ret_returns.csv").columns) == ["r"]
     records = json.loads((tmp_path / "ret_returns.json").read_text(encoding="utf-8"))
     assert list(records[0]) == ["r"]
     assert "date" not in (tmp_path / "ret_returns.txt").read_text(encoding="utf-8")
+    assert list(pd.read_excel(tmp_path / "ret.xlsx", sheet_name="returns").columns) == ["r"]
 
 
 def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
