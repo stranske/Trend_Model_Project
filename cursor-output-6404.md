@@ -2,7 +2,7 @@
 
 ## Task reconciliation
 
-Verified implementation on `cursor/issue-6403`: calendar-month `_first_cadence_gap`, CLI `_infer_cadence_freq_hint` via `classify_frequency`, regression tests, and off-anchor no-false-gap coverage. Marked duplicate **Additional PR tasks** complete (14/14).
+Verified on `cursor/issue-6403`: calendar-month `_first_cadence_gap`, CLI `_infer_cadence_freq_hint` via `classify_frequency`, regression tests, and off-anchor no-false-gap coverage. Marked duplicate **Additional PR tasks** complete (14/14).
 
 ## Tests run (2026-12-26)
 

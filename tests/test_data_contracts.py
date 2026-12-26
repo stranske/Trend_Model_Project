@@ -103,6 +103,11 @@ def test_mixed_frequency_error_names_gap_business_month_end() -> None:
             for value in ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]
         ]
     )
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
+    assert gap is not None
+    first_missing, _, _ = gap
+    assert first_missing.strftime("%Y-%m") == "2024-04"
 
     with pytest.raises(ValueError, match=r"First gap at period 2024-04") as exc:
         validate_prices(_price_frame(idx), freq="ME")
