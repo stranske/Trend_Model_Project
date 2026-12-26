@@ -153,6 +153,65 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
     assert "2024-03-31" in message
 
 
+def test_ensure_dataframe_infers_monthly_gap_without_freq_keyword(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "unlabelled_monthly_gap.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-03-31", "2024-04-30"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+
+    def raise_cadence_error(_path: str, **_kwargs: object) -> pd.DataFrame:
+        raise trend_cli.MarketDataValidationError(
+            "Unable to infer a stable cadence from price data",
+            issues=["Mixed timestamp spacing between observations"],
+        )
+
+    monkeypatch.setattr(trend_cli, "load_csv", raise_cadence_error)
+
+    with pytest.raises(trend_cli.TrendCLIError, match=r"First gap at period 2024-02") as exc:
+        trend_cli._ensure_dataframe(csv_path)
+
+    message = str(exc.value)
+    assert "2024-02-01" not in message
+
+
+def test_ensure_dataframe_keeps_loader_message_for_unclassified_quarterly_csv(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "quarterly_gap.csv"
+    pd.DataFrame(
+        {
+            "Date": ["2024-01-31", "2024-04-30", "2024-10-31"],
+            "Fund": [100.0, 101.0, 102.0],
+        }
+    ).to_csv(csv_path, index=False)
+
+    loader_message = "Unable to infer a stable cadence from price data"
+    loader_issue = "Irregular quarterly spacing"
+
+    def raise_cadence_error(_path: str, **_kwargs: object) -> pd.DataFrame:
+        raise trend_cli.MarketDataValidationError(
+            loader_message,
+            issues=[loader_issue],
+        )
+
+    monkeypatch.setattr(trend_cli, "load_csv", raise_cadence_error)
+
+    with pytest.raises(trend_cli.TrendCLIError) as exc:
+        trend_cli._ensure_dataframe(csv_path)
+
+    message = str(exc.value)
+    assert loader_message in message
+    assert loader_issue in message
+    assert "First gap at period" not in message
+
+
 def test_ensure_dataframe_forwards_configured_ingestion_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
