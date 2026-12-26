@@ -539,6 +539,12 @@ class MonteCarloRunner:
                 available = ", ".join(available_cols)
                 message = f"{message} (available columns: {available})"
             return [f"{prefix}: {message}"]
+        cleaned_rf = (risk_free_col or "").strip()
+        if cleaned_rf and cleaned_rf in frame.columns and not frame[cleaned_rf].notna().any():
+            return [
+                f"{prefix}: Configured risk-free column '{cleaned_rf}' has no non-null "
+                "observations in the dataset"
+            ]
         return []
 
     def _run_mode(

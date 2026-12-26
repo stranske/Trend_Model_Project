@@ -533,6 +533,15 @@ def test_runner_validate_risk_free_preflight_surfaces_selection_errors(
         "Configured risk-free column 'TBILL' must be numeric" in err for err in non_numeric_errors
     )
 
+    # All-NaN configured risk-free column has no usable observations.
+    all_nan_history = risk_free_price_history.copy()
+    all_nan_history["TBILL"] = np.nan
+    all_nan_errors = tbill_runner.validate_risk_free_preflight(all_nan_history)
+    assert any(
+        "Configured risk-free column 'TBILL' has no non-null observations" in err
+        for err in all_nan_errors
+    )
+
     # Configured risk-free column that collides with benchmarks/indices is rejected.
     bench_cfg = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
     bench_cfg["data"]["risk_free_column"] = "TBILL"
