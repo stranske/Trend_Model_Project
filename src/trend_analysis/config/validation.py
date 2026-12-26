@@ -835,6 +835,32 @@ def _check_portfolio_group_constraints(
     raw_group_caps = constraints.get("group_caps")
     raw_groups = constraints.get("groups")
 
+    # Reject non-mapping containers for group_caps
+    if raw_group_caps is not None and not isinstance(raw_group_caps, Mapping):
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.group_caps",
+                message=f"Expected a mapping for group_caps, got {type(raw_group_caps).__name__}.",
+                expected="mapping (dict) of group names to cap values",
+                actual=raw_group_caps,
+                suggestion="Use a YAML mapping (key: value) for portfolio.constraints.group_caps.",
+            ),
+        )
+
+    # Reject non-mapping containers for groups
+    if raw_groups is not None and not isinstance(raw_groups, Mapping):
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.groups",
+                message=f"Expected a mapping for groups, got {type(raw_groups).__name__}.",
+                expected="mapping (dict) of asset identifiers to group names",
+                actual=raw_groups,
+                suggestion="Use a YAML mapping (key: value) for portfolio.constraints.groups.",
+            ),
+        )
+
     group_caps = raw_group_caps if isinstance(raw_group_caps, Mapping) else {}
     groups = raw_groups if isinstance(raw_groups, Mapping) else None
 
@@ -845,28 +871,39 @@ def _check_portfolio_group_constraints(
         return
 
     if has_group_caps and not has_groups:
-        if raw_groups is None or isinstance(raw_groups, Mapping):
-            _append_issue(
-                errors,
-                ConfigIssue(
-                    path="portfolio.constraints.groups",
-                    message="Group mapping is required when group_caps is set.",
-                    expected="non-empty mapping of asset identifiers to group names",
-                    actual="missing" if raw_groups is None else {},
-                    suggestion=(
-                        "Add portfolio.constraints.groups mapping every asset in the "
-                        "universe to a group."
-                    ),
+        _append_issue(
+            errors,
+            ConfigIssue(
+                path="portfolio.constraints.groups",
+                message="Group mapping is required when group_caps is set.",
+                expected="non-empty mapping of asset identifiers to group names",
+                actual="missing" if raw_groups is None else raw_groups,
+                suggestion=(
+                    "Add portfolio.constraints.groups mapping every asset in the "
+                    "universe to a group."
                 ),
-            )
+            ),
+        )
         return
 
     assert groups is not None
 
     mapped_groups: set[str] = set()
+    valid_mapped_assets: set[str] = set()
     for raw_asset, group in groups.items():
         asset_name = str(raw_asset)
-        if isinstance(group, str):
+        if not isinstance(group, str):
+            _append_issue(
+                errors,
+                ConfigIssue(
+                    path=f"portfolio.constraints.groups.{asset_name}",
+                    message=f"Expected a non-empty string for group name, got {type(group).__name__}.",
+                    expected="non-empty string",
+                    actual=group,
+                    suggestion=f"Assign a string group name to '{asset_name}'.",
+                ),
+            )
+        else:
             cleaned = group.strip()
             if not cleaned:
                 _append_issue(
@@ -882,6 +919,7 @@ def _check_portfolio_group_constraints(
             else:
                 # Keep the exact name: the optimizer matches group names unstripped.
                 mapped_groups.add(group)
+                valid_mapped_assets.add(asset_name)
 
     if has_group_caps:
         for raw_group_name in group_caps:
@@ -944,7 +982,7 @@ def _check_portfolio_group_constraints(
             )
 
     if has_group_caps:
-        mapped_assets = {str(asset) for asset in groups}
+        mapped_assets = valid_mapped_assets
         selection_mode = portfolio.get("selection_mode")
         manual_list = portfolio.get("manual_list")
         if (
@@ -965,9 +1003,6 @@ def _check_portfolio_group_constraints(
                 rf_candidates = {col for col in required_assets if col.upper() in _RF_LIKE_COLUMNS}
                 if rf_candidates:
                     required_assets -= rf_candidates
-                elif len(required_assets - mapped_assets) <= 1:
-                    # One unmapped column may be chosen as the heuristic risk-free series.
-                    required_assets = set()
 
         missing_assets = sorted(required_assets - mapped_assets)
         if missing_assets:

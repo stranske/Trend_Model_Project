@@ -1129,7 +1129,7 @@ def _validate_group_constraints_on_load(data: Mapping[str, Any], *, base_path: P
     constraints = portfolio.get("constraints")
     if not isinstance(constraints, Mapping):
         return
-    if not constraints.get("group_caps") and not constraints.get("groups"):
+    if constraints.get("group_caps") is None and constraints.get("groups") is None:
         return
     try:
         from trend_analysis.config.validation import collect_group_constraint_errors

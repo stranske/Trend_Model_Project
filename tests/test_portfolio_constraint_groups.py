@@ -587,3 +587,227 @@ def test_group_names_compared_exactly_but_blank_check_uses_stripped_text(
     bad_path.write_text(yaml.safe_dump(mismatched, sort_keys=False), encoding="utf-8")
     with pytest.raises(ValueError, match="portfolio.constraints.group_caps.Trend"):
         load(bad_path)
+
+
+def test_validation_rejects_non_mapping_group_caps(tmp_path: Path) -> None:
+    """Non-mapping group_caps (e.g., a list) must fail at load and validation time."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    # Test with list of dicts (common mistake)
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": [{"Trend": 0.6}],
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert len(issues) >= 1
+    assert any(issue.path == "portfolio.constraints.group_caps" for issue in issues)
+    assert any("mapping" in issue.message.lower() for issue in issues)
+
+    cfg_path = tmp_path / "list_group_caps.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.group_caps"):
+        load(cfg_path)
+
+    # Test validate_config
+    res = validate_config(payload, base_path=tmp_path)
+    assert not res.valid
+    assert any(issue.path == "portfolio.constraints.group_caps" for issue in res.errors)
+
+
+def test_validation_rejects_non_mapping_groups(tmp_path: Path) -> None:
+    """Non-mapping groups (e.g., a list) must fail at load and validation time."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    # Test with list (common mistake)
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "groups": ["FundA"],
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert len(issues) >= 1
+    assert any(issue.path == "portfolio.constraints.groups" for issue in issues)
+    assert any("mapping" in issue.message.lower() for issue in issues)
+
+    cfg_path = tmp_path / "list_groups.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.groups"):
+        load(cfg_path)
+
+    # Test validate_config
+    res = validate_config(payload, base_path=tmp_path)
+    assert not res.valid
+    assert any(issue.path == "portfolio.constraints.groups" for issue in res.errors)
+
+
+def test_validation_rejects_non_string_groups_values(tmp_path: Path) -> None:
+    """Non-string group values (e.g., integers) must fail at load and validation time."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    # Test with integer value
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": 123, "FundB": "Trend"},
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert len(issues) >= 1
+    assert any(issue.path == "portfolio.constraints.groups.FundA" for issue in issues)
+    assert any("string" in issue.message.lower() for issue in issues)
+
+    cfg_path = tmp_path / "int_groups.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.groups.FundA"):
+        load(cfg_path)
+
+    # Test validate_config
+    res = validate_config(payload, base_path=tmp_path)
+    assert not res.valid
+    assert any(issue.path == "portfolio.constraints.groups.FundA" for issue in res.errors)
+
+
+def test_validation_rejects_blank_string_groups_values(tmp_path: Path) -> None:
+    """Blank string group values must fail at load and validation time."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    payload = _documented_config_payload(
+        csv_path,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "   ", "FundB": "Trend"},
+        },
+    )
+    issues = collect_group_constraint_errors(payload, base_path=tmp_path)
+    assert len(issues) >= 1
+    assert any(issue.path == "portfolio.constraints.groups.FundA" for issue in issues)
+
+    cfg_path = tmp_path / "blank_groups.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.groups.FundA"):
+        load(cfg_path)
+
+
+def test_validation_rf_fallback_requires_all_non_rf_mapped(tmp_path: Path) -> None:
+    """When allow_risk_free_fallback=True without risk_free_column, all non-RF-like assets must be mapped."""
+    csv_path = tmp_path / "returns.csv"
+    _write_returns_csv(csv_path, ["FundA", "FundB"])
+
+    # Only FundA is mapped, FundB is not - this should fail
+    # because there's no RF column and no RF-like column names
+    payload = _documented_config_payload(
+        csv_path,
+        risk_free_column=None,
+        allow_risk_free_fallback=True,
+        constraints={
+            "long_only": True,
+            "max_weight": 0.60,
+            "group_caps": {"Trend": 0.60},
+            "groups": {"FundA": "Trend"},  # FundB is missing
+        },
+    )
+    res = validate_config(payload, base_path=tmp_path)
+    assert not res.valid
+    assert any(
+        issue.path == "portfolio.constraints.groups" and "FundB" in issue.message
+        for issue in res.errors
+    )
+
+    cfg_path = tmp_path / "rf_fallback_unmapped.yml"
+    cfg_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="portfolio.constraints.groups"):
+        load(cfg_path)
+
+
+def test_pipeline_fails_closed_non_mapping_group_caps(tmp_path: Path) -> None:
+    """Pipeline must fail closed when group_caps is not a mapping."""
+    csv_path = tmp_path / "returns.csv"
+    returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+
+    # Non-mapping group_caps (list of dicts)
+    res = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={"group_caps": [{"Trend": 0.6}]},
+        target_vol=None,
+        monthly_cost=0.0,
+        risk_free_column="RF",
+        allow_risk_free_fallback=False,
+        custom_weights=None,
+    )
+    assert res.value is None
+    assert res.diagnostic is not None
+    assert res.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+
+
+def test_pipeline_fails_closed_non_mapping_groups(tmp_path: Path) -> None:
+    """Pipeline must fail closed when groups is not a mapping."""
+    csv_path = tmp_path / "returns.csv"
+    returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+
+    # Non-mapping groups (list)
+    res = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={
+            "group_caps": {"Trend": 0.6},
+            "groups": ["FundA", "FundB", "FundC", "FundD"],
+        },
+        target_vol=None,
+        monthly_cost=0.0,
+        risk_free_column="RF",
+        allow_risk_free_fallback=False,
+        custom_weights=None,
+    )
+    assert res.value is None
+    assert res.diagnostic is not None
+    assert res.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value
+
+
+def test_pipeline_fails_closed_non_string_groups_values(tmp_path: Path) -> None:
+    """Pipeline must fail closed when groups contains non-string values."""
+    csv_path = tmp_path / "returns.csv"
+    returns_df = _write_returns_csv(csv_path, ["FundA", "FundB", "FundC", "FundD"])
+
+    # groups with non-string value
+    res = pipeline_mod.run_analysis(
+        returns_df,
+        "2020-01",
+        "2020-06",
+        "2020-07",
+        "2020-12",
+        constraints={
+            "group_caps": {"Trend": 0.6},
+            "groups": {"FundA": 123, "FundB": "Trend", "FundC": "Trend", "FundD": "Trend"},
+        },
+        target_vol=None,
+        monthly_cost=0.0,
+        risk_free_column="RF",
+        allow_risk_free_fallback=False,
+        custom_weights=None,
+    )
+    assert res.value is None
+    assert res.diagnostic is not None
+    assert res.diagnostic.reason_code == PipelineReasonCode.GROUP_CAPS_FAILED.value

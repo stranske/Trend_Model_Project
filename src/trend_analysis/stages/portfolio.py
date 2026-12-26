@@ -518,6 +518,18 @@ def _compute_weights_and_stats(
         max_active_val = None
     raw_group_caps = constraints_cfg.get("group_caps")
     group_caps_map: dict[str, float] | None = None
+    if raw_group_caps is not None and not isinstance(raw_group_caps, Mapping):
+        logger.error(
+            "Group cap constraints must be a mapping, got %s", type(raw_group_caps).__name__
+        )
+        return pipeline_failure(
+            PipelineReasonCode.GROUP_CAPS_FAILED,
+            message=f"Group cap constraints must be a mapping, got {type(raw_group_caps).__name__}.",
+            context={
+                "group_caps": raw_group_caps,
+                "selected_funds": list(fund_cols),
+            },
+        )
     if isinstance(raw_group_caps, Mapping):
         try:
             group_caps_map = {str(k): float(v) for k, v in raw_group_caps.items()}
@@ -538,6 +550,40 @@ def _compute_weights_and_stats(
         {str(k): str(v) for k, v in raw_groups.items()} if isinstance(raw_groups, Mapping) else None
     )
     if group_caps_map:
+        # Reject non-mapping groups container when group_caps are present
+        if raw_groups is not None and not isinstance(raw_groups, Mapping):
+            logger.error(
+                "Group mapping must be a mapping when group_caps is set, got %s",
+                type(raw_groups).__name__,
+            )
+            return pipeline_failure(
+                PipelineReasonCode.GROUP_CAPS_FAILED,
+                message=f"Group mapping must be a mapping, got {type(raw_groups).__name__}.",
+                context={
+                    "group_caps": dict(group_caps_map),
+                    "groups": raw_groups,
+                    "selected_funds": list(fund_cols),
+                },
+            )
+        # Reject non-string or blank values in groups mapping when group_caps are present
+        if groups_map and isinstance(raw_groups, Mapping):
+            for asset_name, group_val in raw_groups.items():
+                if not isinstance(group_val, str) or not str(group_val).strip():
+                    logger.error(
+                        "Group mapping contains non-string or blank value for asset '%s'",
+                        asset_name,
+                    )
+                    return pipeline_failure(
+                        PipelineReasonCode.GROUP_CAPS_FAILED,
+                        message=f"Group mapping for '{asset_name}' must be a non-empty string.",
+                        context={
+                            "group_caps": dict(group_caps_map),
+                            "groups": dict(raw_groups) if raw_groups else None,
+                            "invalid_asset": asset_name,
+                            "invalid_value": group_val,
+                            "selected_funds": list(fund_cols),
+                        },
+                    )
         if not groups_map:
             logger.error("Group cap constraints require portfolio.constraints.groups")
             return pipeline_failure(
