@@ -11,6 +11,7 @@ from trend_analysis.export import (
     export_data,
     export_execution_metrics,
     export_to_excel,
+    export_to_json,
     manager_contrib_table,
     metrics_frame_for_export,
     register_formatter_excel,
@@ -162,6 +163,14 @@ def test_non_metrics_frames_do_not_gain_row_label_column(tmp_path):
     records = json.loads((tmp_path / "ret_returns.json").read_text(encoding="utf-8"))
     assert list(records[0]) == ["r"]
     assert "date" not in (tmp_path / "ret_returns.txt").read_text(encoding="utf-8")
+
+
+def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
+    """Non-metrics keys must not run row-label insertion (index name == column name)."""
+    frame = pd.DataFrame({"r": [1.0]}, index=pd.Index(["d"], name="r"))
+    export_to_json({"returns": frame}, str(tmp_path / "x_exp"))
+    records = json.loads((tmp_path / "x_exp_returns.json").read_text(encoding="utf-8"))
+    assert records == [{"r": 1.0}]
 
 
 def test_export_data(tmp_path):
