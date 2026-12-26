@@ -11,6 +11,7 @@ from trend_analysis.export import (
     export_data,
     export_execution_metrics,
     export_to_excel,
+    export_to_csv,
     export_to_json,
     manager_contrib_table,
     metrics_frame_for_export,
@@ -172,6 +173,10 @@ def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
     export_to_json({"returns": frame}, str(tmp_path / "x_exp"))
     records = json.loads((tmp_path / "x_exp_returns.json").read_text(encoding="utf-8"))
     assert records == [{"r": 1.0}]
+    export_to_csv({"returns": frame}, str(tmp_path / "x_csv"))
+    csv_df = pd.read_csv(tmp_path / "x_csv_returns.csv")
+    assert list(csv_df.columns) == ["r"]
+    assert csv_df["r"].iloc[0] == pytest.approx(1.0)
 
 
 def test_export_data(tmp_path):
