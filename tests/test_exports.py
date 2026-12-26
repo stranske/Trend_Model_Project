@@ -167,6 +167,28 @@ def test_non_metrics_frames_do_not_gain_row_label_column(tmp_path):
     assert list(pd.read_excel(tmp_path / "ret.xlsx", sheet_name="returns").columns) == ["r"]
 
 
+def test_row_label_insertion_limited_to_metrics_keys(tmp_path):
+    """Row-label columns are added only for ``metrics`` and ``metrics_*`` export keys."""
+    fund_metrics = pd.DataFrame({"cagr": [0.1]}, index=pd.Index(["FundA"], name="fund"))
+    returns = pd.DataFrame({"r": [0.2]}, index=pd.Index(["d1"], name="date"))
+    export_data(
+        {"metrics": fund_metrics, "metrics_phase": fund_metrics.copy(), "returns": returns},
+        str(tmp_path / "scoped"),
+        formats=["csv", "json"],
+    )
+
+    for key in ("metrics", "metrics_phase"):
+        csv_df = pd.read_csv(tmp_path / f"scoped_{key}.csv")
+        assert list(csv_df.columns) == ["fund", "cagr"]
+        records = json.loads((tmp_path / f"scoped_{key}.json").read_text(encoding="utf-8"))
+        assert list(records[0]) == ["fund", "cagr"]
+
+    returns_csv = pd.read_csv(tmp_path / "scoped_returns.csv")
+    assert list(returns_csv.columns) == ["r"]
+    returns_json = json.loads((tmp_path / "scoped_returns.json").read_text(encoding="utf-8"))
+    assert list(returns_json[0]) == ["r"]
+
+
 def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
     """Non-metrics keys must not run row-label insertion (index name == column name)."""
     frame = pd.DataFrame({"r": [1.0]}, index=pd.Index(["d"], name="r"))
