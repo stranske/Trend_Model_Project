@@ -6,6 +6,7 @@ import logging
 import math
 import numbers
 import random
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -202,8 +203,51 @@ def _next_name(prefix: str, index: int, existing: set[str]) -> tuple[str, int]:
         index += 1
 
 
-def build_top_n_constraint(universe_size: int) -> ConstraintFn:
-    """Return a constraint rejecting ``portfolio.rank.n`` draws above ``universe_size``."""
+def _portfolio_uses_top_n_rank(portfolio: Mapping[str, Any]) -> bool:
+    if str(portfolio.get("selection_mode", "")).strip().lower() != "rank":
+        return False
+    rank = portfolio.get("rank")
+    if not isinstance(rank, Mapping):
+        return False
+    approach = str(rank.get("inclusion_approach", "top_n")).strip().lower()
+    return approach in {"top_n", "topn"}
+
+
+def _deep_merge_portfolio_section(
+    base: Mapping[str, Any],
+    overrides: Mapping[str, Any],
+) -> dict[str, Any]:
+    merged: dict[str, Any] = deepcopy(dict(base))
+    for key, value in overrides.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge_portfolio_section(merged[key], value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def _effective_portfolio_for_draw(
+    overrides: Mapping[str, Any],
+    base_config: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    base_portfolio = base_config.get("portfolio")
+    if not isinstance(base_portfolio, Mapping):
+        base_portfolio = {}
+    override_portfolio = overrides.get("portfolio")
+    if not isinstance(override_portfolio, Mapping):
+        return base_portfolio
+    return _deep_merge_portfolio_section(base_portfolio, override_portfolio)
+
+
+def build_top_n_constraint(
+    universe_size: int,
+    base_config: Mapping[str, Any] | None = None,
+) -> ConstraintFn:
+    """Return a constraint rejecting ``portfolio.rank.n`` draws above ``universe_size``.
+
+    When ``base_config`` is provided, the constraint applies only when the merged
+    portfolio uses rank selection with a top-N inclusion approach.
+    """
     if (
         isinstance(universe_size, bool)
         or not isinstance(universe_size, numbers.Integral)
@@ -213,6 +257,11 @@ def build_top_n_constraint(universe_size: int) -> ConstraintFn:
     resolved_universe_size = int(universe_size)
 
     def _top_n_constraint(overrides: Mapping[str, Any]) -> ConstraintResult:
+        if base_config is not None:
+            effective = _effective_portfolio_for_draw(overrides, base_config)
+            if not _portfolio_uses_top_n_rank(effective):
+                return True
+
         portfolio = overrides.get("portfolio")
         if not isinstance(portfolio, Mapping):
             return True

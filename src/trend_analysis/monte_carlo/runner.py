@@ -1359,28 +1359,38 @@ class MonteCarloRunner:
             return None
         return self._load_history_from_path(candidate)
 
+    def _history_for_universe_count(self, history: pd.DataFrame) -> pd.DataFrame:
+        data_cfg = self._base_config.get("data")
+        data_settings = data_cfg if isinstance(data_cfg, Mapping) else {}
+        date_col = str(data_settings.get("date_column") or "Date").strip()
+
+        work = history.copy()
+        if date_col in work.columns and work.columns.tolist().count(date_col) == 1:
+            if isinstance(work.index, pd.DatetimeIndex) and work.index.name == date_col:
+                work = work.reset_index(drop=True)
+        elif date_col not in work.columns:
+            if isinstance(work.index, pd.DatetimeIndex) or work.index.name:
+                work = work.reset_index(names=date_col)
+            elif not work.empty:
+                work = work.reset_index()
+        return work
+
     def _investable_column_count(self, history: pd.DataFrame | None) -> int | None:
         """Compute investable fund column count from effective history.
 
-        Excludes the configured date column, benchmark/index columns, and the
-        risk-free column (explicitly configured or fallback-selected).
+        Uses the same risk-free resolution and index exclusions as selection
+        so sampled top-N validation matches the runtime fund universe.
         """
         if history is None:
             return None
-        columns = [str(col) for col in history.columns]
-        if not columns:
+        if history.empty and not list(history.columns):
             return 0
 
-        col_lut = {col.strip().lower(): col for col in columns}
-        excluded: set[str] = set()
+        work = self._history_for_universe_count(history)
 
         data_cfg = self._base_config.get("data")
         data_settings = data_cfg if isinstance(data_cfg, Mapping) else {}
         date_col = str(data_settings.get("date_column") or "Date").strip()
-        if date_col:
-            matched_date = col_lut.get(date_col.lower())
-            if matched_date is not None:
-                excluded.add(matched_date)
 
         portfolio_cfg = self._base_config.get("portfolio")
         portfolio_settings = portfolio_cfg if isinstance(portfolio_cfg, Mapping) else {}
@@ -1393,46 +1403,46 @@ class MonteCarloRunner:
             else None
         )
         benchmarks = self._base_config.get("benchmarks")
-        for bench_col in _resolve_indices_list(history, indices_list, benchmarks):
-            excluded.add(bench_col)
+        resolved_indices = _resolve_indices_list(work, indices_list, benchmarks)
 
         risk_free_column, allow_fallback = resolve_risk_free_settings(data_settings)
         if risk_free_column:
-            matched_rf = col_lut.get(str(risk_free_column).strip().lower())
-            if matched_rf is not None:
-                excluded.add(matched_rf)
-        elif allow_fallback and not self._should_inject_cash(self._base_metrics_settings()):
-            try:
-                returns_probe = history.drop(columns=list(excluded), errors="ignore")
-                numeric_probe = returns_probe.select_dtypes("number")
-                if not numeric_probe.empty:
-                    pct = numeric_probe.pct_change().dropna(how="all")
-                    probe_df = (pct if not pct.empty else numeric_probe).copy()
-                    if date_col:
-                        matched_date = col_lut.get(date_col.lower())
-                        if matched_date is not None and matched_date in history.columns:
-                            date_values = history.loc[probe_df.index, matched_date]
-                        else:
-                            date_values = probe_df.index
-                        probe_df = probe_df.reset_index(drop=True)
-                        probe_df.insert(0, date_col, pd.Series(date_values).reset_index(drop=True))
-                    resolution = resolve_risk_free_source(
-                        probe_df,
-                        self._base_config,
-                        indices_list=indices_list,
-                        allow_risk_free_fallback=True,
-                    )
-                    if resolution.column and resolution.column in col_lut.values():
-                        excluded.add(resolution.column)
-            except Exception as exc:
-                self._logger.warning(
-                    "Risk-free fallback probe failed while computing investable column count: %s",
-                    exc,
-                )
+            allow_fallback = False
+        elif not allow_fallback:
+            allow_fallback = False
+        elif self._should_inject_cash(self._base_metrics_settings()):
+            allow_fallback = False
 
-        numeric_cols = [str(col) for col in history.select_dtypes("number").columns]
-        candidate_columns = numeric_cols if numeric_cols or not history.empty else columns
-        return sum(1 for col in candidate_columns if col not in excluded)
+        try:
+            _rf_col, fund_cols, _source = _resolve_risk_free_column(
+                work,
+                date_col=date_col,
+                indices_list=resolved_indices or None,
+                risk_free_column=risk_free_column,
+                allow_risk_free_fallback=allow_fallback,
+            )
+            return len(fund_cols)
+        except Exception as exc:
+            self._logger.warning(
+                "Risk-free fallback probe failed while computing investable column count: %s",
+                exc,
+            )
+            columns = [str(col) for col in work.columns]
+            col_lut = {col.strip().lower(): col for col in columns}
+            excluded: set[str] = set()
+            if date_col:
+                matched_date = col_lut.get(date_col.lower())
+                if matched_date is not None:
+                    excluded.add(matched_date)
+            for bench_col in resolved_indices:
+                excluded.add(bench_col)
+            if risk_free_column:
+                matched_rf = col_lut.get(str(risk_free_column).strip().lower())
+                if matched_rf is not None:
+                    excluded.add(matched_rf)
+            numeric_cols = [str(col) for col in work.select_dtypes("number").columns]
+            candidate_columns = numeric_cols if numeric_cols or not work.empty else columns
+            return sum(1 for col in candidate_columns if col not in excluded)
 
     def _resolve_strategies(self, *, history: pd.DataFrame | None = None) -> list[StrategyVariant]:
         strategy_set = self._strategy_set()
@@ -1513,7 +1523,9 @@ class MonteCarloRunner:
 
         existing_names = [variant.name for variant in existing]
         top_n_constraint = (
-            build_top_n_constraint(investable_count) if investable_count is not None else None
+            build_top_n_constraint(investable_count, self._base_config)
+            if investable_count is not None
+            else None
         )
         try:
             return sample_strategy_variants(

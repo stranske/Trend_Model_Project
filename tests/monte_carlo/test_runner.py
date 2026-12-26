@@ -1364,7 +1364,7 @@ def test_runner_investable_universe_count_logs_warning_on_risk_free_probe_failur
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise ValueError("probe failed on full history")
 
-    monkeypatch.setattr(runner_module, "resolve_risk_free_source", _boom)
+    monkeypatch.setattr(runner_module, "_resolve_risk_free_column", _boom)
 
     caplog.set_level(logging.WARNING, logger="trend_analysis.monte_carlo")
     count = runner._investable_column_count(history)
@@ -1462,6 +1462,180 @@ def test_runner_sampled_top_n_exceeding_universe_raises_configuration_error(
     assert simulation_calls == 0
 
 
+def test_runner_sampled_threshold_inclusion_allows_unused_large_rank_n(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_threshold_unused_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "threshold": 0.5},
+            },
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    def _forbidden_simulation(*_args: Any, **_kwargs: Any) -> RunResult:
+        raise AssertionError("run_simulation must not execute when threshold draw is feasible")
+
+    monkeypatch.setattr(runner_module, "run_simulation", _forbidden_simulation)
+
+    variants = runner.resolve_strategies()
+    assert len(variants) == 1
+    assert variants[0].overrides["portfolio"]["rank"]["n"] == 999
+
+
+def test_runner_sampled_mode_override_validates_effective_inclusion_approach() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    base_raw = {
+        "data": {"risk_free_column": "RF"},
+        "portfolio": {
+            "selection_mode": "rank",
+            "rank": {"inclusion_approach": "top_n", "n": 8},
+        },
+    }
+    threshold_override_scenario = MonteCarloScenario(
+        name="mc_mode_override_threshold",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["threshold"],
+                    },
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw=base_raw,
+    )
+    runner_threshold = MonteCarloRunner(threshold_override_scenario, price_history=demo_history)
+    threshold_variants = runner_threshold.resolve_strategies()
+    assert len(threshold_variants) == 1
+    assert threshold_variants[0].overrides["portfolio"]["rank"]["n"] == 999
+
+    top_n_override_scenario = MonteCarloScenario(
+        name="mc_mode_override_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["top_n"],
+                    },
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "threshold": 0.5},
+            },
+        },
+    )
+    runner_top_n = MonteCarloRunner(top_n_override_scenario, price_history=demo_history)
+    with pytest.raises(ValueError) as exc_info:
+        runner_top_n.resolve_strategies()
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+
+
+def test_runner_investable_count_matches_selection_universe_with_low_coverage_fallback() -> None:
+    from trend_analysis.stages.selection import _resolve_risk_free_column
+
+    dates = pd.date_range("2020-01-31", periods=8, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "Mgr_03": np.linspace(100.0, 104.0, len(dates)),
+            "LOW_COVERAGE_RF": [100.0, 100.01, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan],
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"].pop("risk_free_column", None)
+    base_config["data"]["allow_risk_free_fallback"] = True
+    base_config["benchmarks"] = {"spx": "SPX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    investable = runner._investable_column_count(history)
+    _rf_col, fund_cols, _source = _resolve_risk_free_column(
+        history,
+        date_col="Date",
+        indices_list=["SPX"],
+        risk_free_column=None,
+        allow_risk_free_fallback=True,
+    )
+    assert investable == len(fund_cols)
+    assert "LOW_COVERAGE_RF" not in fund_cols
+
+
 def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1493,7 +1667,10 @@ def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
             }
         },
         return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
-        raw={"data": {"risk_free_column": "RF"}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
     )
     runner = MonteCarloRunner(scenario, price_history=demo_history)
 
