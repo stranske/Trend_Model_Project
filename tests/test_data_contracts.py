@@ -157,6 +157,20 @@ def test_first_cadence_gap_monthly_uses_calendar_month_distance(
         validate_prices(_price_frame(idx), freq="ME")
 
 
+def test_first_cadence_gap_monthly_no_gap_for_consecutive_off_anchor_months() -> None:
+    """Calendar-month distance must not flag a gap when each month is present."""
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp("2024-01-31", tz=timezone.utc),
+            pd.Timestamp("2024-02-29", tz=timezone.utc),
+            pd.Timestamp("2024-03-29", tz=timezone.utc),
+        ]
+    )
+    me_offset = to_offset("ME")
+    assert _first_cadence_gap(idx, me_offset) is None
+    validate_prices(_price_frame(idx), freq="ME")
+
+
 def test_first_cadence_gap_monthly_detects_missing_december_across_year() -> None:
     idx = pd.DatetimeIndex(
         [
