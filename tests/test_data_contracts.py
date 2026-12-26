@@ -107,6 +107,7 @@ def test_mixed_frequency_error_names_gap_business_month_end() -> None:
     with pytest.raises(ValueError, match=r"First gap at period 2024-04") as exc:
         validate_prices(_price_frame(idx), freq="ME")
     message = str(exc.value)
+    assert "First gap at period 2024-03" not in message
     assert "2024-03-29" in message
     assert "2024-05-31" in message
 

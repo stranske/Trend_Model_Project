@@ -60,7 +60,7 @@ A coverage task is NOT complete just because you added tests. It is complete ONL
 ---
 ## PR Tasks and Acceptance Criteria
 
-**Progress:** 14/14 tasks complete
+**Progress:** 14/14 tasks complete, 0 remaining
 
 ### Scope
 The merged fix passes its named test, but `_first_cadence_gap` counts offset steps from the prior observation. For monthly data that is not on calendar month-end dates, it either returns the generic message or names a month that has data, for example '2024-03' when April is missing. The CLI fallback also defaults to a daily cadence when the loader message has no keyword. Both defects remove the value of the original issue on realistic fund data. The fix is small and independent of the original change, and the earlier repair PR #6400 did not land.
@@ -109,7 +109,7 @@ Avoid repeating these unless a task needs explicit follow-up:
 - In src/data/contracts.py `_first_cadence_gap`, when `offset.rule_code` is in `_EQUIVALENT_FREQUENCIES['monthly']`, compute the gap by calendar-month distance: month_dist = (nxt.year - prior.year)*12 + (nxt.month - prior.month). If month_dist > 1, return the first day of the month after prior's month as first_missing, together with prior and nxt. Otherwise continue to the next pair. Do not use date_range for monthly rules. Leave the daily and other branches unchanged.
 
 ### Suggested Next Task
-- None — all tasks and acceptance criteria are complete.
+- In src/data/contracts.py `_first_cadence_gap`, when `offset.rule_code` is in `_EQUIVALENT_FREQUENCIES['monthly']`, compute the gap by calendar-month distance: month_dist = (nxt.year - prior.year)*12 + (nxt.month - prior.month). If month_dist > 1, return the first day of the month after prior's month as first_missing, together with prior and nxt. Otherwise continue to the next pair. Do not use date_range for monthly rules. Leave the daily and other branches unchanged.
 
 ### Source Context
 _For additional background, check these linked issues/PRs:_
