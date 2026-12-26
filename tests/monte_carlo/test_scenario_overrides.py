@@ -612,3 +612,22 @@ def test_runner_validate_risk_free_preflight_surfaces_selection_errors(
         and "allow_risk_free_fallback" in err
         for err in curated_errors
     )
+
+
+def test_runner_validate_risk_free_preflight_reports_strategy_resolution_failure(
+    tmp_path: Path,
+    risk_free_price_history,
+) -> None:
+    defaults = yaml.safe_load(Path("config/defaults.yml").read_text(encoding="utf-8"))
+    defaults["data"]["risk_free_column"] = "TBILL"
+    broken = _scenario(
+        tmp_path,
+        {"strategy_set": {"sampled": {"enabled": True, "n_strategies": 0}}},
+    )
+    runner = MonteCarloRunner(
+        broken.scenario,
+        base_config=defaults,
+        price_history=risk_free_price_history,
+    )
+    errors = runner.validate_risk_free_preflight()
+    assert errors == ["strategy_set: strategy_set.sampled.n_strategies must be >= 1"]

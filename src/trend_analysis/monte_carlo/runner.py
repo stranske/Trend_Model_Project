@@ -410,8 +410,9 @@ class MonteCarloRunner:
         )
         base_sig = self._risk_free_config_signature(self._base_config)
         try:
-            resolved_strategies = self._resolve_strategies()
-        except (OSError, TypeError, ValueError, RuntimeError):
+            resolved_strategies = self._resolve_strategies(history=history)
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            errors.append(f"strategy_set: {exc}")
             return errors
         for strategy in resolved_strategies:
             if not strategy.curated:
