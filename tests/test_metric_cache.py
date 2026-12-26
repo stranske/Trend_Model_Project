@@ -62,9 +62,9 @@ def test_metric_cache_toggle_off():
     # Monkeypatch underlying compute to count calls
     calls = {"n": 0}
 
-    def _compute(in_df, metric_name, cfg):  # noqa: ANN001
+    def _compute(in_df, metric_name, cfg, **kwargs):  # noqa: ANN001
         calls["n"] += 1
-        return _compute_metric_series(in_df, metric_name, cfg)
+        return _compute_metric_series(in_df, metric_name, cfg, **kwargs)
 
     # Replace name in module namespace
     import trend_analysis.core.rank_selection as rs
