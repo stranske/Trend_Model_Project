@@ -113,31 +113,53 @@ def test_mixed_frequency_error_names_off_anchor_monthly_gaps() -> None:
             freq="ME",
         )
 
+    business_dates = ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]
+    business_idx = pd.DatetimeIndex(
+        [pd.Timestamp(value, tz=timezone.utc) for value in business_dates]
+    )
+    assert "First gap at period 2024-04" in mixed_frequency_error_message(
+        business_idx, to_offset("ME")
+    )
     with pytest.raises(ValueError, match=r"First gap at period 2024-04"):
-        validate_prices(
-            monthly_frame(["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]),
-            freq="ME",
-        )
+        validate_prices(monthly_frame(business_dates), freq="ME")
 
 
-def test_first_cadence_gap_business_month_end_missing_april() -> None:
-    """Calendar-month gap detection must flag April when observations skip that month."""
-
-    dates = ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]
+@pytest.mark.parametrize(
+    ("dates", "expected_gap_month", "expected_prior", "expected_nxt"),
+    [
+        (
+            ["2024-01-31", "2024-02-29", "2024-04-29", "2024-05-31"],
+            "2024-03",
+            "2024-02-29",
+            "2024-04-29",
+        ),
+        (
+            ["2024-01-15", "2024-02-15", "2024-05-15"],
+            "2024-03",
+            "2024-02-15",
+            "2024-05-15",
+        ),
+        (
+            ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"],
+            "2024-04",
+            "2024-03-29",
+            "2024-05-31",
+        ),
+    ],
+)
+def test_first_cadence_gap_monthly_uses_calendar_month_distance(
+    dates: list[str],
+    expected_gap_month: str,
+    expected_prior: str,
+    expected_nxt: str,
+) -> None:
     idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
-    offset = to_offset("ME")
-
-    gap = _first_cadence_gap(idx, offset)
+    gap = _first_cadence_gap(idx, to_offset("ME"))
     assert gap is not None
     first_missing, prior, nxt = gap
-    assert first_missing.strftime("%Y-%m") == "2024-04"
-    assert prior.strftime("%Y-%m-%d") == "2024-03-29"
-    assert nxt.strftime("%Y-%m-%d") == "2024-05-31"
-
-    assert "First gap at period 2024-04" in mixed_frequency_error_message(idx, offset)
-
-    with pytest.raises(ValueError, match=r"First gap at period 2024-04"):
-        validate_prices(_price_frame(idx), freq="ME")
+    assert first_missing.strftime("%Y-%m") == expected_gap_month
+    assert prior.strftime("%Y-%m-%d") == expected_prior
+    assert nxt.strftime("%Y-%m-%d") == expected_nxt
 
 
 def test_mixed_frequency_error_names_gap_day() -> None:
