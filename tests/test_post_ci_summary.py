@@ -102,7 +102,11 @@ def test_build_summary_comment_renders_expected_sections(
         ),
     )
 
-    assert body.startswith("## Automated Status Summary")
+    # A failing run may open with the reason it is not merged; the summary always follows it.
+    reason, heading, summary = body.partition("## Automated Status Summary")
+    assert heading == "## Automated Status Summary"
+    assert reason == "" or reason.startswith("## Why this pull request is not merged\n")
+    body = summary  # everything below must follow the heading
     assert "**Head SHA:** abc123" in body
     assert "**Latest Runs:** ❌ failure — [Gate (#101)](https://example.test/gate/101)" in body
     assert "**Required contexts:** Gate / gate, guard, Health 45 Agents Guard / guard" in body
