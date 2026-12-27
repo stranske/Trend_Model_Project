@@ -52,7 +52,3 @@ test('computes coverage stats and writes files', async () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
-
-require('node:test')('temporary break: proves the Gate job fails', () => {
-  require('node:assert/strict').equal(1, 2);
-});
