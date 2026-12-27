@@ -484,6 +484,11 @@ def test_operator_docs_match_gate_followup_runner_and_retry_topology() -> None:
     stale_workflows = []
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
+        # agents-guard.yml names retired files so that a pull request may delete them; that
+        # allow-list dispatches nothing.
+        text = re.sub(
+            r"const consumerOnlyAllowRemovedPaths = new Set\(\[.*?\]\);", "", text, flags=re.DOTALL
+        )
         matches = [token for token in retired_dispatch_targets if token in text]
         if matches:
             stale_workflows.append((path.relative_to(ROOT).as_posix(), matches))
