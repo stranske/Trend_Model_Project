@@ -253,3 +253,18 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     coerced = coerce_to_utc(frame)
     assert coerced.index.tz is timezone.utc
     assert coerced.index[0] == pd.Timestamp("2024-01-01 05:00:00+0000", tz=timezone.utc)
+
+
+def test_validate_prices_2me_gap_detection() -> None:
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp(value, tz=timezone.utc)
+            for value in ["2024-01-31", "2024-03-31", "2024-07-31"]
+        ]
+    )
+    frame = _price_frame(idx)
+    with pytest.raises(ValueError, match=r"First gap at period 2024-05") as exc:
+        validate_prices(frame, freq="2ME")
+    message = str(exc.value)
+    assert "2024-03-31" in message
+    assert "2024-07-31" in message

@@ -242,13 +242,13 @@ def test_ensure_dataframe_keeps_loader_message_for_unclassified_quarterly_csv(
     csv_path = tmp_path / "quarterly_gap.csv"
     pd.DataFrame(
         {
-            "Date": ["2024-01-31", "2024-04-30", "2024-10-31"],
-            "Fund": [100.0, 101.0, 102.0],
+            "Date": ["2024-01-31", "2024-04-30", "2024-07-31", "2025-01-31"],
+            "Fund": [100.0, 101.0, 102.0, 103.0],
         }
     ).to_csv(csv_path, index=False)
 
     loader_message = "Unable to infer a stable cadence from price data"
-    loader_issue = "Irregular quarterly spacing"
+    loader_issue = "Mixed timestamp spacing"
 
     def raise_cadence_error(_path: str, **_kwargs: object) -> pd.DataFrame:
         raise trend_cli.MarketDataValidationError(
