@@ -243,7 +243,13 @@ def test_periods_per_year_maps_monthly_and_quarterly() -> None:
     assert periods_per_year("M") == 12
     assert periods_per_year("Q") == 4
     with pytest.raises(ValueError):
-        periods_per_year("A")
+        periods_per_year("D")
+
+
+def test_periods_per_year_annual_is_one() -> None:
+    assert periods_per_year("A") == 1
+    with pytest.raises(ValueError):
+        periods_per_year("W")
 
 
 def test_entity_ref_filter(tmp_path: Path) -> None:

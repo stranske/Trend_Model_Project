@@ -32,6 +32,20 @@
         "frtib-ipr-2026-03.pdf": "15f3ca0d10d9cf612eb8efb00bbabbc7e4c61e7838ea5c8fff7c8b7e9ea78454",
         "frtib-ipr-2026-04.pdf": "0de934b4fb4b727ef6a4597417563d345cd63e81a759416446ad4e440ca3aa39"
       }
+    },
+    {
+      "name": "inv-man-intake-real-documents-annual-returns",
+      "producer": "stranske/Inv-Man-Intake",
+      "commit": "5c40133ed65489c6188527272d6249b9180fc1ad",
+      "command": "bash scripts/emit_real_document_annual_returns_run.sh <dir>",
+      "files": {
+        "facts.json": "b989f34630cabf3468276c4c347f0052b340dd73cfa1e39542a6c60c01b5a2d1"
+      },
+      "sources": {
+        "frtib-ipr-2023-12.pdf": "ef39a7be91c767aeefb37e0978abdd9ae5536831eaa6daae7a575f407044543d",
+        "frtib-ipr-2024-12.pdf": "5ea353114de2ab7c04f4bbc33a137cf0d31a1f521e9b55596e7346dc875d3baa",
+        "frtib-ipr-2025-12.pdf": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c"
+      }
     }
   ]
 }

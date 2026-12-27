@@ -6,6 +6,8 @@ import hashlib
 import json
 import math
 import statistics
+import subprocess
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -22,8 +24,12 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "upstream"
 RUN_DIR = FIXTURES / "inv-man-intake-real-documents-returns"
 FACTS = RUN_DIR / "facts.json"
+ANNUAL_RUN_DIR = FIXTURES / "inv-man-intake-real-documents-annual-returns"
+ANNUAL_FACTS = ANNUAL_RUN_DIR / "facts.json"
 PINS = FIXTURES / "PINS.json"
 JOINS = ROOT / "interop" / "joins.json"
+VALIDATOR = ROOT / "scripts" / "validate_run_contract.py"
+DICTIONARY = ROOT / "docs" / "contracts" / "dictionary" / "terms.json"
 ENTITY = "fund:tsp_c_fund"
 EXPECTED_PERIOD_ENDS = [
     "2025-05-31",
@@ -122,6 +128,48 @@ def test_real_document_facts_match_pins() -> None:
     assert seen_sources == set(sources)
 
 
+def test_real_document_annual_facts_match_pins() -> None:
+    pins = json.loads(PINS.read_text(encoding="utf-8"))
+    pin = next(
+        entry
+        for entry in pins["pins"]
+        if entry["name"] == "inv-man-intake-real-documents-annual-returns"
+    )
+    assert pin["producer"] == "stranske/Inv-Man-Intake"
+    assert pin["commit"] == "5c40133ed65489c6188527272d6249b9180fc1ad"
+    assert pin["command"] == "bash scripts/emit_real_document_annual_returns_run.sh <dir>"
+
+    file_hashes = pin["files"]
+    assert isinstance(file_hashes, dict)
+    assert set(file_hashes) == {"facts.json"}
+    assert sorted(path.name for path in ANNUAL_RUN_DIR.iterdir()) == ["facts.json"]
+    for relative_path, expected_sha in file_hashes.items():
+        target = ANNUAL_RUN_DIR / relative_path
+        assert target.is_file(), f"missing pinned file: {target}"
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        assert digest == expected_sha, relative_path
+
+    sources = pin["sources"]
+    assert isinstance(sources, dict)
+    assert len(sources) == 3
+
+    payload = json.loads(ANNUAL_FACTS.read_text(encoding="utf-8"))
+    assert payload["producer"] == pin["producer"]
+    facts = payload["facts"]
+    assert isinstance(facts, list)
+    assert len(facts) == 3
+
+    seen_sources: set[str] = set()
+    for fact in facts:
+        blob_path = fact["provenance"]["mirror"]["blob_path"]
+        source_file = Path(blob_path).name
+        assert source_file in sources, f"unpinned source file: {blob_path}"
+        assert fact["evidence"]["source_id"] == sources[source_file], source_file
+        seen_sources.add(source_file)
+
+    assert seen_sources == set(sources)
+
+
 def _trailing_one_year_annual_fact(out_dir: Path) -> dict:
     facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
     annual_facts = [
@@ -196,11 +244,56 @@ def test_trailing_one_year_deliberate_break_and_restore(
     _assert_trailing_one_year_report_match(_trailing_one_year_annual_fact(out_dir_restored))
 
 
+def test_trailing_three_years_match_the_reports_stated_figure(tmp_path: Path) -> None:
+    out_dir = tmp_path / "metrics_annual"
+    assert main([str(ANNUAL_FACTS), "--out", str(out_dir)]) == 0
+
+    facts_path = out_dir / "facts.json"
+    facts = json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    annual_return_facts = {
+        fact["window_start"]: fact
+        for fact in facts
+        if fact["ontology_key"] == "perf.annual_return"
+        and fact["entity_ref"] == ENTITY
+        and fact["window_end"] == "2025-12-31"
+    }
+    assert set(annual_return_facts) == {"2023-01-01", "2025-01-01"}
+
+    three_year = annual_return_facts["2023-01-01"]
+    assert three_year["window_start"] == "2023-01-01"
+    assert three_year["frequency"] == "A"
+    assert three_year["return_basis"] == "net"
+    assert three_year["currency"] == "USD"
+    assert three_year["value"] == pytest.approx(0.2296, abs=0.0001)
+
+    one_year = annual_return_facts["2025-01-01"]
+    assert one_year["window_start"] == "2025-01-01"
+    assert one_year["frequency"] == "A"
+    assert one_year["return_basis"] == "net"
+    assert one_year["currency"] == "USD"
+    assert one_year["value"] == pytest.approx(0.1785, abs=0.00005)
+
+    validation = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR),
+            "--fact-set",
+            str(facts_path),
+            "--dictionary",
+            str(DICTIONARY),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert validation.returncode == 0, validation.stdout + validation.stderr
+
+
 def test_joins_declare_r1_and_r1r() -> None:
     payload = json.loads(JOINS.read_text(encoding="utf-8"))
     joins = payload.get("joins")
     assert isinstance(joins, list)
-    assert [entry["id"] for entry in joins] == ["R1", "R1R", "R2R"]
+    assert [entry["id"] for entry in joins] == ["R1", "R1R", "R2R", "R3R"]
 
     r1r = joins[1]
     assert r1r["stage"] == "real_documents"
@@ -216,4 +309,12 @@ def test_joins_declare_r1_and_r1r() -> None:
     assert r2r["test"] == (
         "tests/interop/test_join_inv_man_intake_real_documents.py::"
         "test_trailing_one_year_matches_the_reports_stated_figure"
+    )
+
+    r3r = joins[3]
+    assert r3r["stage"] == "real_documents"
+    assert r3r["upstream"] == "stranske/Inv-Man-Intake"
+    assert r3r["test"] == (
+        "tests/interop/test_join_inv_man_intake_real_documents.py::"
+        "test_trailing_three_years_match_the_reports_stated_figure"
     )
