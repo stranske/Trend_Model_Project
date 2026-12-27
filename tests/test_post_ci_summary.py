@@ -132,6 +132,39 @@ def test_build_summary_comment_renders_expected_sections(
     assert coverage_section in body
 
 
+def test_build_summary_comment_skips_blocker_prefix_when_jobs_pass(
+    sample_runs: list[dict[str, object]],
+) -> None:
+    success_runs = json.loads(json.dumps(sample_runs))
+    gate_run = success_runs[0]
+    gate_run["conclusion"] = "success"
+    for job in gate_run["jobs"]:
+        job["conclusion"] = "success"
+
+    body = build_summary_comment(
+        runs=success_runs,
+        head_sha="abc123",
+        coverage_stats=None,
+        coverage_section=None,
+        coverage_delta=None,
+        required_groups_env=json.dumps(
+            [
+                {"label": "core tests (3.13)", "patterns": [r"^core tests \(3\.13\)$"]},
+                {
+                    "label": f"core tests ({_SECOND_CORE})",
+                    "patterns": [rf"^core tests \({re.escape(_SECOND_CORE)}\)$"],
+                },
+                {"label": "docker smoke", "patterns": [r"^docker smoke$"]},
+                {"label": "gate", "patterns": [r"^gate$"]},
+            ]
+        ),
+    )
+
+    reason, heading, _summary = body.partition("## Automated Status Summary")
+    assert heading == "## Automated Status Summary"
+    assert reason == ""
+
+
 def test_build_summary_comment_handles_missing_runs_and_defaults() -> None:
     body = build_summary_comment(
         runs=[{"key": "gate", "displayName": "Gate", "present": False}],
