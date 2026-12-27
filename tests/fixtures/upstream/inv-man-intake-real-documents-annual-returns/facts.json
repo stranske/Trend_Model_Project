@@ -1,0 +1,139 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 17.85,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:ff93c75be85306b5e6c986fbd83ce16e04e10ba0933b0e8b88d73a45b7e7db6a",
+        "excerpt": "TSP Fund (Net) 7.21% 17.85% 11.38% 32.45%",
+        "fact_ref": "var:0c7bd40a866dff90d183f4df0e40230c760f310b4cc4f36c16156dc0b4f05c0c",
+        "locator": {
+          "page": 1
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c"
+      },
+      "frequency": "A",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 1
+          },
+          "source_id": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-12.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=2"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.1785,
+      "value_text": "17.85%",
+      "variable_id": "var:0c7bd40a866dff90d183f4df0e40230c760f310b4cc4f36c16156dc0b4f05c0c"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 24.96,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:5ea353114de2ab7c04f4bbc33a137cf0d31a1f521e9b55596e7346dc875d3baa",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:b2c24ad020dc792922afe059410be4b8cd1df0b2dea0a24a9b9024e9f2f06ef4",
+        "excerpt": "TSP Fund (Net) 1.33% 24.96% 16.93%",
+        "fact_ref": "var:0768ee565b8a0152ecdfaf6a260ff592c16496f50a9a3fc7d0b8ba9240a0895f",
+        "locator": {
+          "page": 1
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "5ea353114de2ab7c04f4bbc33a137cf0d31a1f521e9b55596e7346dc875d3baa"
+      },
+      "frequency": "A",
+      "ontology_key": "perf.period_return",
+      "period_end": "2024-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 1
+          },
+          "source_id": "5ea353114de2ab7c04f4bbc33a137cf0d31a1f521e9b55596e7346dc875d3baa"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2024-12.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=2"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.2496,
+      "value_text": "24.96%",
+      "variable_id": "var:0768ee565b8a0152ecdfaf6a260ff592c16496f50a9a3fc7d0b8ba9240a0895f"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 26.25,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:ef39a7be91c767aeefb37e0978abdd9ae5536831eaa6daae7a575f407044543d",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:8b463853ad3fd63b8673609a8a72530e7d36ae4144634cc0847271b437988380",
+        "excerpt": "TSP Fund (Net) 5.58 26.25 25.30 18.38",
+        "fact_ref": "var:ab1393162580b8821afc56ddf73d96bf2e67e6d4c28a3efe73cd082b111000e3",
+        "locator": {
+          "page": 1
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "ef39a7be91c767aeefb37e0978abdd9ae5536831eaa6daae7a575f407044543d"
+      },
+      "frequency": "A",
+      "ontology_key": "perf.period_return",
+      "period_end": "2023-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 1
+          },
+          "source_id": "ef39a7be91c767aeefb37e0978abdd9ae5536831eaa6daae7a575f407044543d"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2023-12.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=2"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.2625,
+      "value_text": "26.25%",
+      "variable_id": "var:ab1393162580b8821afc56ddf73d96bf2e67e6d4c28a3efe73cd082b111000e3"
+    }
+  ],
+  "producer": "stranske/Inv-Man-Intake",
+  "schema_version": "fact-set/v1"
+}

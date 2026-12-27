@@ -21,7 +21,7 @@ _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 def periods_per_year(frequency: str) -> int:
     """Map a fact frequency code to periods per year (interop standards rule A7)."""
-    mapping = {"M": 12, "Q": 4}
+    mapping = {"M": 12, "Q": 4, "A": 1}
     if frequency not in mapping:
         raise ValueError(f"unsupported frequency {frequency!r}; expected one of {sorted(mapping)}")
     return mapping[frequency]
