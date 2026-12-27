@@ -5,7 +5,14 @@ from datetime import timezone
 import pandas as pd
 import pytest
 
-from data.contracts import coerce_to_utc, validate_prices
+from pandas.tseries.frequencies import to_offset
+
+from data.contracts import (
+    _first_cadence_gap,
+    coerce_to_utc,
+    mixed_frequency_error_message,
+    validate_prices,
+)
 
 
 def _price_frame(index: pd.DatetimeIndex) -> pd.DataFrame:
@@ -89,6 +96,109 @@ def test_mixed_frequency_error_names_gap_month() -> None:
     assert "2024-05-31" in jump_message
 
 
+def test_mixed_frequency_error_names_gap_business_month_end() -> None:
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp(value, tz=timezone.utc)
+            for value in ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"]
+        ]
+    )
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
+    assert gap is not None
+    first_missing, _, _ = gap
+    assert first_missing.strftime("%Y-%m") == "2024-04"
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-04") as exc:
+        validate_prices(_price_frame(idx), freq="ME")
+    message = str(exc.value)
+    assert "First gap at period 2024-03" not in message
+    assert "2024-03-29" in message
+    assert "2024-05-31" in message
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected_gap_month", "expected_prior", "expected_nxt"),
+    [
+        (
+            ["2024-01-31", "2024-02-29", "2024-04-29", "2024-05-31"],
+            "2024-03",
+            "2024-02-29",
+            "2024-04-29",
+        ),
+        (
+            ["2024-01-15", "2024-02-15", "2024-05-15"],
+            "2024-03",
+            "2024-02-15",
+            "2024-05-15",
+        ),
+        (
+            ["2024-01-31", "2024-02-29", "2024-03-29", "2024-05-31"],
+            "2024-04",
+            "2024-03-29",
+            "2024-05-31",
+        ),
+    ],
+)
+def test_first_cadence_gap_monthly_uses_calendar_month_distance(
+    dates: list[str],
+    expected_gap_month: str,
+    expected_prior: str,
+    expected_nxt: str,
+) -> None:
+    idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
+    assert gap is not None
+    first_missing, prior, nxt = gap
+    assert first_missing.strftime("%Y-%m") == expected_gap_month
+    assert prior.strftime("%Y-%m-%d") == expected_prior
+    assert nxt.strftime("%Y-%m-%d") == expected_nxt
+
+    gap_message = mixed_frequency_error_message(idx, me_offset)
+    assert f"First gap at period {expected_gap_month}" in gap_message
+
+    with pytest.raises(ValueError, match=rf"First gap at period {expected_gap_month}"):
+        validate_prices(_price_frame(idx), freq="ME")
+
+
+def test_first_cadence_gap_monthly_no_gap_for_consecutive_off_anchor_months() -> None:
+    """Calendar-month distance must not flag a gap when each month is present."""
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp("2024-01-31", tz=timezone.utc),
+            pd.Timestamp("2024-02-29", tz=timezone.utc),
+            pd.Timestamp("2024-03-29", tz=timezone.utc),
+        ]
+    )
+    me_offset = to_offset("ME")
+    assert _first_cadence_gap(idx, me_offset) is None
+    validate_prices(_price_frame(idx), freq="ME")
+
+
+def test_first_cadence_gap_monthly_detects_missing_december_across_year() -> None:
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp("2024-10-31", tz=timezone.utc),
+            pd.Timestamp("2024-11-30", tz=timezone.utc),
+            pd.Timestamp("2025-01-31", tz=timezone.utc),
+        ]
+    )
+    me_offset = to_offset("ME")
+    gap = _first_cadence_gap(idx, me_offset)
+    assert gap is not None
+    first_missing, prior, nxt = gap
+    assert first_missing.strftime("%Y-%m") == "2024-12"
+    assert prior.strftime("%Y-%m-%d") == "2024-11-30"
+    assert nxt.strftime("%Y-%m-%d") == "2025-01-31"
+
+    gap_message = mixed_frequency_error_message(idx, me_offset)
+    assert "First gap at period 2024-12" in gap_message
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-12"):
+        validate_prices(_price_frame(idx), freq="ME")
+
+
 def test_mixed_frequency_error_names_gap_day() -> None:
     idx = pd.DatetimeIndex(
         [
@@ -143,3 +253,18 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     coerced = coerce_to_utc(frame)
     assert coerced.index.tz is timezone.utc
     assert coerced.index[0] == pd.Timestamp("2024-01-01 05:00:00+0000", tz=timezone.utc)
+
+
+def test_validate_prices_2me_gap_detection() -> None:
+    idx = pd.DatetimeIndex(
+        [
+            pd.Timestamp(value, tz=timezone.utc)
+            for value in ["2024-01-31", "2024-03-31", "2024-07-31"]
+        ]
+    )
+    frame = _price_frame(idx)
+    with pytest.raises(ValueError, match=r"First gap at period 2024-05") as exc:
+        validate_prices(frame, freq="2ME")
+    message = str(exc.value)
+    assert "2024-03-31" in message
+    assert "2024-07-31" in message
