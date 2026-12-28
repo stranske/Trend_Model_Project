@@ -68,7 +68,7 @@ pull_request ──▶ Gate ──▶ Summary comment & status
 * [`Gate`](../../.github/workflows/pr-00-gate.yml) orchestrates the fast-path vs full CI decision, evaluates coverage artifacts, and reports commit status back to the PR.
 * [`Minimal invariant CI`](../../.github/workflows/pr-11-ci-smoke.yml) supplies the lightweight Issue #3651 sweep: install once on Python 3.14 with pip caching, sanity-check imports, and run `pytest tests/test_invariants.py -q` on both pushes and PRs targeting `main`.
 * [`Fund selector Playwright smoke`](../../.github/workflows/pr-12-playwright.yml) runs a Playwright E2E smoke for the fund selection flow on pushes and PRs targeting `main`.
-* [`ci.yml`](../../.github/workflows/ci.yml) drives the primary test matrix.
+* Gate invokes the shared Python CI matrix (from stranske/Workflows). [`ci.yml`](../../.github/workflows/ci.yml) runs the same matrix on pushes to `main`.
 
 The gate uses the shared `.github/scripts/detect-changes.js` helper to decide when documentation-only changes can skip heavy jobs and when Docker smoke tests must run.
 
@@ -89,8 +89,8 @@ The local agent surface combines entry points, routers, and callable-only compon
 * [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml) periodically re-evaluates stalled non-draft agent PRs.
 * [`agents-guard.yml`](../../.github/workflows/agents-guard.yml) applies repository-level guardrails before agent workflows run.
 * [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs, applies automated fixes via ruff, and pushes autofix branches when the autofix label is present.
-* [`agents-auto-label.yml`](../../.github/workflows/agents-auto-label.yml) manages automatic label assignment for issues and PRs.
-* [`agents-dedup.yml`](../../.github/workflows/agents-dedup.yml) deduplicates agent-related issues and PRs.
+* [`agents-auto-label.yml`](../../.github/workflows/agents-auto-label.yml) manages automatic label assignment for issues only.
+* [`agents-dedup.yml`](../../.github/workflows/agents-dedup.yml) checks new issues and posts a warning about possible duplicates.
 * [`agents-guard-fork-status.yml`](../../.github/workflows/agents-guard-fork-status.yml) monitors and guards fork status for agent operations.
 * [`agents-issue-format-guard.yml`](../../.github/workflows/agents-issue-format-guard.yml) enforces issue format requirements for agent processing.
 * [`agents-issue-optimizer.yml`](../../.github/workflows/agents-issue-optimizer.yml) optimizes issue assignment and processing.
@@ -113,7 +113,7 @@ Scheduled health jobs keep the automation ecosystem aligned:
 * [`interop-self-check.yml`](../../.github/workflows/interop-self-check.yml) performs interop self-checks.
 * [`list-llm-models.yml`](../../.github/workflows/list-llm-models.yml) lists LLM models.
 * [`maint-76-claude-code-review.yml`](../../.github/workflows/maint-76-claude-code-review.yml) performs Claude code reviews.
-* [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) fixes documentation drift automatically.
+* [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) creates bounded repair issues for documentation drift.
 * [`pages-wasm-demo.yml`](../../.github/workflows/pages-wasm-demo.yml) manages WASM demo pages.
 * [`pr-00-gate-fork-status.yml`](../../.github/workflows/pr-00-gate-fork-status.yml) monitors fork status for Gate operations.
 * [`pr-13-mc-viz-integration.yml`](../../.github/workflows/pr-13-mc-viz-integration.yml) runs MC viz integration tests.
