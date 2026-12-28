@@ -12,14 +12,15 @@ flowchart LR
     intake["Agents Issue Intake\n.github/workflows/agents-issue-intake.yml"] --> bridge["Shared issue bridge"]
     verifier["Verifier follow-up issue"] --> opener["Shared opener"]
     opener --> readyPr["Ready-for-review PR"] --> gate["Gate\n.github/workflows/pr-00-gate.yml"] --> gateFollowups["Agents 81 follow-up"]
-    healthGuard["Health checks\n.github/workflows/health-4x-*.yml"]
-    autofixCaller["Autofix caller\n.github/workflows/autofix.yml"] --> autofix["Reusable 18 Autofix\nstranske/Workflows"]
+    healthGuard["Health checks"]
+    autofixCaller["Autofix caller\n.github/workflows/autofix.yml"] --> autofix["Autofix\nstranske/Workflows"]
 ```
 
 - **PR checks:** [Gate](../../.github/workflows/pr-00-gate.yml) fans out to the reusable Python CI matrix and Docker smoke tests before its inline `summary` job publishes the commit status and PR comment. The **Gate summary job** keeps that follow-up comment updated with the latest artifacts.
-- **Autofix path:** When invoked directly, [Reusable 18 Autofix](../../.github/workflows/reusable-18-autofix.yml) can stage hygiene fixes or generate patch artifacts; it is no longer triggered automatically after Gate completes.
+- **Autofix path:** When invoked directly, autofix workflows can stage hygiene fixes or generate patch artifacts; they are no longer triggered automatically after Gate completes.
 - **Agent delivery.** [Agents Issue Intake](../../.github/workflows/agents-issue-intake.yml) handles assignment labels and manual bootstrap. The shared opener claims eligible issues and starts a worker. The shared closer checks the PR head, required checks and review before merge. [Verifier follow-ups](../../.github/workflows/agents-verify-to-new-pr.yml) return via ordinary issues.
-- **Health checks:** The [Health 4x suite](../../.github/workflows/health-40-repo-selfcheck.yml), [Health 40 Sweep](../../.github/workflows/health-40-sweep.yml), [Health 41](../../.github/workflows/health-41-repo-health.yml), [Health 42](../../.github/workflows/health-42-actionlint.yml), [Health 43](../../.github/workflows/health-43-ci-signature-guard.yml), [Health 44](../../.github/workflows/health-44-gate-branch-protection.yml), and [Health 50 Security Scan](../../.github/workflows/health-50-security-scan.yml) workflows provide scheduled drift detection, enforcement snapshots, and security scanning.
+- **Health checks:** Scheduled workflows in [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml), [`agents-pr-health.yml`](../../.github/workflows/agents-pr-health.yml), [`baseline-report.yml`](../../.github/workflows/baseline-report.yml), [`backplane-conformance.yml`](../../.github/workflows/backplane-conformance.yml), [`interop-producer-check.yml`](../../.github/workflows/interop-producer-check.yml), [`interop-self-check.yml`](../../.github/workflows/interop-self-check.yml), [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml), [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml), and [`settings-effectiveness.yml`](../../.github/workflows/settings-effectiveness.yml) keep the automation ecosystem aligned and provide drift detection, enforcement snapshots, and security scanning.
+- **Autofix workflows:** [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs and applies automated fixes.
 
 Start with the [Workflow System Overview](WORKFLOW_SYSTEM.md) for the
 bucket-level summary, the [keep vs retire roster](WORKFLOW_SYSTEM.md#final-topology-keep-vs-retire), and policy checklist. Return
@@ -48,8 +49,8 @@ enforcement step evaluates their results.
 
 | Job ID | Display name | Purpose | Artifacts / outputs | Notes |
 | --- | --- | --- | --- | --- |
-| `python-ci` | python ci | Invokes `reusable-10-ci-python.yml` once with a 3.11 + 3.12 matrix. Runs Ruff, Mypy (on the pinned runtime), pytest with coverage, and emits structured summaries. | `gate-coverage`, `gate-coverage-summary`, `gate-coverage-trend` (primary runtime). | Single source of lint/type/test/coverage truth. Coverage payloads share the `gate-coverage` artifact under `coverage/runtimes/<python>` for downstream consumers. |
-| `docker-smoke` | docker smoke | Builds the project image and executes the smoke command through `reusable-12-ci-docker.yml`. | None (logs only). | Ensures packaging basics work before merge. |
+| `python-ci` | python ci | Invokes primary CI once with a 3.11 + 3.12 matrix. Runs Ruff, Mypy (on the pinned runtime), pytest with coverage, and emits structured summaries. | `gate-coverage`, `gate-coverage-summary`, `gate-coverage-trend` (primary runtime). | Single source of lint/type/test/coverage truth. Coverage payloads share the `gate-coverage` artifact under `coverage/runtimes/<python>` for downstream consumers. |
+| `docker-smoke` | docker smoke | Builds the project image and executes the smoke command. | None (logs only). | Ensures packaging basics work before merge. |
 | `summary` | summary | Aggregates lint/type/test/coverage results, computes deltas, uploads `gate-summary.md`, and maintains the consolidated PR comment. | Job summary, `gate-summary.md`, `gate-coverage.json`, `gate-coverage-delta.json`, `gate-coverage-summary.md`. | Posts the required `Gate / gate` status and enforces failure when upstream legs are unhealthy. |
 
 ```mermaid
@@ -68,27 +69,22 @@ pull_request ──▶ Gate ──▶ Summary comment & status
 * [`Gate`](../../.github/workflows/pr-00-gate.yml) orchestrates the fast-path vs full CI decision, evaluates coverage artifacts, and reports commit status back to the PR.
 * [`Minimal invariant CI`](../../.github/workflows/pr-11-ci-smoke.yml) supplies the lightweight Issue #3651 sweep: install once on Python 3.14 with pip caching, sanity-check imports, and run `pytest tests/test_invariants.py -q` on both pushes and PRs targeting `main`.
 * [`Fund selector Playwright smoke`](../../.github/workflows/pr-12-playwright.yml) runs a Playwright E2E smoke for the fund selection flow on pushes and PRs targeting `main`.
-* [`Reusable CI (Python)`](../../.github/workflows/reusable-10-ci-python.yml) drives the primary test matrix (lint, type-check, tests, coverage) for PR builds.
-* [`Reusable CI (Docker)`](../../.github/workflows/reusable-12-ci-docker.yml) executes the container smoke test whenever Docker-related files change.
+* Gate invokes the shared Python CI matrix (from stranske/Workflows). [`ci.yml`](../../.github/workflows/ci.yml) runs the same matrix on pushes to `main`.
 
 The gate uses the shared `.github/scripts/detect-changes.js` helper to decide when documentation-only changes can skip heavy jobs and when Docker smoke tests must run.
 
 ## Coverage Guardrails & Follow-ups
 
-* Gate’s `summary` job now emits the consolidated PR comment, uploads `gate-summary.md`, and publishes `gate-coverage.json` / `gate-coverage-delta.json` for downstream consumers.
+* Gate's `summary` job now emits the consolidated PR comment, uploads `gate-summary.md`, and publishes `gate-coverage.json` / `gate-coverage-delta.json` for downstream consumers.
 * [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml) periodically verifies that the latest Gate run meets baseline coverage expectations.
-* [`maint-46-post-ci.yml`](../../.github/workflows/maint-46-post-ci.yml) wakes up after Gate completes, validates the workflow syntax with `actionlint`, downloads the Gate artifacts, renders the consolidated CI summary (including coverage deltas), and republishes the Gate commit status while saving a markdown preview for evidence capture.
 
 ## Autofix & Maintenance
 
-* [`reusable-18-autofix.yml`](../../.github/workflows/reusable-18-autofix.yml) provides the shared jobs used by autofix callers to stage, classify, and report automatic fixes.
-* [`maint-45-cosmetic-repair.yml`](../../.github/workflows/maint-45-cosmetic-repair.yml) invokes the reusable autofix pipeline on a schedule to keep cosmetic issues in check.
-* [`maint-47-disable-legacy-workflows.yml`](../../.github/workflows/maint-47-disable-legacy-workflows.yml) sweeps the repository to make sure archived GitHub workflows remain disabled in the Actions UI.
-* [`maint-50-tool-version-check.yml`](../../.github/workflows/maint-50-tool-version-check.yml) checks PyPI weekly for new versions of CI/autofix tools (black, ruff, mypy, pytest) and creates an issue when updates are available.
-* [`maint-51-dependency-refresh.yml`](../../.github/workflows/maint-51-dependency-refresh.yml) regenerates `requirements.lock` using `uv pip compile`, validates tool-pin alignment, and opens a refresh pull request when dependency updates are detected (dry-run friendly).
-* [`maint-52-validate-workflows.yml`](../../.github/workflows/maint-52-validate-workflows.yml) dry-parses every workflow with `yq`, runs `actionlint` with the repository allowlist, and fails fast when malformed YAML or unapproved actionlint findings slip in.
-* [`maint-60-release.yml`](../../.github/workflows/maint-60-release.yml) creates GitHub releases automatically when version tags (`v*`) are pushed.
-* [`maint-keepalive.yml`](../../.github/workflows/maint-keepalive.yml) ensures Codex/autofix configuration stays fresh and pings for outstanding tasks.
+* [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs, applies automated fixes via ruff, and pushes autofix branches when the autofix label is present.
+* [`dependabot-auto-lock.yml`](../../.github/workflows/dependabot-auto-lock.yml) automatically locks Dependabot dependencies.
+* [`maint-76-claude-code-review.yml`](../../.github/workflows/maint-76-claude-code-review.yml) performs Claude code reviews.
+* [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) creates bounded repair issues for documentation drift.
+* [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml) periodically verifies that the latest Gate run meets baseline coverage expectations.
 
 ## Agents Control Plane
 
@@ -99,22 +95,48 @@ The local agent surface combines entry points, routers, and callable-only compon
 * [`agents-80-pr-event-hub.yml`](../../.github/workflows/agents-80-pr-event-hub.yml) routes PR events, and [`agents-81-gate-followups.yml`](../../.github/workflows/agents-81-gate-followups.yml) owns Gate follow-up and guarded delivery.
 * [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml) periodically re-evaluates stalled non-draft agent PRs.
 * [`agents-guard.yml`](../../.github/workflows/agents-guard.yml) applies repository-level guardrails before agent workflows run.
-* [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs, applies automated fixes via ruff, and pushes autofix branches when the autofix label is present.
+* [`agents-auto-label.yml`](../../.github/workflows/agents-auto-label.yml) manages automatic label assignment for issues only.
+* [`agents-dedup.yml`](../../.github/workflows/agents-dedup.yml) checks new issues and posts a warning about possible duplicates.
+* [`agents-guard-fork-status.yml`](../../.github/workflows/agents-guard-fork-status.yml) monitors and guards fork status for agent operations.
+* [`agents-issue-format-guard.yml`](../../.github/workflows/agents-issue-format-guard.yml) enforces issue format requirements for agent processing.
+* [`agents-issue-optimizer.yml`](../../.github/workflows/agents-issue-optimizer.yml) optimizes issue assignment and processing.
+* [`agents-keepalive-loop-reporter.yml`](../../.github/workflows/agents-keepalive-loop-reporter.yml) reports keepalive loop status.
+* [`agents-user-review.yml`](../../.github/workflows/agents-user-review.yml) manages user review workflows.
+* [`agents-verifier.yml`](../../.github/workflows/agents-verifier.yml) verifies agent operations and results.
 
 ## Repository Health Checks
 
 Scheduled health jobs keep the automation ecosystem aligned:
 
-* [`health-40-repo-selfcheck.yml`](../../.github/workflows/health-40-repo-selfcheck.yml) synthesises a repo-wide self-check report.
-* [`health-40-sweep.yml`](../../.github/workflows/health-40-sweep.yml) coordinates the Actionlint + branch-protection sweep (PR trigger gated by workflow-file changes).
-* [`health-41-repo-health.yml`](../../.github/workflows/health-41-repo-health.yml) compiles dependency and hygiene signals.
-* [`health-42-actionlint.yml`](../../.github/workflows/health-42-actionlint.yml) provides the reusable Actionlint leg for the sweep or ad-hoc rehearsals.
-* [`health-43-ci-signature-guard.yml`](../../.github/workflows/health-43-ci-signature-guard.yml) verifies signed workflow runs when required.
-* [`health-44-gate-branch-protection.yml`](../../.github/workflows/health-44-gate-branch-protection.yml) ensures branch protection stays aligned with Gate expectations.
-* [`health-50-security-scan.yml`](../../.github/workflows/health-50-security-scan.yml) runs CodeQL security analysis on Python code (push, PR, weekly schedule).
+* [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml) periodically re-evaluates stalled non-draft agent PRs.
+* [`agents-pr-health.yml`](../../.github/workflows/agents-pr-health.yml) monitors PR health for agent operations on a schedule.
+* [`agents-weekly-metrics.yml`](../../.github/workflows/agents-weekly-metrics.yml) generates weekly metrics reports for agent operations.
+* [`backplane-conformance.yml`](../../.github/workflows/backplane-conformance.yml) validates backplane conformance.
+* [`baseline-report.yml`](../../.github/workflows/baseline-report.yml) generates baseline reports for CI metrics.
+* [`interop-producer-check.yml`](../../.github/workflows/interop-producer-check.yml) checks interop producer conformance.
+* [`interop-self-check.yml`](../../.github/workflows/interop-self-check.yml) performs interop self-checks.
+* [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) creates bounded repair issues for documentation drift.
+* [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml) periodically verifies that the latest Gate run meets baseline coverage expectations.
+* [`settings-effectiveness.yml`](../../.github/workflows/settings-effectiveness.yml) checks settings effectiveness.
+
+## PR Integration Tests
+
+* [`ci.yml`](../../.github/workflows/ci.yml) runs the shared Python CI matrix on pushes to `main`.
+* [`cross-repo-smoke.yml`](../../.github/workflows/cross-repo-smoke.yml) runs cross-repository smoke tests.
+* [`pr-00-gate-fork-status.yml`](../../.github/workflows/pr-00-gate-fork-status.yml) monitors fork status for Gate operations.
+* [`pr-13-mc-viz-integration.yml`](../../.github/workflows/pr-13-mc-viz-integration.yml) runs MC viz integration tests.
+* [`pr-46-dependency-repair-contract.yml`](../../.github/workflows/pr-46-dependency-repair-contract.yml) validates dependency repair contracts.
+* [`pr-docker-smoke.yml`](../../.github/workflows/pr-docker-smoke.yml) runs Docker smoke tests for PRs.
+
+## Demo & Pages
+
+* [`claude.yml`](../../.github/workflows/claude.yml) manages Claude-related workflows.
+* [`list-llm-models.yml`](../../.github/workflows/list-llm-models.yml) lists LLM models.
+* [`pages-wasm-demo.yml`](../../.github/workflows/pages-wasm-demo.yml) manages WASM demo pages.
+* [`streamlit-param-sweep.yml`](../../.github/workflows/streamlit-param-sweep.yml) performs parameter sweeps for Streamlit.
+
+## Reusable Workflows
+
+* [`reusable-pr-context.yml`](../../.github/workflows/reusable-pr-context.yml) provides reusable PR context.
 
 Together these workflows define the CI surface area referenced by Gate and the Gate summary job, keeping the automation stack observable, testable, and easier to evolve.
-
-## Self-test Harness
-
-* [`selftest-reusable-ci.yml`](../../.github/workflows/selftest-reusable-ci.yml) exercises `reusable-10-ci-python.yml` across curated scenarios, publishing summaries or PR comments so maintainers can validate reusable changes before they ship.
