@@ -18,8 +18,10 @@ def test_first_bundled_slot_pins_openai_gpt_5_5() -> None:
 
 
 def test_second_bundled_slot_pins_anthropic_sonnet_5_6() -> None:
+    """Maint 77: config/llm_slots.json slots[1] (slot2) anthropic pin tracks the catalog."""
     second_slot = _bundled_slots()[1]
 
+    assert second_slot["name"] == "slot2"
     assert second_slot["provider"] == "anthropic"
     assert second_slot["model"] == "claude-sonnet-5-6"
 
