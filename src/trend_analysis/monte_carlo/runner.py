@@ -2649,7 +2649,9 @@ class MonteCarloRunner:
                 return parsed[normalized]
             return np.nan
 
-        caps = labels.map(_lookup_turnover_cap)
+        # pandas 3.1 keeps the string column's Arrow backend here, so an unknown label
+        # would come back as pd.NA. Callers need plain floats with NaN.
+        caps = labels.map(_lookup_turnover_cap).astype("float64")
         return pd.Series(caps, index=out_index, name="turnover_cap")
 
     def _resolve_turnover_cap_regimes(
