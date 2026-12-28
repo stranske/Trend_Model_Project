@@ -67,6 +67,16 @@
       "automerge": false
     },
     {
+      "description": "Streamlit does not accept pyarrow 27 yet. tests/test_renovate_pyarrow_limit.py fails once the pinned Streamlit does; then delete this rule and that test",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchPackageNames": [
+        "pyarrow"
+      ],
+      "allowedVersions": "<27"
+    },
+    {
       "description": "Coordinate the Hypothesis pin with the shared property-test baseline",
       "matchDatasources": [
         "pypi"
