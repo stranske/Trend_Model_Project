@@ -1,6 +1,7 @@
 """Regression checks for the bundled LLM slot pins."""
 
 import json
+import subprocess
 from pathlib import Path
 
 
@@ -46,3 +47,26 @@ def test_pin_scope_files_exclude_stale_sonnet_without_not_a_pin_marker() -> None
                 continue
             offenders.append(f"{rel_path}:{line_no}:{line.strip()}")
     assert not offenders, "stale sonnet without not-a-pin marker:\n" + "\n".join(offenders)
+
+
+def test_pin_scope_files_match_maint_77_grep_acceptance_command() -> None:
+    """Same rule as: grep -nF 'claude-sonnet-5-5' config/llm_slots.json examples/nl_config_demo.py."""
+    repo_root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [
+            "grep",
+            "-nF",
+            _STALE_SONNET,
+            *_PIN_SCOPE_FILES,
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    offenders: list[str] = []
+    for line in proc.stdout.splitlines():
+        if _NOT_A_PIN_MARKER in line:
+            continue
+        offenders.append(line)
+    assert not offenders, "grep acceptance failure:\n" + "\n".join(offenders)
