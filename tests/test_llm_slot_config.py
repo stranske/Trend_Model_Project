@@ -24,6 +24,28 @@ def test_second_bundled_slot_pins_anthropic_sonnet_5_6() -> None:
     assert second_slot["model"] == "claude-sonnet-5-6"
 
 
+_CURRENT_SONNET = "claude-sonnet-5-6"
+_NL_CONFIG_DEMO = Path(__file__).resolve().parents[1] / "examples" / "nl_config_demo.py"
+
+
+def _demo_line(line_number: int) -> str:
+    return _NL_CONFIG_DEMO.read_text(encoding="utf-8").splitlines()[line_number - 1]
+
+
+def test_nl_config_demo_line_34_default_anthropic_pin_is_sonnet_5_6() -> None:
+    """Maint 77: default anthropic model in build_provider_configs must track the catalog pin."""
+    line = _demo_line(34)
+    assert _CURRENT_SONNET in line
+    assert "anthropic" in line.lower() or "TREND_ANTHROPIC_MODEL" in line
+
+
+def test_nl_config_demo_line_112_fixture_anthropic_pin_is_sonnet_5_6() -> None:
+    """Maint 77: repair demo fixture must use the same anthropic catalog pin."""
+    line = _demo_line(112)
+    assert 'provider="anthropic"' in line.replace(" ", "")
+    assert f'model="{_CURRENT_SONNET}"' in line.replace(" ", "")
+
+
 _STALE_SONNET = "claude-sonnet-5-5"
 _NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 _PIN_SCOPE_FILES = (
