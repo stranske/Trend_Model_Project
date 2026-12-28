@@ -19,7 +19,8 @@ flowchart LR
 - **PR checks:** [Gate](../../.github/workflows/pr-00-gate.yml) fans out to the reusable Python CI matrix and Docker smoke tests before its inline `summary` job publishes the commit status and PR comment. The **Gate summary job** keeps that follow-up comment updated with the latest artifacts.
 - **Autofix path:** When invoked directly, autofix workflows can stage hygiene fixes or generate patch artifacts; they are no longer triggered automatically after Gate completes.
 - **Agent delivery.** [Agents Issue Intake](../../.github/workflows/agents-issue-intake.yml) handles assignment labels and manual bootstrap. The shared opener claims eligible issues and starts a worker. The shared closer checks the PR head, required checks and review before merge. [Verifier follow-ups](../../.github/workflows/agents-verify-to-new-pr.yml) return via ordinary issues.
-- **Health checks:** Scheduled health jobs keep the automation ecosystem aligned and provide drift detection, enforcement snapshots, and security scanning.
+- **Health checks:** Scheduled workflows in [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml), [`agents-pr-health.yml`](../../.github/workflows/agents-pr-health.yml), [`baseline-report.yml`](../../.github/workflows/baseline-report.yml), [`backplane-conformance.yml`](../../.github/workflows/backplane-conformance.yml), [`interop-producer-check.yml`](../../.github/workflows/interop-producer-check.yml), [`interop-self-check.yml`](../../.github/workflows/interop-self-check.yml), [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml), [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml), and [`settings-effectiveness.yml`](../../.github/workflows/settings-effectiveness.yml) keep the automation ecosystem aligned and provide drift detection, enforcement snapshots, and security scanning.
+- **Autofix workflows:** [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs and applies automated fixes.
 
 Start with the [Workflow System Overview](WORKFLOW_SYSTEM.md) for the
 bucket-level summary, the [keep vs retire roster](WORKFLOW_SYSTEM.md#final-topology-keep-vs-retire), and policy checklist. Return
@@ -79,6 +80,12 @@ The gate uses the shared `.github/scripts/detect-changes.js` helper to decide wh
 
 ## Autofix & Maintenance
 
+* [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs, applies automated fixes via ruff, and pushes autofix branches when the autofix label is present.
+* [`dependabot-auto-lock.yml`](../../.github/workflows/dependabot-auto-lock.yml) automatically locks Dependabot dependencies.
+* [`maint-76-claude-code-review.yml`](../../.github/workflows/maint-76-claude-code-review.yml) performs Claude code reviews.
+* [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) creates bounded repair issues for documentation drift.
+* [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml) periodically verifies that the latest Gate run meets baseline coverage expectations.
+
 ## Agents Control Plane
 
 The local agent surface combines entry points, routers, and callable-only components:
@@ -88,39 +95,48 @@ The local agent surface combines entry points, routers, and callable-only compon
 * [`agents-80-pr-event-hub.yml`](../../.github/workflows/agents-80-pr-event-hub.yml) routes PR events, and [`agents-81-gate-followups.yml`](../../.github/workflows/agents-81-gate-followups.yml) owns Gate follow-up and guarded delivery.
 * [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml) periodically re-evaluates stalled non-draft agent PRs.
 * [`agents-guard.yml`](../../.github/workflows/agents-guard.yml) applies repository-level guardrails before agent workflows run.
-* [`autofix.yml`](../../.github/workflows/autofix.yml) detects formatting failures in agent PRs, applies automated fixes via ruff, and pushes autofix branches when the autofix label is present.
 * [`agents-auto-label.yml`](../../.github/workflows/agents-auto-label.yml) manages automatic label assignment for issues only.
 * [`agents-dedup.yml`](../../.github/workflows/agents-dedup.yml) checks new issues and posts a warning about possible duplicates.
 * [`agents-guard-fork-status.yml`](../../.github/workflows/agents-guard-fork-status.yml) monitors and guards fork status for agent operations.
 * [`agents-issue-format-guard.yml`](../../.github/workflows/agents-issue-format-guard.yml) enforces issue format requirements for agent processing.
 * [`agents-issue-optimizer.yml`](../../.github/workflows/agents-issue-optimizer.yml) optimizes issue assignment and processing.
 * [`agents-keepalive-loop-reporter.yml`](../../.github/workflows/agents-keepalive-loop-reporter.yml) reports keepalive loop status.
-* [`agents-pr-health.yml`](../../.github/workflows/agents-pr-health.yml) monitors PR health for agent operations.
 * [`agents-user-review.yml`](../../.github/workflows/agents-user-review.yml) manages user review workflows.
 * [`agents-verifier.yml`](../../.github/workflows/agents-verifier.yml) verifies agent operations and results.
-* [`agents-weekly-metrics.yml`](../../.github/workflows/agents-weekly-metrics.yml) generates weekly metrics reports for agent operations.
 
 ## Repository Health Checks
 
 Scheduled health jobs keep the automation ecosystem aligned:
 
+* [`agents-keepalive-sweep.yml`](../../.github/workflows/agents-keepalive-sweep.yml) periodically re-evaluates stalled non-draft agent PRs.
+* [`agents-pr-health.yml`](../../.github/workflows/agents-pr-health.yml) monitors PR health for agent operations on a schedule.
+* [`agents-weekly-metrics.yml`](../../.github/workflows/agents-weekly-metrics.yml) generates weekly metrics reports for agent operations.
 * [`backplane-conformance.yml`](../../.github/workflows/backplane-conformance.yml) validates backplane conformance.
 * [`baseline-report.yml`](../../.github/workflows/baseline-report.yml) generates baseline reports for CI metrics.
-* [`claude.yml`](../../.github/workflows/claude.yml) manages Claude-related workflows.
-* [`cross-repo-smoke.yml`](../../.github/workflows/cross-repo-smoke.yml) runs cross-repository smoke tests.
-* [`dependabot-auto-lock.yml`](../../.github/workflows/dependabot-auto-lock.yml) automatically locks Dependabot dependencies.
 * [`interop-producer-check.yml`](../../.github/workflows/interop-producer-check.yml) checks interop producer conformance.
 * [`interop-self-check.yml`](../../.github/workflows/interop-self-check.yml) performs interop self-checks.
-* [`list-llm-models.yml`](../../.github/workflows/list-llm-models.yml) lists LLM models.
-* [`maint-76-claude-code-review.yml`](../../.github/workflows/maint-76-claude-code-review.yml) performs Claude code reviews.
 * [`maint-87-docs-drift-fix-agent.yml`](../../.github/workflows/maint-87-docs-drift-fix-agent.yml) creates bounded repair issues for documentation drift.
-* [`pages-wasm-demo.yml`](../../.github/workflows/pages-wasm-demo.yml) manages WASM demo pages.
+* [`maint-coverage-guard.yml`](../../.github/workflows/maint-coverage-guard.yml) periodically verifies that the latest Gate run meets baseline coverage expectations.
+* [`settings-effectiveness.yml`](../../.github/workflows/settings-effectiveness.yml) checks settings effectiveness.
+
+## PR Integration Tests
+
+* [`ci.yml`](../../.github/workflows/ci.yml) runs the shared Python CI matrix on pushes to `main`.
+* [`cross-repo-smoke.yml`](../../.github/workflows/cross-repo-smoke.yml) runs cross-repository smoke tests.
 * [`pr-00-gate-fork-status.yml`](../../.github/workflows/pr-00-gate-fork-status.yml) monitors fork status for Gate operations.
 * [`pr-13-mc-viz-integration.yml`](../../.github/workflows/pr-13-mc-viz-integration.yml) runs MC viz integration tests.
 * [`pr-46-dependency-repair-contract.yml`](../../.github/workflows/pr-46-dependency-repair-contract.yml) validates dependency repair contracts.
 * [`pr-docker-smoke.yml`](../../.github/workflows/pr-docker-smoke.yml) runs Docker smoke tests for PRs.
-* [`reusable-pr-context.yml`](../../.github/workflows/reusable-pr-context.yml) provides reusable PR context.
-* [`settings-effectiveness.yml`](../../.github/workflows/settings-effectiveness.yml) checks settings effectiveness.
+
+## Demo & Pages
+
+* [`claude.yml`](../../.github/workflows/claude.yml) manages Claude-related workflows.
+* [`list-llm-models.yml`](../../.github/workflows/list-llm-models.yml) lists LLM models.
+* [`pages-wasm-demo.yml`](../../.github/workflows/pages-wasm-demo.yml) manages WASM demo pages.
 * [`streamlit-param-sweep.yml`](../../.github/workflows/streamlit-param-sweep.yml) performs parameter sweeps for Streamlit.
+
+## Reusable Workflows
+
+* [`reusable-pr-context.yml`](../../.github/workflows/reusable-pr-context.yml) provides reusable PR context.
 
 Together these workflows define the CI surface area referenced by Gate and the Gate summary job, keeping the automation stack observable, testable, and easier to evolve.
