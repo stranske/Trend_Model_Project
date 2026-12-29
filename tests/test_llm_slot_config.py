@@ -92,6 +92,10 @@ def test_pin_scope_files_match_maint_77_grep_acceptance() -> None:
         text=True,
         check=False,
     )
+    assert proc.returncode in (
+        0,
+        1,
+    ), f"grep failed with exit {proc.returncode}: {proc.stderr.strip()}"
     grep_offenders = [line for line in proc.stdout.splitlines() if _NOT_A_PIN_MARKER not in line]
     assert not offenders, "stale sonnet without not-a-pin marker:\n" + "\n".join(offenders)
     assert not grep_offenders, "grep acceptance failure:\n" + "\n".join(grep_offenders)
