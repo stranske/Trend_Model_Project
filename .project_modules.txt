@@ -6,3 +6,6 @@ conftest
 harness
 invariants
 manifest
+# .github/scripts/restore_branch_snapshots.py: retired in Workflows (issue 6482), so the
+# synced script no longer lists it; this repo still has the file and its test.
+restore_branch_snapshots
