@@ -402,7 +402,7 @@ python-dateutil==4.0.0
     #   pandas
 python-discovery==1.9.16
     # via virtualenv
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via
     #   pydantic-settings
     #   uvicorn
@@ -424,7 +424,7 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.12.23
+regex==2026.12.25
     # via tiktoken
 requests==2.34.2
     # via
