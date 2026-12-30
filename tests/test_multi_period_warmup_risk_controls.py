@@ -154,3 +154,112 @@ def test_warmup_fallback_preserves_exposure_just_below_full_investment() -> None
     invested_total = sum(near_full["fund_weights"].values())
     assert exposure == pytest.approx(expected_exposure, rel=0, abs=1e-12)
     assert invested_total == pytest.approx(full_total * exposure, rel=0, abs=1e-12)
+
+
+def test_warmup_fallback_rebalance_snapshots_keep_volatility_exposure() -> None:
+    returns = _volatile_returns()
+    cfg_high = WarmupRiskConfig()
+    cfg_high.multi_period["out_sample_len"] = 6
+    cfg_high.multi_period["end"] = "2021-12"
+    cfg_high.portfolio["rebalance_freq"] = "Q"
+    cfg_high.portfolio["max_turnover"] = 2.0
+    cfg_high.portfolio["constraints"]["min_weight"] = 0.0
+    cfg_high.portfolio["weighting"] = {"name": "risk_parity"}
+
+    cfg_low = WarmupRiskConfig()
+    cfg_low.multi_period["out_sample_len"] = 6
+    cfg_low.multi_period["end"] = "2021-12"
+    cfg_low.portfolio["rebalance_freq"] = "Q"
+    cfg_low.portfolio["max_turnover"] = 2.0
+    cfg_low.portfolio["constraints"]["min_weight"] = 0.0
+    cfg_low.portfolio["weighting"] = {"name": "risk_parity"}
+    cfg_low.vol_adjust["target_vol"] = 0.02
+
+    high_results = mp_engine.run(cfg_high, returns)
+    low_results = mp_engine.run(cfg_low, returns)
+
+    assert len(low_results) >= 1
+    for high_period, low_period in zip(high_results, low_results, strict=True):
+        exposure = float(low_period["risk_diagnostics"]["exposure"])
+        assert 0.0 < exposure < 1.0
+
+        fund_total = sum(low_period["fund_weights"].values())
+        rebalance_frame = low_period["rebalance_weights"]
+        assert isinstance(rebalance_frame, pd.DataFrame)
+        assert len(rebalance_frame) >= 2
+        row_totals = rebalance_frame.sum(axis=1)
+        assert row_totals.to_numpy() == pytest.approx(
+            np.full(len(rebalance_frame), fund_total), rel=1e-9, abs=1e-12
+        )
+
+        high_frame = high_period["rebalance_weights"]
+        assert isinstance(high_frame, pd.DataFrame)
+        assert row_totals.to_numpy() == pytest.approx(
+            high_frame.sum(axis=1).to_numpy() * exposure, rel=1e-9, abs=1e-12
+        )
+
+        cash_series = low_period["cash_weight_series"]
+        assert cash_series.to_numpy() == pytest.approx(
+            np.full(len(cash_series), 1.0 - fund_total), rel=1e-9, abs=1e-12
+        )
+
+        out_scaled = low_period["out_sample_scaled"]
+        weights_by_date = (
+            rebalance_frame.reindex(out_scaled.index)
+            .ffill()
+            .fillna(0.0)
+            .reindex(columns=out_scaled.columns, fill_value=0.0)
+        )
+        rf_series = returns.set_index("Date")["RF"].reindex(out_scaled.index).fillna(0.0)
+        expected_returns = (out_scaled * weights_by_date).sum(axis=1) + rf_series * cash_series
+        assert low_period["portfolio_user_weight"].to_numpy() == pytest.approx(
+            expected_returns.to_numpy(), rel=1e-9, abs=1e-12
+        )
+        assert not np.allclose(
+            low_period["portfolio_user_weight"].to_numpy(),
+            high_period["portfolio_user_weight"].to_numpy(),
+        )
+
+
+def test_warmup_fallback_custom_rebalance_preserves_weights_and_exposure() -> None:
+    returns = _volatile_returns()
+    cfg_high = WarmupRiskConfig()
+    cfg_high.multi_period["out_sample_len"] = 6
+    cfg_high.multi_period["end"] = "2021-12"
+    cfg_high.portfolio["rebalance_freq"] = "Q"
+    cfg_high.portfolio["max_turnover"] = 2.0
+    cfg_high.portfolio["constraints"]["min_weight"] = 0.0
+    cfg_high.portfolio["weighting"] = {"name": "custom"}
+    cfg_high.portfolio["custom_weights"] = {"FundA": 0.7, "FundB": 0.3, "FundC": 0.2}
+
+    cfg_low = WarmupRiskConfig()
+    cfg_low.multi_period["out_sample_len"] = 6
+    cfg_low.multi_period["end"] = "2021-12"
+    cfg_low.portfolio["rebalance_freq"] = "Q"
+    cfg_low.portfolio["max_turnover"] = 2.0
+    cfg_low.portfolio["constraints"]["min_weight"] = 0.0
+    cfg_low.portfolio["weighting"] = {"name": "custom"}
+    cfg_low.portfolio["custom_weights"] = {"FundA": 0.7, "FundB": 0.3, "FundC": 0.2}
+    cfg_low.vol_adjust["target_vol"] = 0.02
+
+    high_results = mp_engine.run(cfg_high, returns)
+    low_results = mp_engine.run(cfg_low, returns)
+    assert len(low_results) >= 1
+    for high_period, low_period in zip(high_results, low_results, strict=True):
+        exposure = float(low_period["risk_diagnostics"]["exposure"])
+        assert 0.0 < exposure < 1.0
+        fund_weights = low_period["fund_weights"]
+        high_frame = high_period["rebalance_weights"]
+        low_frame = low_period["rebalance_weights"]
+        assert isinstance(high_frame, pd.DataFrame)
+        assert isinstance(low_frame, pd.DataFrame)
+        assert len(low_frame) >= 2
+        for (_, high_row), (_, low_row) in zip(
+            high_frame.iterrows(), low_frame.iterrows(), strict=True
+        ):
+            assert low_row.to_dict() == pytest.approx(fund_weights, rel=1e-9, abs=1e-12)
+            assert low_row.to_dict() == pytest.approx(
+                {k: float(v) * exposure for k, v in high_row.items()},
+                rel=1e-9,
+                abs=1e-12,
+            )

@@ -1681,6 +1681,7 @@ def _build_rebalance_frame(
     ensure_zscore_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
     apply_policy_to_weights_fn: Callable[[pd.DataFrame, pd.Series | None], pd.Series],
     winsorise_settings: Mapping[str, Any] | None = None,
+    fallback_exposure: float = 1.0,
 ) -> pd.DataFrame | None:
     try:
         rebalance_freq = str(cfg.portfolio.get("rebalance_freq", "") or "").strip()
@@ -1688,6 +1689,10 @@ def _build_rebalance_frame(
         rebalance_freq = ""
     if not rebalance_freq or out_df.empty:
         return None
+
+    exposure = (
+        float(np.clip(fallback_exposure, 0.0, 1.0)) if np.isfinite(fallback_exposure) else 1.0
+    )
 
     try:
         schedule = get_rebalance_dates(out_df.index, rebalance_freq)
@@ -1721,6 +1726,8 @@ def _build_rebalance_frame(
                         )
                     if weighting_scheme == "custom":
                         w_series = effective_w.reindex(realised_holdings).fillna(0.0)
+                        if 0.0 < exposure < 1.0:
+                            w_series = w_series / exposure
                     elif use_risk_weighting and risk_weight_engine is not None:
                         prepared = _prepare_returns_frame(rolling_window)
                         cov = prepared.cov()
@@ -1757,6 +1764,9 @@ def _build_rebalance_frame(
                     total = float(bounded.sum())
                     if total > 1e-12 and abs(total - 1.0) <= 1e-8:
                         bounded = bounded / total
+                    if exposure != 1.0:
+                        bounded = bounded * exposure
+                        bounded = bounded[bounded.abs() > 1e-12]
                     w_row = bounded
                     prev_reb_w = w_row
                 except Exception:  # pragma: no cover - best-effort only
@@ -4413,9 +4423,10 @@ def _run_threshold_hold_multi_periods(
         # Some pipeline fallbacks can yield a populated-but-zero weight mapping.
         # Treat that as unusable and fall back to the intended weights.
         used_intended_weight_fallback = used_pipeline_weights and effective_w.empty
+        fallback_exposure = 1.0
         if used_intended_weight_fallback:
-            exposure = _risk_exposure_from_payload(res_dict)
-            effective_w = final_w.copy() * exposure
+            fallback_exposure = _risk_exposure_from_payload(res_dict)
+            effective_w = final_w.copy() * fallback_exposure
             effective_w = effective_w[effective_w.abs() > eps]
             if drop_cols:
                 effective_w = effective_w.drop(labels=list(drop_cols), errors="ignore")
@@ -4569,6 +4580,7 @@ def _run_threshold_hold_multi_periods(
             ensure_zscore_fn=_ensure_zscore,
             apply_policy_to_weights_fn=_apply_policy_to_weights,
             winsorise_settings=winsorise_settings,
+            fallback_exposure=fallback_exposure,
         )
         if rebalance_frame is not None:
             res_dict["rebalance_weights"] = rebalance_frame
