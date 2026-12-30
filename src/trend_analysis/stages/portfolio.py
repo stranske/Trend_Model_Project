@@ -754,10 +754,10 @@ def _compute_weights_and_stats(
             scale_factors=scale_factors,
         )
 
-    # The risk controls may leave part of the portfolio in cash (a volatility
-    # target below realised volatility). The weight policy renormalises to 1.0,
-    # so remember the invested total and do not let the policy raise it.
-    risk_total = float(weights_series.sum()) if long_only else 0.0
+    # A volatility target below realised volatility leaves part of the portfolio
+    # in cash. The weight policy renormalises to 1.0, so cap it at that exposure.
+    # This only ever scales weights down, so no constraint can be newly broken.
+    risk_total = getattr(risk_diagnostics, "exposure", 1.0) if long_only else 1.0
 
     policy_cfg = dict(weight_policy or {})
     policy_mode = str(policy_cfg.get("mode", policy_cfg.get("policy", "drop"))).lower()
@@ -793,7 +793,7 @@ def _compute_weights_and_stats(
         .fillna(0.0)
     )
 
-    if np.isfinite(risk_total) and 0.0 < risk_total < 1.0 - 1e-10:
+    if risk_total < 1.0 - 1e-10:
         target_total = risk_total if target_total is None else min(target_total, risk_total)
 
     if target_total is not None:
@@ -958,6 +958,7 @@ def _compute_weights_and_stats(
             turnover=dated_turnover,
             turnover_value=turnover_value,
             scale_factors=risk_diagnostics.scale_factors,
+            exposure=getattr(risk_diagnostics, "exposure", 1.0),
         )
 
     in_user_stats = _compute_stats(
