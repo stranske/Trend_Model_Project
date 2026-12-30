@@ -129,8 +129,8 @@ SETTINGS_TO_TEST: list[SettingTest] = [
     # === Risk Settings ===
     SettingTest(
         name="risk_target",
-        baseline_value=0.10,
-        test_value=0.20,
+        baseline_value=0.02,
+        test_value=0.04,
         category="Risk",
         expected_metric="portfolio_volatility",
         expected_direction="increase",
@@ -1195,6 +1195,25 @@ def run_single_test(
             test_state["rank_pct"] = 0.20  # Ensure meaningful selection
         elif setting.test_value == "random":
             test_state["random_seed"] = 42  # Ensure reproducibility
+
+    # The threshold gate is hard: with the default z >= 1 only a few funds
+    # qualify and no fund-count setting can bind. selection_count is a top-N
+    # setting; the multi-period caps need a threshold that admits more funds.
+    # (0.01, not 0: the config builder reads a zero threshold as unset.)
+    if setting.name == "selection_count":
+        baseline_state["inclusion_approach"] = "top_n"
+        test_state["inclusion_approach"] = "top_n"
+
+    if setting.name in ["mp_max_funds", "mp_min_funds"]:
+        baseline_state["z_entry_soft"] = 0.01
+        test_state["z_entry_soft"] = 0.01
+
+    # A 63-period signal never warms up on this monthly demo data. The pipeline
+    # then returns all-zero weights and the multi-period engine falls back to its
+    # intended weights, which carry no volatility targeting.
+    if setting.name == "risk_target":
+        baseline_state["signal_window"] = 12
+        test_state["signal_window"] = 12
 
     # min_weight constraint needs non-equal weighting to have observable effect
     if setting.name == "min_weight":

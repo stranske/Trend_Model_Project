@@ -180,3 +180,13 @@ def test_turnover_respects_exposure_scaled_final_weights() -> None:
     realised_turnover = float((final_weights - prev).abs().sum())
     assert realised_turnover <= 0.01 + 1e-9
     assert diagnostics.turnover_value <= 0.01 + 1e-9
+
+
+def test_weight_policy_does_not_reinvest_the_volatility_cash_leg() -> None:
+    low, _ = _analysis_with_heterogeneous_returns(target_vol=0.005)
+    high, _ = _analysis_with_heterogeneous_returns(target_vol=0.01)
+
+    low_total = sum(low["fund_weights"].values())
+    high_total = sum(high["fund_weights"].values())
+    assert low_total < high_total < 1.0
+    assert np.isclose(high_total, 2.0 * low_total)

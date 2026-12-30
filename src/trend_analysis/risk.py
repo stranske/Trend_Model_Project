@@ -367,7 +367,13 @@ def compute_constrained_weights(
     constrained, turnover_value = _enforce_turnover_cap(constrained, prev_series, max_turnover)
     constrained = constrained.reindex(base.index, fill_value=0.0)
     _assert_group_caps_after_turnover(constrained, group_caps, groups)
+    # Dropping positions must not move their weight to cash: spread it over the
+    # survivors so the invested total (the volatility exposure) is unchanged.
+    invested = float(constrained.sum())
     constrained = _enforce_max_active(constrained, max_active_positions)
+    remaining = float(constrained.sum())
+    if remaining > 0 and invested > remaining:
+        constrained = constrained * (invested / remaining)
 
     portfolio_returns = aligned_returns.mul(constrained, axis=1).sum(axis=1)
     portfolio_vol = realised_volatility(
