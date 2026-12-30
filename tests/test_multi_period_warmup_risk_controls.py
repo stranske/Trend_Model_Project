@@ -111,7 +111,7 @@ def _invested_total(result: dict[str, object]) -> float:
     return float(sum(float(v) for v in weights.values()))
 
 
-def test_warmup_fallback_keeps_volatility_target() -> None:
+def test_warmup_fallback_keeps_volatility_target(monkeypatch: pytest.MonkeyPatch) -> None:
     returns = _volatile_returns()
     cfg_high = WarmupRiskConfig()
     cfg_low = WarmupRiskConfig()
@@ -143,25 +143,17 @@ def test_warmup_fallback_keeps_volatility_target() -> None:
         if exposure < 1.0 - 1e-6:
             assert np.isclose(high_invested, exposure, rtol=0.05, atol=0.05)
 
-
-def test_warmup_fallback_exposure_scales_weights(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Regression: removing exposure scaling must reduce invested totals."""
-
-    returns = _volatile_returns()
-    cfg = WarmupRiskConfig()
-    cfg.vol_adjust["target_vol"] = 0.02
-
-    baseline = _invested_total(_warmup_period(mp_engine.run(cfg, returns)))
-
+    # Regression: fallback must scale intended weights by risk exposure.
+    baseline = low_invested
     original = mp_engine._risk_exposure_from_payload
 
     def _unit_exposure(_payload: object) -> float:
         return 1.0
 
     monkeypatch.setattr(mp_engine, "_risk_exposure_from_payload", _unit_exposure)
-    broken = _invested_total(_warmup_period(mp_engine.run(cfg, returns)))
-    assert broken > baseline + 1e-4
+    without_exposure = _invested_total(_warmup_period(mp_engine.run(cfg_low, returns)))
+    assert without_exposure > baseline + 1e-4
 
     monkeypatch.setattr(mp_engine, "_risk_exposure_from_payload", original)
-    restored = _invested_total(_warmup_period(mp_engine.run(cfg, returns)))
+    restored = _invested_total(_warmup_period(mp_engine.run(cfg_low, returns)))
     assert np.isclose(restored, baseline, rtol=1e-5, atol=1e-6)
