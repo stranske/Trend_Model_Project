@@ -1193,6 +1193,7 @@ def _assemble_analysis_output(
                 "turnover": computation.risk_diagnostics.turnover,
                 "turnover_value": computation.risk_diagnostics.turnover_value,
                 "scale_factors": computation.risk_diagnostics.scale_factors,
+                "exposure": float(getattr(computation.risk_diagnostics, "exposure", 1.0)),
                 "final_weights": computation.weights_series,
             },
             "signal_frame": computation.signal_frame,
