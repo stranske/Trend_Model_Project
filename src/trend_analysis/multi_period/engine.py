@@ -4412,7 +4412,8 @@ def _run_threshold_hold_multi_periods(
 
         # Some pipeline fallbacks can yield a populated-but-zero weight mapping.
         # Treat that as unusable and fall back to the intended weights.
-        if used_pipeline_weights and effective_w.abs().sum() <= eps:
+        used_intended_weight_fallback = used_pipeline_weights and effective_w.empty
+        if used_intended_weight_fallback:
             exposure = _risk_exposure_from_payload(res_dict)
             effective_w = final_w.copy() * exposure
             effective_w = effective_w[effective_w.abs() > eps]
@@ -4432,7 +4433,8 @@ def _run_threshold_hold_multi_periods(
             keep = effective_w.abs().sort_values(ascending=False).head(max_funds).index
             effective_w = effective_w.reindex(keep)
 
-        if not effective_w.empty:
+        # The fallback weights are already decimal and must retain their exposure.
+        if not used_intended_weight_fallback and not effective_w.empty:
             total = float(effective_w.sum())
             if total > eps:
                 # Pipeline weights are often expressed in percent (sum≈100).

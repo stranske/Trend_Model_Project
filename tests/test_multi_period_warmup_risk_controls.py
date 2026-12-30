@@ -126,3 +126,25 @@ def test_warmup_fallback_keeps_volatility_target() -> None:
             assert "held entirely in cash" not in message
             assert "intended holdings" in message
             assert "trend signals were not applied" in message
+
+
+def test_warmup_fallback_preserves_exposure_just_below_full_investment() -> None:
+    returns = _volatile_returns()
+    cfg = WarmupRiskConfig()
+    fully_invested = mp_engine.run(cfg, returns)[0]
+
+    binding_target = 0.02
+    cfg.vol_adjust["target_vol"] = binding_target
+    binding = mp_engine.run(cfg, returns)[0]
+    # Calibrate the next target against the first period's uncapped volatility.
+    uncapped_vol = binding_target / binding["risk_diagnostics"]["exposure"]
+
+    expected_exposure = 1.0 - 5e-9
+    cfg.vol_adjust["target_vol"] = uncapped_vol * expected_exposure
+    near_full = mp_engine.run(cfg, returns)[0]
+
+    exposure = near_full["risk_diagnostics"]["exposure"]
+    full_total = sum(fully_invested["fund_weights"].values())
+    invested_total = sum(near_full["fund_weights"].values())
+    assert exposure == pytest.approx(expected_exposure, rel=0, abs=1e-12)
+    assert invested_total == pytest.approx(full_total * exposure, rel=0, abs=1e-12)
