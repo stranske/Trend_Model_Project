@@ -363,30 +363,70 @@ def test_mixed_currency_or_fee_basis_in_fund_monthly_returns(tmp_path: Path) -> 
     del missing_basis["facts"][0]["return_basis"]
     missing_basis_path = tmp_path / "missing_basis.json"
     missing_basis_path.write_text(json.dumps(missing_basis), encoding="utf-8")
-    with pytest.raises(ValueError, match="return_basis"):
+    with pytest.raises(ValueError) as exc_info:
         load_fact_set_returns_with_frequency(missing_basis_path)
+    assert "facts[0]" in str(exc_info.value)
+    assert "missing required return_basis" in str(exc_info.value)
 
     missing_currency = json.loads(json.dumps(base_payload))
     del missing_currency["facts"][0]["currency"]
     missing_currency_path = tmp_path / "missing_currency.json"
     missing_currency_path.write_text(json.dumps(missing_currency), encoding="utf-8")
-    with pytest.raises(ValueError, match="currency"):
+    with pytest.raises(ValueError) as exc_info:
         load_fact_set_returns_with_frequency(missing_currency_path)
+    assert "facts[0]" in str(exc_info.value)
+    assert "missing required currency" in str(exc_info.value)
 
     # Case 5: invalid casing/values on return_basis or currency are rejected.
     invalid_basis = json.loads(json.dumps(base_payload))
     invalid_basis["facts"][0]["return_basis"] = "NET"
     invalid_basis_path = tmp_path / "invalid_basis.json"
     invalid_basis_path.write_text(json.dumps(invalid_basis), encoding="utf-8")
-    with pytest.raises(ValueError, match="return_basis"):
+    with pytest.raises(ValueError) as exc_info:
         load_fact_set_returns_with_frequency(invalid_basis_path)
+    err_basis = str(exc_info.value)
+    assert "facts[0]" in err_basis
+    assert "'NET'" in err_basis
+    assert "missing" not in err_basis
+    assert "inconsistent" not in err_basis
 
     invalid_currency = json.loads(json.dumps(base_payload))
     invalid_currency["facts"][0]["currency"] = "usd"
     invalid_currency_path = tmp_path / "invalid_currency.json"
     invalid_currency_path.write_text(json.dumps(invalid_currency), encoding="utf-8")
-    with pytest.raises(ValueError, match="currency"):
+    with pytest.raises(ValueError) as exc_info:
         load_fact_set_returns_with_frequency(invalid_currency_path)
+    err_currency = str(exc_info.value)
+    assert "facts[0]" in err_currency
+    assert "'usd'" in err_currency
+    assert "missing" not in err_currency
+    assert "inconsistent" not in err_currency
+
+    all_invalid_basis = json.loads(json.dumps(base_payload))
+    for fact in all_invalid_basis["facts"]:
+        fact["return_basis"] = "NET"
+    all_invalid_basis_path = tmp_path / "all_invalid_basis.json"
+    all_invalid_basis_path.write_text(json.dumps(all_invalid_basis), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(all_invalid_basis_path)
+    err_all_basis = str(exc_info.value)
+    assert "facts[0]" in err_all_basis
+    assert "'NET'" in err_all_basis
+    assert "found: []" not in err_all_basis
+    assert "inconsistent" not in err_all_basis
+
+    all_invalid_currency = json.loads(json.dumps(base_payload))
+    for fact in all_invalid_currency["facts"]:
+        fact["currency"] = "usd"
+    all_invalid_currency_path = tmp_path / "all_invalid_currency.json"
+    all_invalid_currency_path.write_text(json.dumps(all_invalid_currency), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(all_invalid_currency_path)
+    err_all_currency = str(exc_info.value)
+    assert "facts[0]" in err_all_currency
+    assert "'usd'" in err_all_currency
+    assert "found: []" not in err_all_currency
+    assert "inconsistent" not in err_all_currency
 
     # Case 6: non-string / unhashable return_basis or currency values are rejected with ValueError.
     for field, bad_value in (
@@ -401,8 +441,14 @@ def test_mixed_currency_or_fee_basis_in_fund_monthly_returns(tmp_path: Path) -> 
         non_string["facts"][0][field] = bad_value
         non_string_path = tmp_path / f"non_string_{field}_{type(bad_value).__name__}.json"
         non_string_path.write_text(json.dumps(non_string), encoding="utf-8")
-        with pytest.raises(ValueError, match=field):
+        with pytest.raises(ValueError) as exc_info:
             load_fact_set_returns_with_frequency(non_string_path)
+        err = str(exc_info.value)
+        assert "facts[0]" in err
+        assert repr(bad_value) in err
+        assert "inconsistent" not in err
+        if bad_value is not None:
+            assert "missing required" not in err
 
     # Case 7: entity_ref filtering still rejects mixed metadata on the requested entity,
     # while ignoring an unrelated entity whose metadata is mixed.

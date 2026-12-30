@@ -620,7 +620,15 @@ def test_missing_or_invalid_metadata_is_refused(
     )
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
-    assert f"{field} (found: [])" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "facts[0]" in err
+    if value is None:
+        assert f"missing required {field}" in err
+    elif field == "return_basis":
+        assert f"return_basis must be one of gross, net, got {value!r}" in err
+    else:
+        assert f"currency must be a 3-letter uppercase ISO code, got {value!r}" in err
+    assert "found: []" not in err
     assert not (out_dir / "facts.json").exists()
     assert not (out_dir / "metrics.json").exists()
 
@@ -698,7 +706,7 @@ def test_mixed_return_basis_is_refused(tmp_path: Path, capsys: pytest.CaptureFix
     out_dir = tmp_path / "out"
     assert main([str(input_facts), "--out", str(out_dir)]) == 2
     err = capsys.readouterr().err
-    assert "inconsistent or missing return_basis (found: ['gross', 'net'])" in err
+    assert "inconsistent return_basis (found: ['gross', 'net'])" in err
     assert not (out_dir / "facts.json").exists()
 
 
