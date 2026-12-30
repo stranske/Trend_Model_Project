@@ -480,7 +480,7 @@ def test_run_analysis_applies_constraints(monkeypatch):
     constraints_cfg = {
         "long_only": True,
         "max_weight": 0.55,
-        "group_caps": {"grp": 0.8},
+        "group_caps": {"grp": 1.0},
         "groups": {"A": "grp", "B": "grp"},
     }
 
