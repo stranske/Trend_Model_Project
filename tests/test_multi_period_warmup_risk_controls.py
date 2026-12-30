@@ -119,8 +119,14 @@ def test_warmup_fallback_keeps_volatility_target() -> None:
         )
 
         for period in (high_period, low_period):
+            pipeline_weights = period["risk_diagnostics"]["final_weights"]
+            assert not pipeline_weights.empty
+            assert pipeline_weights.eq(0.0).all()
+
             warmup = period["signal_warmup"]
             assert warmup["code"] == WARNING_CODE
+            assert warmup["window"] == 63
+            assert max(warmup["available_periods"].values()) < warmup["min_periods"]
             assert warmup["all_cash"] is False
             message = warmup["message"].lower()
             assert "held entirely in cash" not in message
