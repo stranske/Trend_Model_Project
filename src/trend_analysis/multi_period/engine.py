@@ -739,6 +739,45 @@ def _coerce_export_turnover_scalar(result: Mapping[str, Any]) -> None:
     cast(dict[str, Any], result)["turnover"] = scalar_turnover
 
 
+def _risk_exposure_from_payload(res_dict: Mapping[str, Any]) -> float:
+    """Return volatility-target exposure from a pipeline period payload."""
+
+    risk_diag = res_dict.get("risk_diagnostics")
+    if not isinstance(risk_diag, Mapping):
+        return 1.0
+    raw = risk_diag.get("exposure", 1.0)
+    if isinstance(raw, (int, float, np.floating)):
+        candidate = float(raw)
+        if np.isfinite(candidate):
+            return float(np.clip(candidate, 0.0, 1.0))
+    return 1.0
+
+
+def _patch_signal_warmup_intended_weight_fallback(
+    res_dict: dict[str, Any], effective_w: pd.Series, *, eps: float
+) -> None:
+    """Align warmup diagnostics when published weights use the MP fallback."""
+
+    warmup = res_dict.get("signal_warmup")
+    if not isinstance(warmup, Mapping):
+        return
+    invested = float(effective_w.abs().sum())
+    if invested <= eps:
+        return
+    patched = dict(warmup)
+    patched["all_cash"] = False
+    base_msg = str(patched.get("message", "")).replace(
+        "The portfolio is held entirely in cash.",
+        "",
+    )
+    outcome = (
+        "Published weights use the intended holdings scaled for the volatility "
+        "target because trend signals were not applied."
+    )
+    patched["message"] = f"{base_msg.strip()} {outcome}"
+    res_dict["signal_warmup"] = patched
+
+
 def _assemble_period_result(
     *,
     result: dict[str, Any],
@@ -4372,8 +4411,11 @@ def _run_threshold_hold_multi_periods(
 
         # Some pipeline fallbacks can yield a populated-but-zero weight mapping.
         # Treat that as unusable and fall back to the intended weights.
+        used_intended_weight_fallback = False
         if used_pipeline_weights and effective_w.abs().sum() <= eps:
-            effective_w = final_w.copy()
+            used_intended_weight_fallback = True
+            exposure = _risk_exposure_from_payload(res_dict)
+            effective_w = final_w.copy() * exposure
             effective_w = effective_w[effective_w.abs() > eps]
             if drop_cols:
                 effective_w = effective_w.drop(labels=list(drop_cols), errors="ignore")
@@ -4383,6 +4425,8 @@ def _run_threshold_hold_multi_periods(
                     labels=[c for c in effective_w.index if str(c) not in manual_set],
                     errors="ignore",
                 )
+            if used_intended_weight_fallback:
+                _patch_signal_warmup_intended_weight_fallback(res_dict, effective_w, eps=eps)
 
         # Enforce max_funds contract on realised holdings.
         # This guards against any upstream components returning extra positions.

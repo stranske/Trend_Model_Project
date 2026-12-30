@@ -816,9 +816,10 @@ def _compute_weights_and_stats(
             cash_weight = 0.0
 
     if signal_warmup is not None:
-        all_cash = bool(float(weights_series.abs().sum()) <= 1e-12)
+        invested_total = float(weights_series.abs().sum())
+        all_cash = bool(invested_total <= 1e-12)
         outcome = (
-            "The portfolio is held entirely in cash."
+            "Trend signals were not applied to their weights."
             if all_cash
             else f"Their weights were handled by the '{policy_mode}' weight policy."
         )
@@ -1193,6 +1194,7 @@ def _assemble_analysis_output(
                 "turnover": computation.risk_diagnostics.turnover,
                 "turnover_value": computation.risk_diagnostics.turnover_value,
                 "scale_factors": computation.risk_diagnostics.scale_factors,
+                "exposure": float(getattr(computation.risk_diagnostics, "exposure", 1.0)),
                 "final_weights": computation.weights_series,
             },
             "signal_frame": computation.signal_frame,

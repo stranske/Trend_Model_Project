@@ -122,7 +122,7 @@ def test_short_in_sample_emits_warning_not_zero_weights(
         assert warning["all_cash"] is True
         assert "Signal warnings:" in summary
         assert warning["message"] in summary
-        assert "held entirely in cash" in summary
+        assert "trend signals were not applied" in summary.lower()
     else:
         assert all(weights[fund] > 0.0 for fund in FUNDS), weights
         assert warnings == []
