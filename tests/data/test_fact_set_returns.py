@@ -420,7 +420,8 @@ def test_distinct_entities_may_have_distinct_currency_and_fee_basis(tmp_path: Pa
 
 
 def test_io_package_exports_fact_set_returns_helpers() -> None:
-    from trend_analysis.io import load_fact_set_returns as load_returns, periods_per_year as ppy
+    from trend_analysis.io import load_fact_set_returns as load_returns
+    from trend_analysis.io import periods_per_year as ppy
 
     frame = load_returns(FIXTURE)
     assert len(frame) == 24

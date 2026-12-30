@@ -27,6 +27,7 @@ from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FO
 from trend_analysis.export.run_envelope import write_run_envelope
 from trend_analysis.identity import IdentityMap
 from trend_analysis.logging_setup import setup_logging
+from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
 from trend_analysis.reporting.run_artifacts import write_run_artifacts
 from trend_analysis.util.hash import working_run_id
@@ -35,7 +36,6 @@ from trend_analysis.util.json_compat import (
     json_compatible,
     json_primitive,
 )
-from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.util.paths import proj_path
 
 logger = logging.getLogger(__name__)

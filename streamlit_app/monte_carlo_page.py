@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -19,6 +19,11 @@ import streamlit as st
 from streamlit_app.components.data_cache import cache_key_for_frame
 from streamlit_app.components.guardrails import infer_frequency
 from streamlit_app.components.progress_eta import progress_ratio_and_remaining
+from trend.mc.commands import (
+    runner_generates_cash_column,
+    validate_effective_mc_scenario,
+    validate_mc_risk_free_history,
+)
 from trend_analysis.config.ui_mapping import build_config_from_ui_state
 from trend_analysis.monte_carlo.aggregator import aggregate_monte_carlo_results
 from trend_analysis.monte_carlo.export_bundle import save as save_chart_bundle
@@ -26,11 +31,6 @@ from trend_analysis.monte_carlo.registry import (
     ScenarioRegistryEntry,
     list_scenarios,
     load_scenario,
-)
-from trend.mc.commands import (
-    runner_generates_cash_column,
-    validate_effective_mc_scenario,
-    validate_mc_risk_free_history,
 )
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings

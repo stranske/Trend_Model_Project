@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+
 from trend.config_schema import CoreConfigError
 from trend_analysis.config import Config
 from trend_analysis.multi_period import engine as mp_engine
