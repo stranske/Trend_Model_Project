@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -15,6 +16,8 @@ FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 RETURN_ONTOLOGY_KEY = "perf.period_return"
 RETURN_UNIT = "ratio_per_period"
 _ALLOWED_FREQUENCIES = ("D", "W", "M", "Q", "A")
+_RETURN_BASIS_VALUES = frozenset({"net", "gross"})
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _DATE_COLUMN = "Date"
 _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
@@ -43,6 +46,8 @@ def load_fact_set_returns_with_frequency(
     frequency: str | None = None
     rows: list[tuple[date, str, float]] = []
     seen_keys: set[tuple[str, str]] = set()
+    return_basis_by_entity: dict[str, set[str]] = defaultdict(set)
+    currency_by_entity: dict[str, set[str]] = defaultdict(set)
 
     for index, fact in enumerate(facts):
         prefix = f"facts[{index}] "
@@ -65,6 +70,25 @@ def load_fact_set_returns_with_frequency(
 
         if entity_ref is not None and fact_entity != entity_ref:
             continue
+
+        if "return_basis" not in fact:
+            raise ValueError(f"{prefix}missing required return_basis")
+        raw_return_basis = fact["return_basis"]
+        allowed_bases = ", ".join(sorted(_RETURN_BASIS_VALUES))
+        if not isinstance(raw_return_basis, str) or raw_return_basis not in _RETURN_BASIS_VALUES:
+            raise ValueError(
+                f"{prefix}return_basis must be one of {allowed_bases}, got {raw_return_basis!r}"
+            )
+        return_basis_by_entity[fact_entity].add(raw_return_basis)
+
+        if "currency" not in fact:
+            raise ValueError(f"{prefix}missing required currency")
+        raw_currency = fact["currency"]
+        if not isinstance(raw_currency, str) or not _CURRENCY_RE.fullmatch(raw_currency):
+            raise ValueError(
+                f"{prefix}currency must be a 3-letter uppercase ISO code, got {raw_currency!r}"
+            )
+        currency_by_entity[fact_entity].add(raw_currency)
 
         fact_frequency = fact.get("frequency")
         if not isinstance(fact_frequency, str) or fact_frequency not in _ALLOWED_FREQUENCIES:
@@ -98,6 +122,20 @@ def load_fact_set_returns_with_frequency(
 
     if entity_ref is not None and not rows:
         raise ValueError(f"no perf.period_return facts found for entity_ref {entity_ref!r}")
+
+    for fact_entity in sorted(return_basis_by_entity):
+        bases = return_basis_by_entity[fact_entity]
+        if len(bases) != 1:
+            raise ValueError(
+                f"{fact_entity} perf.period_return facts have inconsistent return_basis "
+                f"(found: {sorted(bases)})"
+            )
+        currencies = currency_by_entity[fact_entity]
+        if len(currencies) != 1:
+            raise ValueError(
+                f"{fact_entity} perf.period_return facts have inconsistent currency "
+                f"(found: {sorted(currencies)})"
+            )
 
     rows.sort(key=lambda item: (item[0], item[1]))
     frame = _rows_to_frame(rows)
