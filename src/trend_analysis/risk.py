@@ -231,6 +231,37 @@ def _enforce_max_active(
     return trimmed.reindex(weights.index)
 
 
+def _assert_group_caps_after_turnover(
+    weights: pd.Series,
+    group_caps: Mapping[str, float] | None,
+    groups: Mapping[str, str] | None,
+) -> None:
+    """Fail closed when turnover capping leaves group weights above their caps."""
+
+    if not group_caps or not groups:
+        return
+
+    for group, cap in group_caps.items():
+        try:
+            cap_value = float(cap)
+        except (TypeError, ValueError) as exc:
+            raise optimizer_mod.ConstraintViolation("group_caps values must be numeric") from exc
+        if not np.isfinite(cap_value):
+            raise optimizer_mod.ConstraintViolation("group_caps must be finite")
+        if cap_value < 0:
+            raise optimizer_mod.ConstraintViolation("group_caps must be non-negative")
+
+        group_weight = 0.0
+        for asset, weight in weights.items():
+            if groups.get(asset) == group:
+                group_weight += float(weight)
+        if group_weight > cap_value + NUMERICAL_TOLERANCE_HIGH:
+            raise optimizer_mod.ConstraintViolation(
+                "Group caps cannot be satisfied together with max_turnover: "
+                f"{group!r} weight {group_weight:.6f} exceeds cap {cap_value:.6f}"
+            )
+
+
 def compute_constrained_weights(
     base_weights: Mapping[str, float] | pd.Series,
     returns: pd.DataFrame,
@@ -335,6 +366,7 @@ def compute_constrained_weights(
     constrained = _apply_turnover_penalty(constrained, prev_series, lambda_tc)
     constrained, turnover_value = _enforce_turnover_cap(constrained, prev_series, max_turnover)
     constrained = constrained.reindex(base.index, fill_value=0.0)
+    _assert_group_caps_after_turnover(constrained, group_caps, groups)
     constrained = _enforce_max_active(constrained, max_active_positions)
 
     portfolio_returns = aligned_returns.mul(constrained, axis=1).sum(axis=1)
