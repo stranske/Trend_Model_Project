@@ -46,6 +46,8 @@ class RiskDiagnostics:
     turnover: pd.Series
     turnover_value: float
     scale_factors: pd.Series
+    #: Invested share allowed by the volatility target (1.0 when it does not bind).
+    exposure: float = 1.0
 
 
 def periods_per_year_from_code(code: str | None) -> float:
@@ -394,6 +396,7 @@ def compute_constrained_weights(
         turnover=turnover_series,
         turnover_value=float(turnover_value),
         scale_factors=scale_factors.reindex(constrained.index).fillna(0.0),
+        exposure=exposure,
     )
 
     return constrained, diagnostics
