@@ -122,20 +122,20 @@ def test_warmup_fallback_keeps_volatility_target(monkeypatch: pytest.MonkeyPatch
 
     high_period = _warmup_period(high_results)
     low_period = _warmup_period(low_results)
+    assert low_period["period"] == high_period["period"]
 
     high_invested = _invested_total(high_period)
     low_invested = _invested_total(low_period)
     assert low_invested < high_invested - 1e-4, (low_invested, high_invested)
 
-    warmup = high_period["signal_warmup"]
-    assert isinstance(warmup, dict)
-    assert warmup.get("all_cash") is False
-    message = str(warmup.get("message", ""))
-    assert "held entirely in cash" not in message.lower()
-    assert (
-        "intended holdings" in message.lower()
-        or "trend signals were not applied" in message.lower()
-    )
+    for period in (high_period, low_period):
+        warmup = period["signal_warmup"]
+        assert isinstance(warmup, dict)
+        assert warmup.get("all_cash") is False
+        message = str(warmup.get("message", "")).lower()
+        assert "held entirely in cash" not in message
+        assert "intended holdings" in message
+        assert "trend signals were not applied" in message
 
     risk_diag = high_period.get("risk_diagnostics") or {}
     if isinstance(risk_diag, dict):
