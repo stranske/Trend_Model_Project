@@ -399,6 +399,8 @@ def test_main_rejects_missing_variable_id(
                 "value": 0.01,
                 "unit": "ratio_per_period",
                 "frequency": "M",
+                "return_basis": "net",
+                "currency": "USD",
             }
         ],
     }
@@ -426,6 +428,8 @@ def test_main_rejects_blank_variable_id(tmp_path: Path, capsys: pytest.CaptureFi
                 "value": 0.01,
                 "unit": "ratio_per_period",
                 "frequency": "M",
+                "return_basis": "net",
+                "currency": "USD",
             }
         ],
     }
@@ -455,6 +459,8 @@ def test_main_rejects_non_string_variable_id(
                 "value": 0.01,
                 "unit": "ratio_per_period",
                 "frequency": "M",
+                "return_basis": "net",
+                "currency": "USD",
             }
         ],
     }
@@ -486,6 +492,8 @@ def test_main_rejects_invalid_and_duplicate_variable_ids(
                         "value": 0.01,
                         "unit": "ratio_per_period",
                         "frequency": "M",
+                        "return_basis": "net",
+                        "currency": "USD",
                     }
                 ],
             }
@@ -512,6 +520,8 @@ def test_main_rejects_invalid_and_duplicate_variable_ids(
                         "value": 0.01,
                         "unit": "ratio_per_period",
                         "frequency": "M",
+                        "return_basis": "net",
+                        "currency": "USD",
                     },
                     {
                         "ontology_key": "perf.period_return",
@@ -521,6 +531,8 @@ def test_main_rejects_invalid_and_duplicate_variable_ids(
                         "value": 0.02,
                         "unit": "ratio_per_period",
                         "frequency": "M",
+                        "return_basis": "net",
+                        "currency": "USD",
                     },
                 ],
             }

@@ -327,6 +327,98 @@ def test_unfiltered_two_entity_quarterly_facts_sort_by_date(tmp_path: Path) -> N
         assert actual == expected_by_date
 
 
+def test_mixed_currency_or_fee_basis_in_fund_monthly_returns(tmp_path: Path) -> None:
+    """Mixed currency or fee basis within a single fund's monthly returns must be rejected."""
+    base_payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+    # Case 1: change one fixture month from net USD to gross EUR.
+    both_mixed = json.loads(json.dumps(base_payload))
+    both_mixed["facts"][0]["return_basis"] = "gross"
+    both_mixed["facts"][0]["currency"] = "EUR"
+    both_path = tmp_path / "mixed_basis_and_currency.json"
+    both_path.write_text(json.dumps(both_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns_with_frequency(both_path)
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns(both_path)
+
+    # Case 2: change only fee basis (net -> gross) on one month.
+    basis_mixed = json.loads(json.dumps(base_payload))
+    basis_mixed["facts"][0]["return_basis"] = "gross"
+    basis_path = tmp_path / "mixed_basis.json"
+    basis_path.write_text(json.dumps(basis_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match="return_basis"):
+        load_fact_set_returns_with_frequency(basis_path)
+
+    # Case 3: change only currency (USD -> EUR) on one month.
+    currency_mixed = json.loads(json.dumps(base_payload))
+    currency_mixed["facts"][0]["currency"] = "EUR"
+    currency_path = tmp_path / "mixed_currency.json"
+    currency_path.write_text(json.dumps(currency_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match="currency"):
+        load_fact_set_returns_with_frequency(currency_path)
+
+    # Case 4: missing or invalid return_basis / currency on one month.
+    missing_basis = json.loads(json.dumps(base_payload))
+    del missing_basis["facts"][0]["return_basis"]
+    missing_basis_path = tmp_path / "missing_basis.json"
+    missing_basis_path.write_text(json.dumps(missing_basis), encoding="utf-8")
+    with pytest.raises(ValueError, match="return_basis"):
+        load_fact_set_returns_with_frequency(missing_basis_path)
+
+    missing_currency = json.loads(json.dumps(base_payload))
+    del missing_currency["facts"][0]["currency"]
+    missing_currency_path = tmp_path / "missing_currency.json"
+    missing_currency_path.write_text(json.dumps(missing_currency), encoding="utf-8")
+    with pytest.raises(ValueError, match="currency"):
+        load_fact_set_returns_with_frequency(missing_currency_path)
+
+    # Case 5: invalid casing/values on return_basis or currency are rejected.
+    invalid_basis = json.loads(json.dumps(base_payload))
+    invalid_basis["facts"][0]["return_basis"] = "NET"
+    invalid_basis_path = tmp_path / "invalid_basis.json"
+    invalid_basis_path.write_text(json.dumps(invalid_basis), encoding="utf-8")
+    with pytest.raises(ValueError, match="return_basis"):
+        load_fact_set_returns_with_frequency(invalid_basis_path)
+
+    invalid_currency = json.loads(json.dumps(base_payload))
+    invalid_currency["facts"][0]["currency"] = "usd"
+    invalid_currency_path = tmp_path / "invalid_currency.json"
+    invalid_currency_path.write_text(json.dumps(invalid_currency), encoding="utf-8")
+    with pytest.raises(ValueError, match="currency"):
+        load_fact_set_returns_with_frequency(invalid_currency_path)
+
+
+def test_distinct_entities_may_have_distinct_currency_and_fee_basis(tmp_path: Path) -> None:
+    path = tmp_path / "distinct_entities.json"
+    _write_fact_set(
+        path,
+        [
+            _return_fact(
+                variable_id="var:" + "1" * 64,
+                entity_ref="fund:usd_net",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.01,
+            ),
+            _return_fact(
+                variable_id="var:" + "2" * 64,
+                entity_ref="fund:eur_gross",
+                period_end="2024-01-31",
+                return_basis="gross",
+                currency="EUR",
+                value=0.02,
+            ),
+        ],
+    )
+    frame, frequency = load_fact_set_returns_with_frequency(path)
+    assert frequency == "M"
+    assert list(frame.columns) == ["Date", "fund:eur_gross", "fund:usd_net"]
+    assert frame["fund:usd_net"].iloc[0] == 0.01
+    assert frame["fund:eur_gross"].iloc[0] == 0.02
+
+
 def test_io_package_exports_fact_set_returns_helpers() -> None:
     from trend_analysis.io import load_fact_set_returns as load_returns, periods_per_year as ppy
 

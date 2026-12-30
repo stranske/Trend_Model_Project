@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -15,6 +16,9 @@ FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 RETURN_ONTOLOGY_KEY = "perf.period_return"
 RETURN_UNIT = "ratio_per_period"
 _ALLOWED_FREQUENCIES = ("D", "W", "M", "Q", "A")
+_RETURN_BASIS_VALUES = frozenset({"net", "gross"})
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_MISSING = object()
 _DATE_COLUMN = "Date"
 _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
@@ -43,6 +47,8 @@ def load_fact_set_returns_with_frequency(
     frequency: str | None = None
     rows: list[tuple[date, str, float]] = []
     seen_keys: set[tuple[str, str]] = set()
+    return_basis_by_entity: dict[str, set[object]] = defaultdict(set)
+    currency_by_entity: dict[str, set[object]] = defaultdict(set)
 
     for index, fact in enumerate(facts):
         prefix = f"facts[{index}] "
@@ -91,6 +97,18 @@ def load_fact_set_returns_with_frequency(
                 f"entity_ref {fact_entity!r} and period_end {period_key!r}"
             )
         seen_keys.add(dedupe_key)
+        raw_return_basis = fact.get("return_basis")
+        return_basis_by_entity[fact_entity].add(
+            raw_return_basis
+            if isinstance(raw_return_basis, str) and raw_return_basis in _RETURN_BASIS_VALUES
+            else _MISSING
+        )
+        raw_currency = fact.get("currency")
+        currency_by_entity[fact_entity].add(
+            raw_currency
+            if isinstance(raw_currency, str) and _CURRENCY_RE.fullmatch(raw_currency)
+            else _MISSING
+        )
         rows.append((period_end, fact_entity, value))
 
     if frequency is None:
@@ -98,6 +116,22 @@ def load_fact_set_returns_with_frequency(
 
     if entity_ref is not None and not rows:
         raise ValueError(f"no perf.period_return facts found for entity_ref {entity_ref!r}")
+
+    for fact_entity in sorted(return_basis_by_entity):
+        bases = return_basis_by_entity[fact_entity]
+        if _MISSING in bases or len(bases) != 1:
+            found = sorted(value for value in bases if isinstance(value, str))
+            raise ValueError(
+                f"{fact_entity} perf.period_return facts have inconsistent or missing "
+                f"return_basis (found: {found})"
+            )
+        currencies = currency_by_entity[fact_entity]
+        if _MISSING in currencies or len(currencies) != 1:
+            found = sorted(value for value in currencies if isinstance(value, str))
+            raise ValueError(
+                f"{fact_entity} perf.period_return facts have inconsistent or missing "
+                f"currency (found: {found})"
+            )
 
     rows.sort(key=lambda item: (item[0], item[1]))
     frame = _rows_to_frame(rows)
