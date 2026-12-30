@@ -13,11 +13,12 @@ import yaml
 from trend import cli as trend_cli
 from trend_analysis import pipeline as pipeline_mod
 from trend_analysis.api import run_simulation
-from trend_analysis.config import load, schema_validation, validate_config
+from trend_analysis.config import load, validate_config
 from trend_analysis.config import validation as config_validation
-from trend_analysis.config.schema_generator import generate_schema
-from trend_analysis.config.schema_validation import load_schema, validate_config_data
 from trend_analysis.config.validation import collect_group_constraint_errors
+from trend_analysis.config.schema_generator import generate_schema
+from trend_analysis.config import schema_validation
+from trend_analysis.config.schema_validation import load_schema, validate_config_data
 from trend_analysis.diagnostics import PipelineReasonCode
 
 _USER_GUIDE = Path("docs/UserGuide.md")

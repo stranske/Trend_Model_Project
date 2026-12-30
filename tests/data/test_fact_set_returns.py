@@ -388,6 +388,63 @@ def test_mixed_currency_or_fee_basis_in_fund_monthly_returns(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="currency"):
         load_fact_set_returns_with_frequency(invalid_currency_path)
 
+    # Case 6: non-string / unhashable return_basis or currency values are rejected with ValueError.
+    for field, bad_value in (
+        ("return_basis", None),
+        ("return_basis", 123),
+        ("return_basis", ["net"]),
+        ("currency", None),
+        ("currency", 840),
+        ("currency", ["USD"]),
+    ):
+        non_string = json.loads(json.dumps(base_payload))
+        non_string["facts"][0][field] = bad_value
+        non_string_path = tmp_path / f"non_string_{field}_{type(bad_value).__name__}.json"
+        non_string_path.write_text(json.dumps(non_string), encoding="utf-8")
+        with pytest.raises(ValueError, match=field):
+            load_fact_set_returns_with_frequency(non_string_path)
+
+    # Case 7: entity_ref filtering still rejects mixed metadata on the requested entity,
+    # while ignoring an unrelated entity whose metadata is mixed.
+    filtered_path = tmp_path / "filtered_mixed_entity.json"
+    _write_fact_set(
+        filtered_path,
+        [
+            _return_fact(
+                variable_id="var:" + "1" * 64,
+                entity_ref="fund:clean",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.01,
+            ),
+            _return_fact(
+                variable_id="var:" + "2" * 64,
+                entity_ref="fund:mixed",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.02,
+            ),
+            _return_fact(
+                variable_id="var:" + "3" * 64,
+                entity_ref="fund:mixed",
+                period_end="2024-02-29",
+                return_basis="gross",
+                currency="EUR",
+                value=0.03,
+            ),
+        ],
+    )
+    clean_frame, clean_frequency = load_fact_set_returns_with_frequency(
+        filtered_path, entity_ref="fund:clean"
+    )
+    assert clean_frequency == "M"
+    assert list(clean_frame.columns) == ["Date", "fund:clean"]
+    assert clean_frame["fund:clean"].tolist() == [0.01]
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns_with_frequency(filtered_path, entity_ref="fund:mixed")
+
 
 def test_distinct_entities_may_have_distinct_currency_and_fee_basis(tmp_path: Path) -> None:
     path = tmp_path / "distinct_entities.json"

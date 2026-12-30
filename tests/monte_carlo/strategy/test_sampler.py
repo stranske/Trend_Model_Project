@@ -236,7 +236,6 @@ def test_sample_strategy_variants_top_n_constraint_exhaustion_names_count_and_un
 
 def test_build_top_n_constraint_validation_and_numeric_edge_cases() -> None:
     from fractions import Fraction
-
     import numpy as np
 
     for bad_universe in (-1, True, "20", 3.5):

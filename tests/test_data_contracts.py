@@ -4,6 +4,7 @@ from datetime import timezone
 
 import pandas as pd
 import pytest
+
 from pandas.tseries.frequencies import to_offset
 
 from data.contracts import (

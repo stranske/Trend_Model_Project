@@ -12,6 +12,7 @@ correct behavior -- it's a guard, not a crash.
 
 from __future__ import annotations
 
+
 import pytest
 
 from .harness import REPO_ROOT
