@@ -756,7 +756,9 @@ def _compute_weights_and_stats(
 
     # A volatility target below realised volatility leaves part of the portfolio
     # in cash. The weight policy renormalises to 1.0, so cap it at that exposure.
-    # This only ever scales weights down, so no constraint can be newly broken.
+    # Scaling down cannot break an upper limit (max weight, group, turnover).
+    # min_weight is a share of the invested portfolio: cash can take a position's
+    # share of the total below it, as compute_constrained_weights already does.
     risk_total = getattr(risk_diagnostics, "exposure", 1.0) if long_only else 1.0
 
     policy_cfg = dict(weight_policy or {})
