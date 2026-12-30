@@ -816,10 +816,9 @@ def _compute_weights_and_stats(
             cash_weight = 0.0
 
     if signal_warmup is not None:
-        invested_total = float(weights_series.abs().sum())
-        all_cash = bool(invested_total <= 1e-12)
+        all_cash = bool(float(weights_series.abs().sum()) <= 1e-12)
         outcome = (
-            "Trend signals were not applied to their weights."
+            "The portfolio is held entirely in cash."
             if all_cash
             else f"Their weights were handled by the '{policy_mode}' weight policy."
         )

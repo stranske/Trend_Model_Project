@@ -766,15 +766,16 @@ def _patch_signal_warmup_intended_weight_fallback(
         return
     patched = dict(warmup)
     patched["all_cash"] = False
-    base_msg = str(patched.get("message", "")).replace(
-        "The portfolio is held entirely in cash.",
-        "",
-    )
     outcome = (
         "Published weights use the intended holdings scaled for the volatility "
         "target because trend signals were not applied."
     )
-    patched["message"] = f"{base_msg.strip()} {outcome}"
+    message = str(patched.get("message", ""))
+    cash_outcome = "The portfolio is held entirely in cash."
+    if cash_outcome in message:
+        patched["message"] = message.replace(cash_outcome, outcome, 1)
+    else:
+        patched["message"] = f"{message.strip()} {outcome}".strip()
     res_dict["signal_warmup"] = patched
 
 
@@ -4411,9 +4412,7 @@ def _run_threshold_hold_multi_periods(
 
         # Some pipeline fallbacks can yield a populated-but-zero weight mapping.
         # Treat that as unusable and fall back to the intended weights.
-        used_intended_weight_fallback = False
         if used_pipeline_weights and effective_w.abs().sum() <= eps:
-            used_intended_weight_fallback = True
             exposure = _risk_exposure_from_payload(res_dict)
             effective_w = final_w.copy() * exposure
             effective_w = effective_w[effective_w.abs() > eps]
@@ -4425,8 +4424,7 @@ def _run_threshold_hold_multi_periods(
                     labels=[c for c in effective_w.index if str(c) not in manual_set],
                     errors="ignore",
                 )
-            if used_intended_weight_fallback:
-                _patch_signal_warmup_intended_weight_fallback(res_dict, effective_w, eps=eps)
+            _patch_signal_warmup_intended_weight_fallback(res_dict, effective_w, eps=eps)
 
         # Enforce max_funds contract on realised holdings.
         # This guards against any upstream components returning extra positions.

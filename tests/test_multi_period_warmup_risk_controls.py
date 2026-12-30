@@ -95,23 +95,7 @@ def _volatile_returns() -> pd.DataFrame:
     )
 
 
-def _warmup_period(results: list[dict[str, object]]) -> dict[str, object]:
-    for result in results:
-        warmup = result.get("signal_warmup")
-        if isinstance(warmup, dict) and warmup.get("code") == WARNING_CODE:
-            weights = result.get("fund_weights")
-            if isinstance(weights, dict) and any(float(v) > 0.0 for v in weights.values()):
-                return result
-    raise AssertionError("Expected a warm-up period with non-zero published weights.")
-
-
-def _invested_total(result: dict[str, object]) -> float:
-    weights = result.get("fund_weights")
-    assert isinstance(weights, dict) and weights, result
-    return float(sum(float(v) for v in weights.values()))
-
-
-def test_warmup_fallback_keeps_volatility_target(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_warmup_fallback_keeps_volatility_target() -> None:
     returns = _volatile_returns()
     cfg_high = WarmupRiskConfig()
     cfg_low = WarmupRiskConfig()
@@ -120,40 +104,25 @@ def test_warmup_fallback_keeps_volatility_target(monkeypatch: pytest.MonkeyPatch
     high_results = mp_engine.run(cfg_high, returns)
     low_results = mp_engine.run(cfg_low, returns)
 
-    high_period = _warmup_period(high_results)
-    low_period = _warmup_period(low_results)
-    assert low_period["period"] == high_period["period"]
+    assert len(high_results) > 1
+    for high_period, low_period in zip(high_results, low_results, strict=True):
+        assert low_period["period"] == high_period["period"]
+        assert high_period["risk_diagnostics"]["exposure"] == pytest.approx(1.0)
+        exposure = low_period["risk_diagnostics"]["exposure"]
+        assert 0.0 < exposure < 1.0
 
-    high_invested = _invested_total(high_period)
-    low_invested = _invested_total(low_period)
-    assert low_invested < high_invested - 1e-4, (low_invested, high_invested)
+        high_weights = high_period["fund_weights"]
+        low_weights = low_period["fund_weights"]
+        assert 0.0 < sum(low_weights.values()) < sum(high_weights.values())
+        assert low_weights == pytest.approx(
+            {fund: weight * exposure for fund, weight in high_weights.items()}
+        )
 
-    for period in (high_period, low_period):
-        warmup = period["signal_warmup"]
-        assert isinstance(warmup, dict)
-        assert warmup.get("all_cash") is False
-        message = str(warmup.get("message", "")).lower()
-        assert "held entirely in cash" not in message
-        assert "intended holdings" in message
-        assert "trend signals were not applied" in message
-
-    risk_diag = high_period.get("risk_diagnostics") or {}
-    if isinstance(risk_diag, dict):
-        exposure = float(risk_diag.get("exposure", 1.0))
-        if exposure < 1.0 - 1e-6:
-            assert np.isclose(high_invested, exposure, rtol=0.05, atol=0.05)
-
-    # Regression: fallback must scale intended weights by risk exposure.
-    baseline = low_invested
-    original = mp_engine._risk_exposure_from_payload
-
-    def _unit_exposure(_payload: object) -> float:
-        return 1.0
-
-    monkeypatch.setattr(mp_engine, "_risk_exposure_from_payload", _unit_exposure)
-    without_exposure = _invested_total(_warmup_period(mp_engine.run(cfg_low, returns)))
-    assert without_exposure > baseline + 1e-4
-
-    monkeypatch.setattr(mp_engine, "_risk_exposure_from_payload", original)
-    restored = _invested_total(_warmup_period(mp_engine.run(cfg_low, returns)))
-    assert np.isclose(restored, baseline, rtol=1e-5, atol=1e-6)
+        for period in (high_period, low_period):
+            warmup = period["signal_warmup"]
+            assert warmup["code"] == WARNING_CODE
+            assert warmup["all_cash"] is False
+            message = warmup["message"].lower()
+            assert "held entirely in cash" not in message
+            assert "intended holdings" in message
+            assert "trend signals were not applied" in message
