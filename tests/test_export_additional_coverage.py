@@ -53,8 +53,6 @@ except ModuleNotFoundError:  # pragma: no cover - handled in test environment
     sys.modules.setdefault("matplotlib", matplotlib)
     sys.modules.setdefault("matplotlib.pyplot", pyplot)
 
-from trend_analysis.reporting.effective_window import effective_window_from_period_results
-
 from trend_analysis.export import (
     _format_frequency_policy_line,
     _OpenpyxlWorkbookAdapter,
@@ -68,6 +66,9 @@ from trend_analysis.export import (
     phase1_workbook_data,
     summary_frame_from_result,
     workbook_frames_from_results,
+)
+from trend_analysis.reporting.effective_window import (
+    effective_window_from_period_results,
 )
 from trend_analysis.stages.portfolio import _compute_stats, calc_portfolio_returns
 

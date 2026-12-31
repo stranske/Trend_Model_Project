@@ -6,7 +6,9 @@ import pandas as pd
 import pytest
 
 from trend_analysis import export
-from trend_analysis.reporting.effective_window import effective_window_from_period_results
+from trend_analysis.reporting.effective_window import (
+    effective_window_from_period_results,
+)
 
 
 def _stub_phase1_export(monkeypatch: pytest.MonkeyPatch, captured: dict[str, object]) -> None:
