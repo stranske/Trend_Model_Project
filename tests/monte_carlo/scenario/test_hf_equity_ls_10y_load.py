@@ -5,7 +5,6 @@ from typing import Mapping
 
 import numpy as np
 import pandas as pd
-
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.registry import load_scenario
 from trend_analysis.monte_carlo.results import RESULT_BASE_COLUMNS

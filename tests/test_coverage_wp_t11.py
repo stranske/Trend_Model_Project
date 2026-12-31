@@ -17,11 +17,7 @@ import pytest
 import trend.cli as cli
 import trend.cli_support as cli_support
 import trend.commands.report_export as report_export
-from trend.cli_helpers import (
-    _apply_trend_spec_preset,
-    _apply_universe_mask,
-    _attach_universe_paths,
-)
+from trend.cli_helpers import _apply_trend_spec_preset, _apply_universe_mask, _attach_universe_paths
 from trend.cli_support import check_environment, extract_cache_stats, find_prior_run
 from trend.commands.llm_support import _resolve_llm_provider_config
 from trend.commands.report_export import (

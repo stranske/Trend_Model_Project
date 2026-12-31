@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TypedDict, cast
 
 import pandas as pd
-import yaml
 
 from trend.mc.viz import TrendCLIError
 from trend_analysis.config import format_validation_messages, validate_config
@@ -28,12 +27,14 @@ from trend_analysis.monte_carlo import (
     list_scenarios,
     load_scenario,
 )
-from trend_analysis.monte_carlo.costs import CostProcess
 from trend_analysis.monte_carlo.history import load_price_history
+from trend_analysis.monte_carlo.costs import CostProcess
+import yaml
+
 from trend_analysis.monte_carlo.registry import (
-    list_registry_metadata,
     load_scenario_for_registry_entry,
     load_scenario_from_path,
+    list_registry_metadata,
     no_matching_registry_tags_message,
 )
 from trend_analysis.monte_carlo.results import (

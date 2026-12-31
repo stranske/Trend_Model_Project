@@ -46,8 +46,8 @@ from .regimes import build_regime_payload
 from .risk import periods_per_year_from_code
 from .stages.portfolio import calc_portfolio_returns
 from .timefreq import MONTHLY_DATE_FREQ
-from .util.frequency import detect_frequency
 from .util.hash import normalise_for_json as _normalise_for_json
+from .util.frequency import detect_frequency
 from .util.risk_free import resolve_risk_free_settings
 from .util.weights import normalize_weights
 from .weights.robust_config import weight_engine_params_from_robustness

@@ -148,6 +148,27 @@ def test_monte_carlo_scenario_rejects_unsupported_bootstrap_frequencies(
         )
 
 
+@pytest.mark.parametrize("frequency", ["X", "Weekly"])
+def test_monte_carlo_frequency_typo_lists_only_runnable_codes(frequency: str) -> None:
+    with pytest.raises(ValueError, match=r"monte_carlo\.frequency") as excinfo:
+        MonteCarloScenario(
+            name="typo_frequency",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "mixture",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": frequency,
+            },
+            return_model={"kind": "stationary_bootstrap"},
+        )
+    message = str(excinfo.value)
+    assert "D, M, Q" in message
+    assert "W, Y" not in message
+    assert "use W" not in message
+    assert "use Y" not in message
+
+
 @pytest.mark.parametrize(
     "return_model_kind",
     ["stationary_bootstrap", "regime_bootstrap"],

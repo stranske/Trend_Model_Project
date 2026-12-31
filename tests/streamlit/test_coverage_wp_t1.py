@@ -7,13 +7,12 @@ import io
 import sys
 import zipfile
 from pathlib import Path
+from unittest.mock import MagicMock
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
-
 from tests.support.dummy_streamlit import DummyStreamlit
 
 

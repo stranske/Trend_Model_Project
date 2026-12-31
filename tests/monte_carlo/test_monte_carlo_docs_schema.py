@@ -177,8 +177,8 @@ def test_return_model_rejects_unknown_or_conflicting_settings(spec, tmp_path):
 @pytest.mark.parametrize("nested", [False, True])
 def test_disabled_regime_preserves_dormant_settings_as_a_toggle(tmp_path, nested):
     from trend_analysis.monte_carlo.models import (
-        RegimeConditionedBootstrapModel,
         StationaryBootstrapModel,
+        RegimeConditionedBootstrapModel,
     )
 
     spec = {

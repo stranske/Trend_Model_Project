@@ -178,9 +178,7 @@ class Results:
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> "Results":
         """Build :class:`Results` from a pipeline result mapping."""
-        from trend_analysis.reporting.portfolio_series import (
-            select_primary_portfolio_series,
-        )
+        from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
 
         metadata = dict(payload.get("metadata", {}))
         portfolio: Any = select_primary_portfolio_series(payload)
