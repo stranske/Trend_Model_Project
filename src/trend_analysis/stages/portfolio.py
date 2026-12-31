@@ -12,12 +12,7 @@ from numpy.typing import NDArray
 from analysis.results import build_metadata
 
 from ..config_contract import normalise_weighting_name
-from ..diagnostics import (
-    PipelineReasonCode,
-    PipelineResult,
-    pipeline_failure,
-    pipeline_success,
-)
+from ..diagnostics import PipelineReasonCode, PipelineResult, pipeline_failure, pipeline_success
 from ..metrics import (
     annual_return,
     information_ratio,

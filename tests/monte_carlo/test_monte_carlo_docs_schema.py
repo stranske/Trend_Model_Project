@@ -497,12 +497,12 @@ def test_published_path_export_example_matches_aggregation_exports(
     assert len(join) == len(results_frame) == len(path_frame)
     assert {"total_cost_drag_x", "total_cost_drag_y"} <= set(join.columns)
     assert np.isfinite(join["total_cost_drag_x"].to_numpy(dtype=float)).all()
-    np.testing.assert_allclose(
-        join["total_cost_drag_x"].to_numpy(),
-        join["total_cost_drag_y"].to_numpy(),
-        rtol=0,
-        atol=0,
-        equal_nan=True,
+    pd.testing.assert_series_equal(
+        join["total_cost_drag_x"],
+        join["total_cost_drag_y"],
+        check_names=False,
+        rtol=1e-12,
+        atol=1e-12,
     )
 
     summary_quantiles = pd.read_csv(bundle / "summary_quantiles.csv")

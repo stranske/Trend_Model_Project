@@ -8,6 +8,7 @@ import pytest
 import trend_analysis.pipeline as pipeline
 import trend_analysis.pipeline_helpers as pipeline_helpers
 import trend_analysis.pipeline_runner as pipeline_runner
+from trend_analysis.stages import selection as selection_stage
 from trend.config_schema import CoreConfigError
 from trend.diagnostics import DiagnosticPayload, DiagnosticResult
 from trend_analysis.pipeline_entrypoints import (
@@ -17,7 +18,6 @@ from trend_analysis.pipeline_entrypoints import (
     run_full_from_config,
 )
 from trend_analysis.stages import portfolio as portfolio_stage
-from trend_analysis.stages import selection as selection_stage
 
 
 def _sample_stats(value: float = 0.1) -> portfolio_stage._Stats:

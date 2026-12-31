@@ -879,10 +879,7 @@ def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
     monkeypatch: pytest.MonkeyPatch,
     has_failed_row: bool,
 ) -> None:
-    from trend_analysis.monte_carlo.results import (
-        MonteCarloPathError,
-        MonteCarloResults,
-    )
+    from trend_analysis.monte_carlo.results import MonteCarloPathError, MonteCarloResults
 
     page, stub = _load_page(monkeypatch)
     monkeypatch.setattr(
