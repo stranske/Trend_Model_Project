@@ -1505,6 +1505,8 @@ class MonteCarloRunner:
 
         name_prefix = sampled.get("name_prefix", "sampled")
         seed = sampled.get("seed", self._settings().seed)
+        if seed is None:
+            seed = self._settings().seed
         if seed is not None:
             try:
                 seed = int(seed)
