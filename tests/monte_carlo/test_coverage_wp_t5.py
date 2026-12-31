@@ -15,29 +15,29 @@ import pytest
 import trend_analysis.monte_carlo.aggregator as aggregator_module
 import trend_analysis.monte_carlo.registry as registry_module
 import trend_analysis.monte_carlo.runner as runner_module
+from tests.monte_carlo.test_runner import _base_config, _price_history
 from trend_analysis.api import RunResult
 from trend_analysis.monte_carlo.aggregator import (
     build_breach_frame,
     build_expected_shortfall_frame,
     build_quantiles_frame,
 )
+from trend_analysis.monte_carlo.costs import CostProcessOutput
 from trend_analysis.monte_carlo.registry import (
     load_scenario_from_path,
     normalize_return_model,
 )
-from trend_analysis.monte_carlo.costs import CostProcessOutput
 from trend_analysis.monte_carlo.results import StrategyEvaluation
 from trend_analysis.monte_carlo.runner import (
     MonteCarloRunner,
-    _PathContext,
     _coerce_optional_bool,
     _coerce_turnover_guard,
     _has_turnover_override,
     _is_number,
+    _PathContext,
 )
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario
 from trend_analysis.monte_carlo.strategy import StrategyVariant
-from tests.monte_carlo.test_runner import _base_config, _price_history
 
 
 def _runner(

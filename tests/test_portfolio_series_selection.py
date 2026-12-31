@@ -1,7 +1,7 @@
+import zipfile
 from collections import UserDict
 from pathlib import Path
 from types import SimpleNamespace
-import zipfile
 
 import numpy as np
 import pandas as pd

@@ -5,11 +5,10 @@ from __future__ import annotations
 import contextlib
 import copy
 import io
+import json
 import pathlib
 import tempfile
 from types import SimpleNamespace
-
-import json
 
 import pandas as pd
 import pytest

@@ -947,7 +947,9 @@ def format_summary_text(
         f"Out: {window.out_start} → {window.out_end}",
     ]
     header.extend(_metadata_summary_lines(res))
-    from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
+    from trend_analysis.reporting.dropped_assets import (
+        format_dropped_assets_banner_lines,
+    )
 
     header.extend(format_dropped_assets_banner_lines(res))
     risk_diag = cast(Mapping[str, Any] | None, res.get("risk_diagnostics"))
