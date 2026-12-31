@@ -8,7 +8,10 @@ import pandas as pd
 import pytest
 
 import trend.commands.report_export as report_export
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import (
+    portfolio_selection_payload,
+    select_primary_portfolio_series,
+)
 
 
 def test_select_primary_portfolio_series_single_period_prefers_evaluated_user_weight() -> None:
@@ -75,6 +78,51 @@ def test_select_primary_portfolio_series_stitched_walk_forward_prefers_combined(
         select_primary_portfolio_series(stitched_equal_only),
         equal_combined,
     )
+
+
+def test_select_primary_portfolio_series_preserves_user_weight_over_equal_weight_fallback() -> None:
+    user_combined = pd.Series([0.05, 0.02, 0.01, 0.03], index=[0, 1, 2, 3])
+    user_oos = pd.Series([0.01, 0.03], index=[2, 3])
+    equal_oos = pd.Series([0.3, 0.05], index=[2, 3])
+    equal_combined = pd.Series([0.2, 0.04, 0.3, 0.05], index=[0, 1, 2, 3])
+
+    # Single-period payload with user combined + equal OOS (no user OOS) keeps user weighting.
+    single_missing_user_oos = {
+        "portfolio_user_weight_combined": user_combined,
+        "portfolio_equal_weight": equal_oos,
+        "portfolio_equal_weight_combined": equal_combined,
+    }
+    pd.testing.assert_series_equal(
+        select_primary_portfolio_series(single_missing_user_oos),
+        user_combined,
+    )
+
+    # Walk-forward payload with user OOS + equal combined (no user combined) keeps user weighting.
+    walk_forward_missing_user_combined = {
+        "period_count": 2,
+        "portfolio_user_weight": user_oos,
+        "portfolio_equal_weight_combined": equal_combined,
+        "portfolio_equal_weight": equal_oos,
+    }
+    pd.testing.assert_series_equal(
+        select_primary_portfolio_series(walk_forward_missing_user_combined),
+        user_oos,
+    )
+
+
+def test_portfolio_selection_payload_recovers_walk_forward_metadata_from_result() -> None:
+    stitched = pd.Series([0.01, 0.02, 0.03, 0.04], index=[0, 1, 2, 3])
+    single = pd.Series([0.03, 0.04], index=[2, 3])
+    details = {
+        "period_count": 0,
+        "period_results": [],
+        "portfolio_user_weight_combined": stitched,
+        "portfolio_user_weight": single,
+    }
+    result = SimpleNamespace(period_count=4, details=details)
+
+    enriched = portfolio_selection_payload(result, details)
+    pd.testing.assert_series_equal(select_primary_portfolio_series(enriched), stitched)
 
 
 def test_select_primary_portfolio_series_falls_back_to_fund_weights() -> None:

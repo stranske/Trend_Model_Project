@@ -176,7 +176,7 @@ def _compute_weighted_portfolio_returns(
     return port
 
 
-def _portfolio_series_from_details(details: dict[str, Any]) -> pd.Series:
+def _portfolio_series_from_details(details: Mapping[str, Any]) -> pd.Series:
     """Best-effort portfolio series builder for UI rendering.
 
     Uses out-of-sample returns and the weights actually applied per period.
@@ -2004,7 +2004,7 @@ def _resolve_result_returns(result: Any) -> pd.Series | None:
         if selected is not None and not selected.empty:
             returns = selected
     if returns is None or not isinstance(returns, pd.Series) or returns.empty:
-        if isinstance(details, dict):
+        if isinstance(details, Mapping):
             returns = _portfolio_series_from_details(details)
     return returns
 

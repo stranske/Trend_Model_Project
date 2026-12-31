@@ -10,15 +10,15 @@ import pandas as pd
 
 _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS = (
     "portfolio_user_weight",
-    "portfolio_equal_weight",
     "portfolio_user_weight_combined",
+    "portfolio_equal_weight",
     "portfolio_equal_weight_combined",
 )
 
 _WALK_FORWARD_PORTFOLIO_SERIES_KEYS = (
     "portfolio_user_weight_combined",
-    "portfolio_equal_weight_combined",
     "portfolio_user_weight",
+    "portfolio_equal_weight_combined",
     "portfolio_equal_weight",
 )
 
@@ -28,7 +28,7 @@ _PORTFOLIO_SERIES_KEYS = _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
 def portfolio_selection_payload(result: Any, details: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return a details mapping carrying multi-period metadata from ``result`` if needed."""
 
-    if "period_count" in details or "period_results" in details:
+    if _is_walk_forward_payload(details):
         return details
     period_count = getattr(result, "period_count", None)
     period_results = getattr(result, "period_results", None)
@@ -39,7 +39,7 @@ def portfolio_selection_payload(result: Any, details: Mapping[str, Any]) -> Mapp
         enriched["period_count"] = period_count
     if period_results is not None:
         enriched["period_results"] = period_results
-    return enriched
+    return enriched if _is_walk_forward_payload(enriched) else details
 
 
 def _is_walk_forward_payload(res: Mapping[str, Any]) -> bool:
@@ -184,10 +184,12 @@ def select_primary_portfolio_series(
 ) -> pd.Series | Any | None:
     """Select the preferred portfolio series from a run result payload.
 
-    Single-period runs prefer evaluated out-of-sample series (user-weighted
-    before equal-weighted) over combined in-sample+out-of-sample series.
-    Multi-period walk-forward runs prefer the stitched combined out-of-sample
-    series across periods.
+    User-weighted series are always preferred over equal-weight fallbacks so
+    fallback resolution never silently switches weighting schemes. Within a
+    weighting scheme, single-period runs prefer evaluated out-of-sample series
+    over combined in-sample+out-of-sample series, while multi-period
+    walk-forward runs prefer the stitched combined out-of-sample series across
+    periods.
     """
     keys = (
         _WALK_FORWARD_PORTFOLIO_SERIES_KEYS
