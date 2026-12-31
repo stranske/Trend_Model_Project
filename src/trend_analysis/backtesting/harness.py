@@ -426,7 +426,10 @@ def _enforce_execution_lag_calendar(
         if apply_pos >= next_stop:
             continue
         keep[idx] = True
-        next_stop = _first_index_position(index, date) + 1
+        if execution_lag <= 1:
+            next_stop = _first_index_position(index, date) + 1
+        else:
+            next_stop = _last_index_position(index, date) + execution_lag
 
     kept_dates = [date for date, flag in zip(dates, keep) if flag]
     if not kept_dates and dates:
