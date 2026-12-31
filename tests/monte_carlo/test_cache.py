@@ -361,7 +361,6 @@ def _real_runner(strategy_count=1, *, multi_period=False):
 @pytest.mark.parametrize("multi_period", [False, True])
 def test_runner_kernel_calls_do_not_grow_with_strategies(monkeypatch, multi_period):
     from unittest.mock import Mock
-
     from trend_analysis.core import rank_selection
 
     spy = Mock(wraps=rank_selection._compute_metric_series)
@@ -426,7 +425,6 @@ def test_runner_strategy_only_disconnect_demonstrates_12_versus_6_failure(
 @pytest.mark.parametrize("multi_period", [False, True])
 def test_cached_and_uncached_runs_match(monkeypatch, multi_period):
     from contextlib import nullcontext
-
     import trend_analysis.monte_carlo.runner as runner_module
 
     captured = []
@@ -550,7 +548,6 @@ def test_distinct_paths_and_folds_have_separate_released_caches(monkeypatch, fai
 
 def test_metric_union_and_effective_inputs_are_keyed(monkeypatch):
     from unittest.mock import Mock
-
     from trend_analysis.core import rank_selection
     from trend_analysis.core.path_metrics import compute_metric_series, use_metric_cache
     from trend_analysis.core.rank_selection import RiskStatsConfig
@@ -583,7 +580,6 @@ def test_metric_union_and_effective_inputs_are_keyed(monkeypatch):
 
 def test_single_period_fingerprints_once_per_unchanged_metric_batch(monkeypatch):
     from unittest.mock import Mock
-
     from trend_analysis.core import path_metrics
     from trend_analysis.core.rank_selection import RiskStatsConfig
     from trend_analysis.stages.selection import single_period_run
@@ -611,7 +607,6 @@ def test_single_period_fingerprints_once_per_unchanged_metric_batch(monkeypatch)
 
 def test_batch_fingerprints_effective_series_once_and_preserves_invalidation(monkeypatch):
     from unittest.mock import Mock
-
     from trend_analysis.core import path_metrics
     from trend_analysis.core.rank_selection import RiskStatsConfig
 

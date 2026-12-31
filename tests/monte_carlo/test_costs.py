@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np

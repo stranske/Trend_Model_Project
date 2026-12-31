@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-import pytest
 import yaml
+import pytest
 
 from tools.enforce_gate_branch_protection import DEFAULT_CONTEXTS, load_required_contexts, main
 

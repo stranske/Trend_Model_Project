@@ -19,7 +19,11 @@ if TYPE_CHECKING:  # pragma: no cover - for static type checking only
 else:  # Runtime: avoid importing typing-only names
     from typing import Any as ConfigType
 
-from trend.validation import assert_execution_lag, build_validation_frame, validate_prices_frame
+from trend.validation import (
+    assert_execution_lag,
+    build_validation_frame,
+    validate_prices_frame,
+)
 
 from .config_contract import (
     SINGLE_PERIOD_IGNORED_COST_WARNING_CODE,
@@ -42,8 +46,8 @@ from .regimes import build_regime_payload
 from .risk import periods_per_year_from_code
 from .stages.portfolio import calc_portfolio_returns
 from .timefreq import MONTHLY_DATE_FREQ
-from .util.frequency import detect_frequency
 from .util.hash import normalise_for_json as _normalise_for_json
+from .util.frequency import detect_frequency
 from .util.risk_free import resolve_risk_free_settings
 from .util.weights import normalize_weights
 from .weights.robust_config import weight_engine_params_from_robustness

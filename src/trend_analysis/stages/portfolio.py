@@ -23,9 +23,19 @@ from ..metrics import (
 )
 from ..portfolio import apply_weight_policy
 from ..regimes import build_regime_payload
-from ..risk import RiskDiagnostics, RiskWindow, compute_constrained_weights, realised_volatility
+from ..risk import (
+    RiskDiagnostics,
+    RiskWindow,
+    compute_constrained_weights,
+    realised_volatility,
+)
 from ..signals import TrendSpec, compute_trend_signals
-from ..weighting import AdaptiveBayesWeighting, BaseWeighting, ScorePropBayesian, ScorePropSimple
+from ..weighting import (
+    AdaptiveBayesWeighting,
+    BaseWeighting,
+    ScorePropBayesian,
+    ScorePropSimple,
+)
 from .preprocessing import _PreprocessStage, _WindowStage
 from .selection import _SelectionStage
 

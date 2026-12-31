@@ -12,7 +12,11 @@ from typing import Any, Iterable, Mapping, Sequence, cast
 
 import pandas as pd
 
-from trend.cli_support import extract_cache_stats, is_pipeline_hard_failure, maybe_log_step
+from trend.cli_support import (
+    extract_cache_stats,
+    is_pipeline_hard_failure,
+    maybe_log_step,
+)
 from trend.diagnostics import DiagnosticPayload, DiagnosticResult
 from trend.mc.viz import TrendCLIError
 from trend_analysis import export
@@ -23,7 +27,6 @@ from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FO
 from trend_analysis.export.run_envelope import write_run_envelope
 from trend_analysis.identity import IdentityMap
 from trend_analysis.logging_setup import setup_logging
-from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.reporting.effective_window import resolve_effective_window
 from trend_analysis.reporting.portfolio_series import (
     portfolio_selection_payload,
@@ -31,7 +34,12 @@ from trend_analysis.reporting.portfolio_series import (
 )
 from trend_analysis.reporting.run_artifacts import write_run_artifacts
 from trend_analysis.util.hash import working_run_id
-from trend_analysis.util.json_compat import JSON_UNSUPPORTED, json_compatible, json_primitive
+from trend_analysis.util.json_compat import (
+    JSON_UNSUPPORTED,
+    json_compatible,
+    json_primitive,
+)
+from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
 from trend_analysis.util.paths import proj_path
 
 logger = logging.getLogger(__name__)

@@ -1323,8 +1323,9 @@ def test_prefix_metric_entries(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_build_comparison_chain(monkeypatch: pytest.MonkeyPatch) -> None:
     """Covers lines 104, 111-112."""
-    from streamlit_app.components.comparison_llm import _build_comparison_chain
     from trend_analysis.llm import build_comparison_prompt
+
+    from streamlit_app.components.comparison_llm import _build_comparison_chain
 
     mock_config = MagicMock()
     mock_config.model = "test-model"

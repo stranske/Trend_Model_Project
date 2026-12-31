@@ -14,9 +14,15 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
-from tests.support.dummy_streamlit import DummyStreamlit
-from tests.support.dummy_streamlit import Placeholder as _Placeholder
-from tests.support.dummy_streamlit import ProgressBar as _ProgressBar
+from tests.support.dummy_streamlit import (
+    DummyStreamlit,
+)
+from tests.support.dummy_streamlit import (
+    Placeholder as _Placeholder,
+)
+from tests.support.dummy_streamlit import (
+    ProgressBar as _ProgressBar,
+)
 from trend_analysis.monte_carlo.registry import ScenarioRegistryEntry
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
 
