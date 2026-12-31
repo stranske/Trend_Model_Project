@@ -132,7 +132,8 @@ def test_direct_pipeline_and_exports(tmp_path: Path) -> None:
         cfg.sample_split.get("out_start"),
         cfg.sample_split.get("out_end"),
     )
-    assert cfg.sample_split.get("in_start") in summary_text
+    assert "In:  2016-01 → 2020-12" in summary_text
+    assert "Out: 2018-01 → 2021-12" in summary_text
 
     formatter = export.make_summary_formatter(
         result.details,

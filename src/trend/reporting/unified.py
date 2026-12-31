@@ -21,6 +21,7 @@ from trend_analysis.config_contract import (
     resolve_pipeline_monthly_cost,
     resolve_portfolio_cost_bps,
 )
+from trend_analysis.reporting.effective_window import resolve_effective_window
 from trend_analysis.reporting.narrative import (
     STANDARD_NARRATIVE_DISCLAIMER,
     narrative_generation_enabled,
@@ -467,6 +468,8 @@ def _build_param_summary(
     spec: TrendRunSpec | None = None,
     *,
     effective_trend_spec: Any | None = None,
+    details: Mapping[str, Any] | None = None,
+    result: Any | None = None,
 ) -> list[tuple[str, str]]:
     def _get(section: Any, key: str, default: Any = None) -> Any:
         if section is None:
@@ -475,7 +478,6 @@ def _build_param_summary(
             return section.get(key, default)
         return getattr(section, key, default)
 
-    sample = _get(config, "sample_split", {})
     vol_adj = _get(config, "vol_adjust", {})
     portfolio = _get(config, "portfolio", {})
     run_cfg = _get(config, "run", {})
@@ -483,14 +485,13 @@ def _build_param_summary(
     trend_spec_obj = _resolve_effective_trend_spec(config, spec, effective_trend_spec)
     portfolio_vol_targeting_enabled = _get(vol_adj, "enabled", True) is not False
     params: list[tuple[str, str]] = []
-    in_start = _get(sample, "in_start")
-    in_end = _get(sample, "in_end")
-    out_start = _get(sample, "out_start")
-    out_end = _get(sample, "out_end")
-    if in_start or in_end:
-        params.append(("In-sample window", f"{in_start or '—'} → {in_end or '—'}"))
-    if out_start or out_end:
-        params.append(("Out-of-sample window", f"{out_start or '—'} → {out_end or '—'}"))
+    window = resolve_effective_window(details, config=config, result=result)
+    if window.in_start or window.in_end:
+        params.append(("In-sample window", f"{window.in_start or '—'} → {window.in_end or '—'}"))
+    if window.out_start or window.out_end:
+        params.append(
+            ("Out-of-sample window", f"{window.out_start or '—'} → {window.out_end or '—'}")
+        )
     target_vol = _get(vol_adj, "target_vol")
     if portfolio_vol_targeting_enabled and isinstance(target_vol, (int, float)):
         params.append(("Target volatility", _format_percent(float(target_vol))))
@@ -1007,7 +1008,13 @@ def generate_unified_report(
     metrics_html, metrics_text = _metrics_table_html(metrics_df)
     details = getattr(result, "details", {})
     effective_trend_spec = details.get("signal_spec") if isinstance(details, Mapping) else None
-    params = _build_param_summary(config, spec, effective_trend_spec=effective_trend_spec)
+    params = _build_param_summary(
+        config,
+        spec,
+        effective_trend_spec=effective_trend_spec,
+        details=details if isinstance(details, Mapping) else None,
+        result=result,
+    )
     caveats = _build_caveats(result, backtest)
     if backtest_result.diagnostic:
         caveats.append(backtest_result.diagnostic.message)

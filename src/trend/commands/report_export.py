@@ -27,6 +27,7 @@ from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FO
 from trend_analysis.export.run_envelope import write_run_envelope
 from trend_analysis.identity import IdentityMap
 from trend_analysis.logging_setup import setup_logging
+from trend_analysis.reporting.effective_window import resolve_effective_window
 from trend_analysis.reporting.portfolio_series import (
     portfolio_selection_payload,
     select_primary_portfolio_series,
@@ -138,15 +139,18 @@ def _signal_warning_text(details: Any) -> str:
 
 
 def _summary_text(cfg: Any, details: Any) -> str:
-    split = getattr(cfg, "sample_split", {})
+    window = resolve_effective_window(
+        details if isinstance(details, Mapping) else None,
+        config=cfg,
+    )
     text = cast(
         str,
         export.format_summary_text(
             details,
-            str(split.get("in_start", "")),
-            str(split.get("in_end", "")),
-            str(split.get("out_start", "")),
-            str(split.get("out_end", "")),
+            window.in_start,
+            window.in_end,
+            window.out_start,
+            window.out_end,
         ),
     )
     if not isinstance(details, Mapping):
@@ -319,14 +323,18 @@ def _handle_exports(cfg: Any, result: RunResult, structured_log: bool, run_id: s
     export.append_narrative_section(data, result.details, config=cfg)
     if isinstance(result.details, Mapping):
         export.append_data_quality_section(data, result.details)
-    split = getattr(cfg, "sample_split", {})
-    in_start = str(split.get("in_start")) if split else ""
-    in_end = str(split.get("in_end")) if split else ""
-    out_start = str(split.get("out_start")) if split else ""
-    out_end = str(split.get("out_end")) if split else ""
+    window = resolve_effective_window(
+        result.details if isinstance(result.details, Mapping) else None,
+        config=cfg,
+        result=result,
+    )
     if any(fmt.lower() == "xlsx" for fmt in format_list):
         formatter = export.make_summary_formatter(
-            result.details, in_start, in_end, out_start, out_end
+            result.details,
+            window.in_start,
+            window.in_end,
+            window.out_start,
+            window.out_end,
         )
         data["summary"] = export.summary_frame_from_result(result.details)
         export.export_to_excel(

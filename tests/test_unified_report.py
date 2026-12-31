@@ -277,3 +277,197 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
     attr_backtest = _build_backtest(attr_only_result)
     assert attr_backtest.value is not None
     assert len(attr_backtest.value.returns) == 48
+
+
+def test_demo_multi_period_windows_match_period_results_across_html_text_and_workbook(
+    tmp_path,
+) -> None:
+    from pathlib import Path
+
+    import openpyxl
+
+    from trend_analysis import export
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    period_results = result.details["period_results"]
+    assert len(period_results) == 4
+    expected_in_start = min(pd.Timestamp(p["period"][0]) for p in period_results).strftime("%Y-%m")
+    expected_in_end = max(pd.Timestamp(p["period"][1]) for p in period_results).strftime("%Y-%m")
+    expected_out_start = min(pd.Timestamp(p["period"][2]) for p in period_results).strftime("%Y-%m")
+    expected_out_end = max(pd.Timestamp(p["period"][3]) for p in period_results).strftime("%Y-%m")
+
+    assert (expected_in_start, expected_in_end) == ("2018-01", "2023-12")
+    assert (expected_out_start, expected_out_end) == ("2021-01", "2024-12")
+
+    artifacts = generate_unified_report(result, cfg, run_id="demo-windows", include_pdf=False)
+    params = dict(artifacts.context["parameters"])
+    assert params["In-sample window"] == f"{expected_in_start} → {expected_in_end}"
+    assert params["Out-of-sample window"] == f"{expected_out_start} → {expected_out_end}"
+    assert (
+        f"In-sample window</th><td>{expected_in_start} → {expected_in_end}</td>" in artifacts.html
+    )
+    assert (
+        f"Out-of-sample window</th><td>{expected_out_start} → {expected_out_end}</td>"
+        in artifacts.html
+    )
+    assert "2023-01 → 2024-12" not in artifacts.html
+    assert "2015-01 → 2022-12" not in artifacts.html
+
+    summary_text = export.format_summary_text(result.details, "", "", "", "")
+    assert f"In:  {expected_in_start} → {expected_in_end}" in summary_text
+    assert f"Out: {expected_out_start} → {expected_out_end}" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert "In:  2015-01" not in summary_text
+
+    # Passing stale sample_split values directly to export helpers still resolves period_results.
+    summary_text_with_split = export.format_summary_text(
+        result.details,
+        str(cfg.sample_split["in_start"]),
+        str(cfg.sample_split["in_end"]),
+        str(cfg.sample_split["out_start"]),
+        str(cfg.sample_split["out_end"]),
+    )
+    assert f"Out: {expected_out_start} → {expected_out_end}" in summary_text_with_split
+    assert "Out: 2023-01" not in summary_text_with_split
+
+    xlsx_path = tmp_path / "demo_summary.xlsx"
+    formatter = export.make_summary_formatter(result.details, "", "", "", "")
+    export.export_to_excel(
+        {"summary": export.summary_frame_from_result(result.details)},
+        str(xlsx_path),
+        default_sheet_formatter=formatter,
+    )
+    wb = openpyxl.load_workbook(xlsx_path, data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == f"In:  {expected_in_start} → {expected_in_end}"
+    assert ws["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
+    assert "2023-01" not in str(ws["A3"].value)
+
+
+def test_single_period_windows_preserve_sample_split_across_html_text_and_workbook(
+    tmp_path,
+) -> None:
+    from pathlib import Path
+
+    import openpyxl
+
+    from trend_analysis import export
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "single_period.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    artifacts = generate_unified_report(result, cfg, run_id="single-windows", include_pdf=False)
+    params = dict(artifacts.context["parameters"])
+    assert params["In-sample window"] == "2015-01 → 2022-12"
+    assert params["Out-of-sample window"] == "2023-01 → 2024-12"
+    assert "In-sample window</th><td>2015-01 → 2022-12</td>" in artifacts.html
+    assert "Out-of-sample window</th><td>2023-01 → 2024-12</td>" in artifacts.html
+
+    summary_text = export.format_summary_text(
+        result.details,
+        str(cfg.sample_split["in_start"]),
+        str(cfg.sample_split["in_end"]),
+        str(cfg.sample_split["out_start"]),
+        str(cfg.sample_split["out_end"]),
+    )
+    assert "In:  2015-01 → 2022-12" in summary_text
+    assert "Out: 2023-01 → 2024-12" in summary_text
+
+    xlsx_path = tmp_path / "single_summary.xlsx"
+    formatter = export.make_summary_formatter(
+        result.details,
+        str(cfg.sample_split["in_start"]),
+        str(cfg.sample_split["in_end"]),
+        str(cfg.sample_split["out_start"]),
+        str(cfg.sample_split["out_end"]),
+    )
+    export.export_to_excel(
+        {"summary": export.summary_frame_from_result(result.details)},
+        str(xlsx_path),
+        default_sheet_formatter=formatter,
+    )
+    wb = openpyxl.load_workbook(xlsx_path, data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2015-01 → 2022-12"
+    assert ws["A3"].value == "Out: 2023-01 → 2024-12"
+
+
+def test_effective_window_helper_edge_cases() -> None:
+    from trend_analysis.reporting.effective_window import (
+        EffectiveWindow,
+        effective_window_from_period_results,
+        resolve_effective_window,
+    )
+
+    assert effective_window_from_period_results(None) is None
+    assert effective_window_from_period_results([]) is None
+    assert effective_window_from_period_results(["bad-entry", {"period": None}]) is None
+    assert effective_window_from_period_results([{"period": ("", "", "", "")}]) is None
+
+    tz_periods = [
+        {
+            "period": {
+                "in_start": pd.Timestamp("2019-01-31", tz="UTC"),
+                "in_end": pd.Timestamp("2020-12-31", tz="UTC"),
+                "out_start": pd.Timestamp("2021-01-31", tz="UTC"),
+                "out_end": pd.Timestamp("2021-12-31", tz="UTC"),
+            }
+        },
+        {
+            "period": (
+                "2018-01-31",
+                "2021-12-31",
+                "2022-01-31",
+                "2022-12-31",
+            )
+        },
+    ]
+    resolved = resolve_effective_window(
+        None,
+        result=SimpleNamespace(period_results=tz_periods),
+    )
+    assert resolved == EffectiveWindow(
+        in_start="2018-01",
+        in_end="2021-12",
+        out_start="2021-01",
+        out_end="2022-12",
+        period_count=2,
+        is_multi_period=True,
+    )
+
+    # Non-date labels fall back to lexicographical ordering without raising.
+    non_date = effective_window_from_period_results(
+        [{"period": ("P1", "P2", "P3", "P4")}, {"period": ("P0", "P5", "P2", "P6")}]
+    )
+    assert non_date is not None
+    assert (non_date.in_start, non_date.in_end, non_date.out_start, non_date.out_end) == (
+        "P0",
+        "P5",
+        "P2",
+        "P6",
+    )
+
+    # Multi-period config without period_results does not leak sample_split.
+    mp_cfg = SimpleNamespace(
+        multi_period={"frequency": "ME", "start": "2018-01", "end": "2024-12"},
+        sample_split={
+            "in_start": "2015-01",
+            "in_end": "2022-12",
+            "out_start": "2023-01",
+            "out_end": "2024-12",
+        },
+    )
+    assert resolve_effective_window({}, config=mp_cfg) == EffectiveWindow(is_multi_period=True)
+    assert resolve_effective_window(None) == EffectiveWindow()

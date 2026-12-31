@@ -1871,3 +1871,98 @@ def test_main_reports_unknown_command(monkeypatch, capsys) -> None:
 
     assert exit_code == 2
     assert "Unknown command" in capsys.readouterr().err
+
+
+def test_report_export_uses_effective_windows_for_demo_multi_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openpyxl
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    period_results = result.details["period_results"]
+    expected_in_start = min(pd.Timestamp(p["period"][0]) for p in period_results).strftime("%Y-%m")
+    expected_in_end = max(pd.Timestamp(p["period"][1]) for p in period_results).strftime("%Y-%m")
+    expected_out_start = min(pd.Timestamp(p["period"][2]) for p in period_results).strftime("%Y-%m")
+    expected_out_end = max(pd.Timestamp(p["period"][3]) for p in period_results).strftime("%Y-%m")
+
+    summary_text = owned._summary_text(cfg, result.details)
+    assert f"In:  {expected_in_start} → {expected_in_end}" in summary_text
+    assert f"Out: {expected_out_start} → {expected_out_end}" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert "In:  2015-01" not in summary_text
+
+    cfg.export = {
+        "directory": str(tmp_path),
+        "formats": ["xlsx"],
+        "filename": "demo_analysis",
+    }
+    owned._handle_exports(cfg, result, structured_log=False, run_id="demo-cli-win")
+
+    wb = openpyxl.load_workbook(tmp_path / "demo_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == f"In:  {expected_in_start} → {expected_in_end}"
+    assert ws["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
+    assert "2023-01" not in str(ws["A3"].value)
+
+    # Confirm report_export itself passes resolved multi-period bounds, not sample_split.
+    captured: list[tuple[str, str, str, str]] = []
+    monkeypatch.setattr(
+        owned.export,
+        "format_summary_text",
+        lambda _details, in_s, in_e, out_s, out_e: (
+            captured.append((in_s, in_e, out_s, out_e)) or "ok"
+        ),
+    )
+    owned._summary_text(cfg, result.details)
+    assert captured == [(expected_in_start, expected_in_end, expected_out_start, expected_out_end)]
+
+    formatter_captured: list[tuple[str, str, str, str]] = []
+    monkeypatch.setattr(
+        owned.export,
+        "make_summary_formatter",
+        lambda _details, in_s, in_e, out_s, out_e: (
+            formatter_captured.append((in_s, in_e, out_s, out_e)) or (lambda *_a: None)
+        ),
+    )
+    monkeypatch.setattr(owned.export, "export_to_excel", lambda *_a, **_k: None)
+    owned._handle_exports(cfg, result, structured_log=False, run_id="demo-cli-args")
+    assert formatter_captured == [
+        (expected_in_start, expected_in_end, expected_out_start, expected_out_end)
+    ]
+
+
+def test_report_export_preserves_sample_split_for_single_period(tmp_path: Path) -> None:
+    import openpyxl
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "single_period.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    summary_text = owned._summary_text(cfg, result.details)
+    assert "In:  2015-01 → 2022-12" in summary_text
+    assert "Out: 2023-01 → 2024-12" in summary_text
+
+    cfg.export = {
+        "directory": str(tmp_path),
+        "formats": ["xlsx"],
+        "filename": "single_analysis",
+    }
+    owned._handle_exports(cfg, result, structured_log=False, run_id="single-cli-win")
+
+    wb = openpyxl.load_workbook(tmp_path / "single_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2015-01 → 2022-12"
+    assert ws["A3"].value == "Out: 2023-01 → 2024-12"
