@@ -222,6 +222,8 @@ def resolve_effective_window(
         )
 
     if _has_multi_period_config(config):
+        # Blank header bounds are intentional when period_results are missing or unusable:
+        # avoid printing stale sample_split (test_unified_report.py::test_effective_window_helper_edge_cases).
         return EffectiveWindow(is_multi_period=True)
 
     sample = _get_field(config, "sample_split")

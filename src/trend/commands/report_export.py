@@ -139,6 +139,11 @@ def _signal_warning_text(details: Any) -> str:
 
 
 def _summary_details_payload(result: Any) -> Any:
+    """Merge ``result.period_results`` into details when details omit them.
+
+    See ``tests/test_trend_cli.py::test_report_export_uses_result_period_results_fallback_without_mutating_details``.
+    """
+
     details = getattr(result, "details", None)
     if not isinstance(details, Mapping) or details.get("period_results"):
         return details
