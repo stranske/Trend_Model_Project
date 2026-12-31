@@ -126,6 +126,7 @@ def test_validate_effective_mc_scenario_delegates_to_validate_mc_scenario(
 
 def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None:
     import yaml
+
     from trend.mc import commands as mc_commands
 
     scenario = MonteCarloScenario(
@@ -272,9 +273,7 @@ def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() ->
 
 
 def test_streamlit_mc_validation_uses_canonical_preflight() -> None:
-    from streamlit_app.monte_carlo_page import (
-        validate_effective_mc_scenario as streamlit_preflight,
-    )
+    from streamlit_app.monte_carlo_page import validate_effective_mc_scenario as streamlit_preflight
     from trend.mc import commands as mc_commands
 
     assert streamlit_preflight is mc_commands.validate_effective_mc_scenario
@@ -1922,23 +1921,16 @@ def test_audit_documented_cost_fragment_reaches_cli_preflight(
 
     import yaml
 
-    from tests.monte_carlo.test_monte_carlo_docs_schema import DOC_PATH, _yaml_blocks
+    from tests.monte_carlo.test_monte_carlo_docs_schema import (
+        DOC_PATH,
+        _path_export_example_payload,
+    )
 
-    fragments = []
-    for index, block in enumerate(_yaml_blocks(DOC_PATH.read_text()), start=1):
-        try:
-            fragments.append(yaml.safe_load(block))
-        except yaml.YAMLError as exc:
-            pytest.fail(f"{DOC_PATH}: YAML block {index} failed to parse: {exc}")
-    costs = [
-        block["costs"]
-        for block in fragments
-        if isinstance(block, dict)
-        and isinstance(block.get("costs"), dict)
-        and block["costs"].get("kind") == "regime_stochastic"
-    ]
-    assert len(costs) == 1, f"{DOC_PATH}: expected one costs fragment, found {len(costs)}"
-    payload = copy.deepcopy(costs[0])
+    documented = _path_export_example_payload(DOC_PATH.read_text(encoding="utf-8"))
+    costs = documented.get("costs")
+    assert isinstance(costs, dict), f"{DOC_PATH}: path-export example missing costs"
+    assert costs.get("kind") == "regime_stochastic"
+    payload = copy.deepcopy(costs)
     assert isinstance(payload.get("calm"), dict), f"{DOC_PATH}: costs.calm must be a mapping"
     assert "trade_cost_bps" in payload["calm"], f"{DOC_PATH}: missing calm.trade_cost_bps"
     if invalid:

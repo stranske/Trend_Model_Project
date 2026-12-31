@@ -14,6 +14,20 @@ def _yaml_blocks(text: str) -> list[str]:
     return re.findall(r"```ya?ml\n(.*?)\n```", text, flags=re.DOTALL)
 
 
+def _path_export_example_payload(text: str) -> dict[str, Any]:
+    matches: list[dict[str, Any]] = []
+    for block in _yaml_blocks(text):
+        parsed = yaml.safe_load(block)
+        if not isinstance(parsed, dict):
+            continue
+        outputs = parsed.get("outputs")
+        if not isinstance(outputs, dict) or "breach" not in outputs:
+            continue
+        matches.append(parsed)
+    assert len(matches) == 1, "expected exactly one path-export example with outputs.breach"
+    return matches[0]
+
+
 def _cost_blocks(text: str) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     for block in _yaml_blocks(text):
@@ -46,7 +60,7 @@ def test_monte_carlo_cost_examples_use_canonical_shape() -> None:
     text = DOC_PATH.read_text(encoding="utf-8")
     cost_blocks = _cost_blocks(text)
 
-    assert len(cost_blocks) == 2
+    assert len(cost_blocks) == 3
     for costs in cost_blocks:
         assert costs["kind"] == "regime_stochastic"
         assert costs["default_regime"] == "calm"
@@ -177,8 +191,8 @@ def test_return_model_rejects_unknown_or_conflicting_settings(spec, tmp_path):
 @pytest.mark.parametrize("nested", [False, True])
 def test_disabled_regime_preserves_dormant_settings_as_a_toggle(tmp_path, nested):
     from trend_analysis.monte_carlo.models import (
-        StationaryBootstrapModel,
         RegimeConditionedBootstrapModel,
+        StationaryBootstrapModel,
     )
 
     spec = {
@@ -264,7 +278,13 @@ def test_complete_published_scenario_reaches_actual_model_strategy_and_cost_cons
     from trend_analysis.monte_carlo.runner import MonteCarloRunner
 
     blocks = [yaml.safe_load(block) for block in _yaml_blocks(DOC_PATH.read_text())]
-    complete = [block for block in blocks if isinstance(block, dict) and "scenario" in block]
+    complete = [
+        block
+        for block in blocks
+        if isinstance(block, dict)
+        and "scenario" in block
+        and not (isinstance(block.get("outputs"), dict) and "breach" in block.get("outputs", {}))
+    ]
     assert len(complete) == 1
     payload = complete[0]
     payload["base_config"] = str(Path("config/defaults.yml").resolve())
@@ -362,3 +382,200 @@ def test_published_example_scenario_runs_all_three_folds_on_demo(
     summary_fold_one = int(summary.loc[summary["fold_id"] == 1, "calibration_observations"].iloc[0])
     assert summary_fold_one == fold_one.calibration_observations
     assert summary_fold_one >= 36
+
+
+def _join_alias_to_results(alias: Any, results: Any) -> Any:
+    left = alias.copy()
+    right = results.copy()
+    for frame in (left, right):
+        if "fold_id" in frame.columns:
+            frame["fold_id"] = (
+                frame["fold_id"].astype("object").where(frame["fold_id"].notna(), None)
+            )
+    return left.merge(
+        right,
+        left_on=["strategy", "path", "fold_id"],
+        right_on=["strategy", "path_id", "fold_id"],
+        how="inner",
+        validate="one_to_one",
+    )
+
+
+def _documented_path_summary_headers(text: str) -> list[str]:
+    match = re.search(
+        r"Seeded example header \(with scenario costs enabled\):\s*`([^`]+)`",
+        text,
+    )
+    assert match is not None, "expected documented path_summary header in documentation"
+    return [col.strip() for col in match.group(1).split(",") if col.strip()]
+
+
+def test_published_path_export_example_matches_aggregation_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+    import pandas as pd
+
+    from trend_analysis.monte_carlo.aggregator import (
+        aggregate_monte_carlo_results,
+        build_breach_frame,
+        build_path_frame,
+    )
+    from trend_analysis.monte_carlo.export import _supports_parquet, export_aggregation_results
+    from trend_analysis.monte_carlo.history import load_price_history
+    from trend_analysis.monte_carlo.registry import load_scenario_from_path
+    from trend_analysis.monte_carlo.results import _failed_evaluation_mask
+    from trend_analysis.monte_carlo.runner import MonteCarloRunner
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    root = Path(__file__).resolve().parents[2]
+    text = DOC_PATH.read_text(encoding="utf-8")
+    documented_headers = _documented_path_summary_headers(text)
+    payload = _path_export_example_payload(text)
+    payload["base_config"] = str((root / "config/defaults.yml").resolve())
+    scenario_path = tmp_path / "path-export-example.yml"
+    scenario_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    scenario = load_scenario_from_path(scenario_path)
+    outputs = payload["outputs"]
+    breach_spec = outputs["breach"]
+    breach_cfg = breach_spec["max_drawdown"]
+    assert breach_cfg["direction"] == "upper"
+    threshold = float(breach_cfg["threshold"])
+
+    history = load_price_history(root / "demo/demo_returns.csv")
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path / "cache")
+    bundle = tmp_path / "bundle"
+    runner = MonteCarloRunner(scenario, price_history=history)
+    monkeypatch.setattr(runner, "_resolve_output_dir", lambda _template: bundle)
+    results = runner.run()
+
+    results_frame = results.results_frame
+    assert len(results_frame) == 2
+    usable = results_frame[~_failed_evaluation_mask(results_frame)]
+    assert len(usable) == 2
+    assert usable.loc[usable["path_id"] == 0, "max_drawdown"].iloc[0] >= threshold
+    assert usable.loc[usable["path_id"] == 1, "max_drawdown"].iloc[0] < threshold
+
+    path_csv = bundle / "path_summary.csv"
+    assert path_csv.exists()
+    alias_a = bundle / "per_strategy_stats.csv"
+    alias_b = bundle / "per_strategy_path.csv"
+    path_frame = pd.read_csv(path_csv)
+    alias_a_frame = pd.read_csv(alias_a)
+    alias_b_frame = pd.read_csv(alias_b)
+    assert (
+        documented_headers
+        == list(path_frame.columns)
+        == list(alias_a_frame.columns)
+        == list(alias_b_frame.columns)
+    )
+    pd.testing.assert_frame_equal(path_frame, alias_a_frame)
+    pd.testing.assert_frame_equal(path_frame, alias_b_frame)
+    if _supports_parquet():
+        parquet_bundle = tmp_path / "parquet_bundle"
+        aggregation = aggregate_monte_carlo_results(
+            results_frame,
+            quantiles=outputs.get("quantiles"),
+            breach_spec=breach_spec,
+        )
+        export_aggregation_results(aggregation, parquet_bundle, formats=["parquet"])
+        for alias_name in (
+            "path_summary.parquet",
+            "per_strategy_stats.parquet",
+            "per_strategy_path.parquet",
+        ):
+            parquet_frame = pd.read_parquet(parquet_bundle / alias_name)
+            assert list(parquet_frame.columns) == documented_headers
+            assert parquet_frame["fold_id"].isna().all()
+
+    exported_path = build_path_frame(results_frame)
+    assert list(exported_path.columns) == documented_headers
+    join = _join_alias_to_results(path_frame, results_frame)
+    assert len(join) == len(results_frame) == len(path_frame)
+    assert {"total_cost_drag_x", "total_cost_drag_y"} <= set(join.columns)
+    assert np.isfinite(join["total_cost_drag_x"].to_numpy(dtype=float)).all()
+    pd.testing.assert_series_equal(
+        join["total_cost_drag_x"],
+        join["total_cost_drag_y"],
+        check_names=False,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+    summary_quantiles = pd.read_csv(bundle / "summary_quantiles.csv")
+    csv_blocks = re.findall(r"```csv\n(.*?)\n```", text, flags=re.DOTALL)
+    assert csv_blocks, "expected summary_quantiles.csv example in documentation"
+    documented_quantiles = pd.read_csv(pd.io.common.StringIO(csv_blocks[0]))
+    assert list(documented_quantiles.columns) == list(summary_quantiles.columns)
+    exported_max_dd = summary_quantiles.loc[
+        summary_quantiles["metric"] == "max_drawdown", ["q01", "q50", "q99"]
+    ].iloc[0]
+    documented_max_dd = documented_quantiles.loc[
+        documented_quantiles["metric"] == "max_drawdown", ["q01", "q50", "q99"]
+    ].iloc[0]
+    pd.testing.assert_series_equal(
+        documented_max_dd, exported_max_dd, rtol=1e-5, atol=1e-6, check_names=False
+    )
+    q50 = float(exported_max_dd["q50"])
+    assert min(usable["max_drawdown"]) <= q50 <= max(usable["max_drawdown"])
+
+    breach_frame = pd.read_csv(bundle / "breach_probabilities.csv")
+    breach_row = breach_frame.loc[breach_frame["metric"] == "max_drawdown"].iloc[0]
+    assert breach_row["direction"] == "upper"
+    assert breach_row["threshold"] == pytest.approx(threshold)
+    assert breach_row["paths"] == 2
+    assert breach_row["breach_probability"] == pytest.approx(0.5)
+
+    exact_frame = build_path_frame(
+        pd.DataFrame(
+            [
+                {"strategy": "S", "path_id": 0, "fold_id": None, "max_drawdown": threshold},
+                {"strategy": "S", "path_id": 1, "fold_id": None, "max_drawdown": threshold},
+            ]
+        )
+    )
+    exact_prob = build_breach_frame(
+        exact_frame,
+        {"max_drawdown": {"threshold": threshold, "direction": "upper"}},
+    ).iloc[0]["breach_probability"]
+    assert exact_prob == pytest.approx(1.0)
+
+    # Asymmetric around the threshold: a lower-tail comparison would give 0.5.
+    asymmetric_frame = build_path_frame(
+        pd.DataFrame(
+            [
+                {"strategy": "S", "path_id": path_id, "fold_id": None, "max_drawdown": value}
+                for path_id, value in enumerate([0.04, 0.05, 0.06, 0.07])
+            ]
+        )
+    )
+    asymmetric_prob = build_breach_frame(
+        asymmetric_frame,
+        {"max_drawdown": {"threshold": 0.05, "direction": "upper"}},
+    ).iloc[0]["breach_probability"]
+    assert asymmetric_prob == pytest.approx(0.75)
+
+    failed_results = pd.concat(
+        [
+            results_frame,
+            pd.DataFrame(
+                [
+                    {
+                        "fold_id": None,
+                        "path_id": 99,
+                        "strategy": results_frame["strategy"].iloc[0],
+                        "reason_code": "PIPELINE_NO_FUNDS_SELECTED",
+                        "max_drawdown": 999.0,
+                        "total_cost_drag": 0.0,
+                    }
+                ]
+            ),
+        ],
+        ignore_index=True,
+    )
+    failed_breach = build_breach_frame(
+        build_path_frame(failed_results),
+        {"max_drawdown": {"threshold": threshold, "direction": "upper"}},
+    ).iloc[0]
+    assert failed_breach["paths"] == 2
+    assert failed_breach["breach_probability"] == pytest.approx(0.5)
