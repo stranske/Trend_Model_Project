@@ -718,9 +718,9 @@ outputs/monte_carlo/hf_equity_ls_10y/2026-01-03_143052/
 
 **summary_quantiles.csv:**
 ```csv
-strategy,metric,q01,q05,q10,q25,q50,q75,q90,q95,q99
-Rank_12_Equal_TightTurnover,sharpe,0.373742,0.407808,0.450392,0.578143,0.791062,1.00398,1.131731,1.174315,1.208381
-Rank_12_Equal_TightTurnover,max_drawdown,0.043005,0.043576,0.04429,0.046433,0.050003,0.053574,0.055716,0.05643,0.057002
+strategy,fold_id,metric,q01,q05,q10,q25,q50,q75,q90,q95,q99
+Rank_12_Equal_TightTurnover,,sharpe,0.373742,0.407808,0.450392,0.578143,0.791062,1.00398,1.131731,1.174315,1.208381
+Rank_12_Equal_TightTurnover,,max_drawdown,0.043005,0.043576,0.04429,0.046433,0.050003,0.053574,0.055716,0.05643,0.057002
 ```
 
 Row values come from the seeded `hf_equity_ls_10y` path-export example below
@@ -736,6 +736,8 @@ positive fraction (0.05 means a 5% peak-to-trough decline).
   `cagr`, `information_ratio`, `max_drawdown`, `sharpe`, `sortino`,
   `terminal_wealth`, `time_underwater`, `vol`), plus `total_cost_drag` when
   scenario costs are enabled in the scenario YAML.
+- Seeded example header (with scenario costs enabled):
+  `strategy,path,fold_id,cagr,information_ratio,max_drawdown,sharpe,sortino,terminal_wealth,time_underwater,total_cost_drag,vol`
 - Per-rebalance turnover diagnostics (`turnover`, cap regime/bindings, cost
   regime) live in optional `diagnostics.csv`, not in these path-summary aliases.
 - One row per (`strategy`, `path`, `fold_id`). When folds are disabled,

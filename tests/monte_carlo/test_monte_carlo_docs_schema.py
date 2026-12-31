@@ -401,6 +401,15 @@ def _join_alias_to_results(alias: Any, results: Any) -> Any:
     )
 
 
+def _documented_path_summary_headers(text: str) -> list[str]:
+    match = re.search(
+        r"Seeded example header \(with scenario costs enabled\):\s*`([^`]+)`",
+        text,
+    )
+    assert match is not None, "expected documented path_summary header in documentation"
+    return [col.strip() for col in match.group(1).split(",") if col.strip()]
+
+
 def test_published_path_export_example_matches_aggregation_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -408,10 +417,14 @@ def test_published_path_export_example_matches_aggregation_exports(
     import pandas as pd
 
     from trend_analysis.monte_carlo.aggregator import (
+        aggregate_monte_carlo_results,
         build_breach_frame,
         build_path_frame,
     )
-    from trend_analysis.monte_carlo.export import _supports_parquet
+    from trend_analysis.monte_carlo.export import (
+        _supports_parquet,
+        export_aggregation_results,
+    )
     from trend_analysis.monte_carlo.history import load_price_history
     from trend_analysis.monte_carlo.registry import load_scenario_from_path
     from trend_analysis.monte_carlo.results import _failed_evaluation_mask
@@ -420,6 +433,7 @@ def test_published_path_export_example_matches_aggregation_exports(
 
     root = Path(__file__).resolve().parents[2]
     text = DOC_PATH.read_text(encoding="utf-8")
+    documented_headers = _documented_path_summary_headers(text)
     payload = _path_export_example_payload(text)
     payload["base_config"] = str((root / "config/defaults.yml").resolve())
     scenario_path = tmp_path / "path-export-example.yml"
@@ -452,32 +466,50 @@ def test_published_path_export_example_matches_aggregation_exports(
     path_frame = pd.read_csv(path_csv)
     alias_a_frame = pd.read_csv(alias_a)
     alias_b_frame = pd.read_csv(alias_b)
-    documented_headers = list(path_frame.columns)
-    assert documented_headers == list(alias_a_frame.columns) == list(alias_b_frame.columns)
+    assert (
+        documented_headers
+        == list(path_frame.columns)
+        == list(alias_a_frame.columns)
+        == list(alias_b_frame.columns)
+    )
     pd.testing.assert_frame_equal(path_frame, alias_a_frame)
     pd.testing.assert_frame_equal(path_frame, alias_b_frame)
-    export_formats = list(outputs.get("formats") or [])
-    if _supports_parquet() and "parquet" in export_formats:
-        parquet_headers = list(pd.read_parquet(bundle / "per_strategy_stats.parquet").columns)
-        assert parquet_headers == documented_headers
+    if _supports_parquet():
+        parquet_bundle = tmp_path / "parquet_bundle"
+        aggregation = aggregate_monte_carlo_results(
+            results_frame,
+            quantiles=outputs.get("quantiles"),
+            breach_spec=breach_spec,
+        )
+        export_aggregation_results(aggregation, parquet_bundle, formats=["parquet"])
+        for alias_name in (
+            "path_summary.parquet",
+            "per_strategy_stats.parquet",
+            "per_strategy_path.parquet",
+        ):
+            parquet_frame = pd.read_parquet(parquet_bundle / alias_name)
+            assert list(parquet_frame.columns) == documented_headers
+            assert parquet_frame["fold_id"].isna().all()
 
     exported_path = build_path_frame(results_frame)
     assert list(exported_path.columns) == documented_headers
     join = _join_alias_to_results(path_frame, results_frame)
     assert len(join) == len(results_frame) == len(path_frame)
-    if "total_cost_drag" in join.columns:
-        np.testing.assert_allclose(
-            join["total_cost_drag_x"].to_numpy(),
-            join["total_cost_drag_y"].to_numpy(),
-            rtol=0,
-            atol=0,
-            equal_nan=True,
-        )
+    assert {"total_cost_drag_x", "total_cost_drag_y"} <= set(join.columns)
+    assert np.isfinite(join["total_cost_drag_x"].to_numpy(dtype=float)).all()
+    np.testing.assert_allclose(
+        join["total_cost_drag_x"].to_numpy(),
+        join["total_cost_drag_y"].to_numpy(),
+        rtol=0,
+        atol=0,
+        equal_nan=True,
+    )
 
     summary_quantiles = pd.read_csv(bundle / "summary_quantiles.csv")
     csv_blocks = re.findall(r"```csv\n(.*?)\n```", text, flags=re.DOTALL)
     assert csv_blocks, "expected summary_quantiles.csv example in documentation"
     documented_quantiles = pd.read_csv(pd.io.common.StringIO(csv_blocks[0]))
+    assert list(documented_quantiles.columns) == list(summary_quantiles.columns)
     exported_max_dd = summary_quantiles.loc[
         summary_quantiles["metric"] == "max_drawdown", ["q01", "q50", "q99"]
     ].iloc[0]
