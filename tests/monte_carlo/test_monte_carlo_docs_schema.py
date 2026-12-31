@@ -28,6 +28,17 @@ def _path_export_example_payload(text: str) -> dict[str, Any]:
     return matches[0]
 
 
+def _canonical_standalone_costs(text: str) -> dict[str, Any]:
+    for block in _yaml_blocks(text):
+        parsed = yaml.safe_load(block)
+        if not isinstance(parsed, dict) or set(parsed.keys()) != {"costs"}:
+            continue
+        costs = parsed["costs"]
+        if isinstance(costs, dict) and costs.get("kind") == "regime_stochastic":
+            return costs
+    raise AssertionError(f"{DOC_PATH}: missing standalone canonical costs example")
+
+
 def _cost_blocks(text: str) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     for block in _yaml_blocks(text):
@@ -60,7 +71,7 @@ def test_monte_carlo_cost_examples_use_canonical_shape() -> None:
     text = DOC_PATH.read_text(encoding="utf-8")
     cost_blocks = _cost_blocks(text)
 
-    assert len(cost_blocks) == 3
+    assert len(cost_blocks) == 2
     for costs in cost_blocks:
         assert costs["kind"] == "regime_stochastic"
         assert costs["default_regime"] == "calm"
@@ -432,6 +443,8 @@ def test_published_path_export_example_matches_aggregation_exports(
     text = DOC_PATH.read_text(encoding="utf-8")
     documented_headers = _documented_path_summary_headers(text)
     payload = _path_export_example_payload(text)
+    if "costs" not in payload:
+        payload["costs"] = _canonical_standalone_costs(text)
     payload["base_config"] = str((root / "config/defaults.yml").resolve())
     scenario_path = tmp_path / "path-export-example.yml"
     scenario_path.write_text(yaml.safe_dump(payload), encoding="utf-8")

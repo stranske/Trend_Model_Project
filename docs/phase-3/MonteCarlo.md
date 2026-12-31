@@ -756,9 +756,11 @@ positive fraction (0.05 means a 5% peak-to-trough decline).
 
 Runnable scenario fragment (aligned with
 `config/scenarios/monte_carlo/hf_equity_ls_10y.yml`, with `n_paths: 2` for a
-compact demo). Load it, run against `demo/demo_returns.csv`, and compare exported
-`path_summary.csv`, `per_strategy_stats.csv`, and `per_strategy_path.csv`
-headers to the prose above.
+compact demo). Add the canonical `costs` block from **Stochastic Transaction
+Costs** above (same values as `hf_equity_ls_10y.yml`) before running; the seeded
+exports below include `total_cost_drag` with costs enabled. Load it, run against
+`demo/demo_returns.csv`, and compare exported `path_summary.csv`,
+`per_strategy_stats.csv`, and `per_strategy_path.csv` headers to the prose above.
 
 <!-- path-export-example -->
 
@@ -780,21 +782,6 @@ monte_carlo:
   frequency: M
   seed: 12345
   jobs: 1
-
-costs:
-  kind: regime_stochastic
-  default_regime: calm
-  calm:
-    trade_cost_bps:
-      kind: lognormal
-      mean: 6
-      sigma: 0.25
-  stress:
-    trade_cost_bps:
-      kind: lognormal
-      mean: 18
-      sigma: 0.35
-    slippage_multiplier: 1.5
 
 strategy_set:
   curated:
