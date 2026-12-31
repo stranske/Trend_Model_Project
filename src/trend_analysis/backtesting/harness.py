@@ -258,13 +258,15 @@ def run_backtest(
 
         training_windows[date] = (train_window.index[0], train_window.index[-1])
 
-        start_idx = _last_index_position(data.index, date)
+        decision_pos = _last_index_position(data.index, date)
+        exec_start = decision_pos + execution_lag
         next_date = eligible_dates[i + 1] if i + 1 < len(eligible_dates) else None
         if next_date is not None:
-            stop = _first_index_position(data.index, next_date) + 1
+            next_decision_pos = _last_index_position(data.index, next_date)
+            exec_stop = next_decision_pos + execution_lag
         else:
-            stop = len(data.index)
-        apply_slice = slice(start_idx + execution_lag, stop)
+            exec_stop = len(data.index)
+        apply_slice = slice(exec_start, exec_stop)
         if apply_slice.start > len(data.index):
             if i == 0:
                 last_available = data.index[-1]

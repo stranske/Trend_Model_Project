@@ -520,6 +520,83 @@ def test_run_backtest_handles_duplicate_index_slices() -> None:
     assert np.isclose(result.transaction_costs.iloc[-1], 0.0)
 
 
+def test_execution_lag_two_constant_returns_no_interior_gaps() -> None:
+    index = pd.date_range("2026-01-05", periods=25, freq="B")
+    returns = pd.DataFrame({"A": 0.01}, index=index)
+
+    def buy_and_hold(_: pd.DataFrame) -> pd.Series:
+        return pd.Series({"A": 1.0})
+
+    result = run_backtest(
+        returns,
+        buy_and_hold,
+        rebalance_freq="W",
+        window_size=3,
+        transaction_cost_bps=10.0,
+        min_trade=0.0,
+        execution_lag=2,
+    )
+
+    live = result.returns.dropna()
+    assert len(live) == 19
+    assert live.isna().sum() == 0
+
+    cost_mask = result.cost_drag.reindex(live.index).fillna(0.0) > 0.0
+    assert cost_mask.sum() == 1
+    cost_bar = live.index[cost_mask.argmax()]
+    assert live.loc[cost_bar] == pytest.approx(0.009)
+    assert result.cost_drag.loc[cost_bar] == pytest.approx(0.001)
+    non_cost = live.drop(cost_bar)
+    assert np.allclose(non_cost.values, 0.01)
+
+    expected_equity = 1.009 * (1.01**18)
+    assert result.equity_curve.iloc[-1] == pytest.approx(expected_equity)
+
+
+def test_execution_lag_two_weight_change_on_execution_bar() -> None:
+    index = pd.bdate_range("2026-01-05", periods=12)
+    returns = pd.DataFrame({"A": 0.02, "B": 0.0}, index=index)
+
+    signal_date = index[4]
+
+    def switch_on_signal(window: pd.DataFrame) -> pd.Series:
+        if window.index[-1] < signal_date:
+            return pd.Series({"A": 1.0, "B": 0.0})
+        return pd.Series({"A": 0.0, "B": 1.0})
+
+    result = run_backtest(
+        returns,
+        switch_on_signal,
+        rebalance_freq="B",
+        window_size=3,
+        transaction_cost_bps=0.0,
+        min_trade=0.0,
+        execution_lag=2,
+    )
+
+    rebalance_on_signal = min(
+        (date for date in result.calendar if date >= signal_date),
+        default=None,
+    )
+    assert rebalance_on_signal is not None
+    decision_pos = index.get_loc(rebalance_on_signal)
+    if isinstance(decision_pos, slice):
+        decision_pos = decision_pos.stop - 1
+    decision_pos = int(decision_pos)
+    execution_bar = index[decision_pos + 2]
+
+    intervening = result.returns.loc[rebalance_on_signal:execution_bar].iloc[:-1].dropna()
+    assert not intervening.empty
+    assert np.allclose(intervening.values, 0.02)
+
+    assert result.returns.loc[execution_bar] == pytest.approx(0.0)
+    assert result.turnover.loc[rebalance_on_signal] == pytest.approx(2.0)
+
+    after = result.returns.loc[execution_bar:].iloc[1:].dropna()
+    assert not after.empty
+    assert np.allclose(after.values, 0.0)
+
+
 def test_run_backtest_shifts_reported_weights_by_execution_lag() -> None:
     returns = _synthetic_returns("2020-01-01", 80)
 
