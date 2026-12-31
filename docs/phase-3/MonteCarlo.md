@@ -334,6 +334,11 @@ sampled:
 - Limit rejection attempts to avoid infinite loops
 - Log rejected configs for debugging
 
+**Sampled variant seed:** When `strategy_set.sampled.seed` is omitted or explicitly
+`null`, the runner inherits `monte_carlo.seed` for drawing sampled variants. An explicit
+integer (including `0`) overrides the scenario seed. When the scenario itself has no
+`monte_carlo.seed`, omitted or null sampled seeds stay unseeded.
+
 ---
 
 ## Cost and Turnover Modeling

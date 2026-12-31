@@ -187,6 +187,81 @@ def _sorted_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.sort_values(["path_id", "strategy"]).reset_index(drop=True)
 
 
+_MISSING_SAMPLE_SEED = object()
+
+
+def _hf_equity_ls_mixture_sampled_scenario(
+    *,
+    sampled_seed: int | None | object = _MISSING_SAMPLE_SEED,
+) -> MonteCarloScenario:
+    from trend_analysis.monte_carlo.registry import load_scenario
+    from trend_analysis.monte_carlo.scenario import MonteCarloSettings
+
+    scenario = load_scenario("hf_equity_ls_10y")
+    settings = scenario.monte_carlo
+    sampled: dict[str, Any] = {
+        "enabled": True,
+        "n_strategies": 2,
+        "sampling": {
+            "portfolio.max_turnover": {
+                "dist": "uniform",
+                "low": 0.08,
+                "high": 0.25,
+            }
+        },
+    }
+    if sampled_seed is not _MISSING_SAMPLE_SEED:
+        sampled["seed"] = sampled_seed
+
+    scenario.monte_carlo = MonteCarloSettings(
+        mode="mixture",
+        n_paths=2,
+        horizon_years=2.0,
+        frequency=settings.frequency,
+        seed=12345,
+        jobs=1,
+    )
+    scenario.strategy_set = {"sampled": sampled}
+    if scenario.return_model is None:
+        scenario.return_model = {
+            "kind": "stationary_bootstrap",
+            "params": {"block_size": 3},
+        }
+    return scenario
+
+
+def _sampled_turnover_overrides(runner: MonteCarloRunner) -> list[Mapping[str, Any]]:
+    strategies = runner.resolve_strategies()
+    return [variant.overrides for variant in strategies if variant.name.startswith("sampled_")]
+
+
+def _mixture_results_frame(
+    scenario: MonteCarloScenario, *, jobs: int, price_history: pd.DataFrame
+) -> pd.DataFrame:
+    runner = MonteCarloRunner(scenario, price_history=price_history)
+    results = runner.run(jobs=jobs)
+    assert not results.errors
+    return _sorted_frame(results.results_frame)
+
+
+def _mixture_metric_slice(frame: pd.DataFrame) -> pd.DataFrame:
+    columns = [
+        col
+        for col in (
+            "path_id",
+            "path_hash",
+            "strategy",
+            "total_cost_drag",
+            "cagr",
+            "sharpe_ratio",
+            "volatility",
+            "annual_return",
+        )
+        if col in frame.columns
+    ]
+    return frame[columns].reset_index(drop=True)
+
+
 class _RecordingMonteCarloModel:
     def __init__(self) -> None:
         self.call_log: list[dict[str, Any]] = []
@@ -1976,6 +2051,112 @@ def test_run_mixture_deterministic() -> None:
     frame1 = _sorted_frame(build_results_frame(evals1))
     frame2 = _sorted_frame(build_results_frame(evals2))
     pd.testing.assert_frame_equal(frame1, frame2)
+
+
+def test_coerce_strategy_set_accepts_null_sampled_seed() -> None:
+    scenario = MonteCarloScenario(
+        name="mc_null_sampled_seed",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "seed": None,
+                "sampling": {
+                    "portfolio.max_turnover": {
+                        "dist": "uniform",
+                        "low": 0.1,
+                        "high": 0.2,
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+    )
+    assert scenario.strategy_set is not None
+    sampled = scenario.strategy_set["sampled"]
+    assert isinstance(sampled, Mapping)
+    assert sampled["seed"] is None
+
+
+def test_runner_sampled_seed_null_matches_omitted_and_explicit_master() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    omitted = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(),
+        price_history=demo_history,
+    )
+    null_seed = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=None),
+        price_history=demo_history,
+    )
+    explicit = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=12345),
+        price_history=demo_history,
+    )
+
+    assert _sampled_turnover_overrides(omitted) == _sampled_turnover_overrides(null_seed)
+    assert _sampled_turnover_overrides(omitted) == _sampled_turnover_overrides(explicit)
+
+
+def test_runner_sampled_seed_zero_distinct_from_master_seed() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    master = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(),
+        price_history=demo_history,
+    )
+    zero = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=0),
+        price_history=demo_history,
+    )
+
+    master_variants = _sampled_turnover_overrides(master)
+    zero_variants = _sampled_turnover_overrides(zero)
+    assert master_variants != zero_variants
+
+
+def test_mixture_null_and_omitted_sampled_seed_reproducible_across_jobs() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    omitted_scenario = _hf_equity_ls_mixture_sampled_scenario()
+    null_scenario = _hf_equity_ls_mixture_sampled_scenario(sampled_seed=None)
+
+    omitted_runner = MonteCarloRunner(omitted_scenario, price_history=demo_history)
+    null_runner_a = MonteCarloRunner(null_scenario, price_history=demo_history)
+    null_runner_b = MonteCarloRunner(null_scenario, price_history=demo_history)
+    omitted_overrides = _sampled_turnover_overrides(omitted_runner)
+    null_overrides_a = _sampled_turnover_overrides(null_runner_a)
+    null_overrides_b = _sampled_turnover_overrides(null_runner_b)
+    assert null_overrides_a == null_overrides_b
+    assert omitted_overrides == null_overrides_a
+
+    for jobs in (1, 2):
+        omitted_run_a = _mixture_metric_slice(
+            _mixture_results_frame(omitted_scenario, jobs=jobs, price_history=demo_history)
+        )
+        omitted_run_b = _mixture_metric_slice(
+            _mixture_results_frame(omitted_scenario, jobs=jobs, price_history=demo_history)
+        )
+        null_run_a = _mixture_metric_slice(
+            _mixture_results_frame(null_scenario, jobs=jobs, price_history=demo_history)
+        )
+        null_run_b = _mixture_metric_slice(
+            _mixture_results_frame(null_scenario, jobs=jobs, price_history=demo_history)
+        )
+        pd.testing.assert_frame_equal(omitted_run_a, omitted_run_b)
+        pd.testing.assert_frame_equal(null_run_a, null_run_b)
+        pd.testing.assert_frame_equal(omitted_run_a, null_run_a)
 
 
 def test_run_mixture_uses_shared_bulk_generation_when_path_seeds_match_base(
