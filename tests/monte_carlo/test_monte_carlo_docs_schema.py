@@ -421,10 +421,7 @@ def test_published_path_export_example_matches_aggregation_exports(
         build_breach_frame,
         build_path_frame,
     )
-    from trend_analysis.monte_carlo.export import (
-        _supports_parquet,
-        export_aggregation_results,
-    )
+    from trend_analysis.monte_carlo.export import _supports_parquet, export_aggregation_results
     from trend_analysis.monte_carlo.history import load_price_history
     from trend_analysis.monte_carlo.registry import load_scenario_from_path
     from trend_analysis.monte_carlo.results import _failed_evaluation_mask

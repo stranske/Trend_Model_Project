@@ -12,19 +12,19 @@ import yaml
 
 from trend_analysis.config import Config
 from trend_analysis.core.rank_selection import RiskStatsConfig, clear_window_metric_cache
+from trend_analysis.diagnostics import PipelineResult
 from trend_analysis.multi_period import run as run_mp
 from trend_analysis.multi_period.engine import _build_rebalance_frame
 from trend_analysis.pipeline_helpers import _attach_calendar_settings
 from trend_analysis.pipeline_runner import _run_analysis_with_diagnostics
-from trend_analysis.diagnostics import PipelineResult
-from trend_analysis.weighting import EqualWeight
 from trend_analysis.stages.preprocessing import (
-    _PreprocessStage,
-    _WindowStage,
     _build_sample_windows,
     _prepare_preprocess_stage,
+    _PreprocessStage,
     _resolve_winsorise_settings,
+    _WindowStage,
 )
+from trend_analysis.weighting import EqualWeight
 
 OUTLIER = 5.0  # +500% monthly return
 _UNSET = object()

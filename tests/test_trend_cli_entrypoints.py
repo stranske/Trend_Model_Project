@@ -13,10 +13,9 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
-import yaml
-
 import pandas as pd
 import pytest
+import yaml
 
 from trend import cli as trend_cli
 from trend.cli_support import is_pipeline_hard_failure, run_result_exit_code

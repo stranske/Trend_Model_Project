@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
 import json
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -20,25 +20,18 @@ import streamlit as st
 from streamlit_app.components.data_cache import cache_key_for_frame
 from streamlit_app.components.guardrails import infer_frequency
 from streamlit_app.components.progress_eta import progress_ratio_and_remaining
-from trend_analysis.config.ui_mapping import build_config_from_ui_state
-from trend_analysis.monte_carlo.aggregator import aggregate_monte_carlo_results
-from trend_analysis.monte_carlo.export_bundle import save as save_chart_bundle
-from trend_analysis.monte_carlo.registry import (
-    ScenarioRegistryEntry,
-    list_scenarios,
-    load_scenario,
-)
 from trend.mc.commands import (
     runner_generates_cash_column,
     validate_effective_mc_scenario,
     validate_mc_risk_free_history,
 )
+from trend_analysis.config.ui_mapping import build_config_from_ui_state
+from trend_analysis.monte_carlo.aggregator import aggregate_monte_carlo_results
+from trend_analysis.monte_carlo.export_bundle import save as save_chart_bundle
+from trend_analysis.monte_carlo.registry import ScenarioRegistryEntry, list_scenarios, load_scenario
 from trend_analysis.monte_carlo.runner import MonteCarloRunner
 from trend_analysis.monte_carlo.scenario import MonteCarloScenario, MonteCarloSettings
-from trend_analysis.viz.adapters import (
-    make_paths,
-    make_summary,
-)
+from trend_analysis.viz.adapters import make_paths, make_summary
 
 
 def _should_auto_render() -> bool:
@@ -815,9 +808,7 @@ def _render_diagnostic_charts(summary: pd.DataFrame, paths: pd.DataFrame) -> dic
     from trend_analysis.viz import sharpe_ladder as sharpe_ladder_chart
     from trend_analysis.viz.charts import corr_heatmap as corr_heatmap_chart
     from trend_analysis.viz.charts import rolling_panel as rolling_panel_chart
-    from trend_analysis.viz.charts import (
-        seasonality_heatmap as seasonality_heatmap_chart,
-    )
+    from trend_analysis.viz.charts import seasonality_heatmap as seasonality_heatmap_chart
 
     try:
         sharpe_fig = sharpe_ladder_chart.make(summary, metric="sharpe")
