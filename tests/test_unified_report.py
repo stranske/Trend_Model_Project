@@ -319,6 +319,7 @@ def test_demo_multi_period_windows_match_period_results_across_html_text_and_wor
     )
     assert "2023-01 → 2024-12" not in artifacts.html
     assert "2015-01 → 2022-12" not in artifacts.html
+    assert "From Jan 2021 through Dec 2024" in artifacts.context["narrative"]
 
     summary_text = export.format_summary_text(result.details, "", "", "", "")
     assert f"In:  {expected_in_start} → {expected_in_end}" in summary_text
@@ -505,6 +506,23 @@ def test_effective_window_helper_edge_cases() -> None:
         out_start="3",
         out_end="4",
         period_count=1,
+        is_multi_period=True,
+    )
+
+    # Attribute-based entries and direct-bound mappings also resolve cleanly.
+    attr_entry = SimpleNamespace(period=("2018-01-31", "2020-12-31", "2021-01-31", "2021-12-31"))
+    direct_entry = {
+        "in_start": "2019-01-31",
+        "in_end": "2021-12-31",
+        "out_start": "2022-01-31",
+        "out_end": "2022-12-31",
+    }
+    assert effective_window_from_period_results([attr_entry, direct_entry]) == EffectiveWindow(
+        in_start="2018-01",
+        in_end="2021-12",
+        out_start="2021-01",
+        out_end="2022-12",
+        period_count=2,
         is_multi_period=True,
     )
 

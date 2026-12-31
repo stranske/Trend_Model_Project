@@ -54,9 +54,9 @@ def _parse_window_bound(value: Any) -> tuple[pd.Timestamp | None, str]:
 
 
 def _extract_period_tuple(entry: Any) -> tuple[Any, Any, Any, Any] | None:
-    if not isinstance(entry, Mapping):
+    if entry is None:
         return None
-    period = entry.get("period")
+    period = entry.get("period") if isinstance(entry, Mapping) else getattr(entry, "period", None)
     if isinstance(period, Sequence) and not isinstance(period, (str, bytes, bytearray)):
         if len(period) >= 4:
             return (period[0], period[1], period[2], period[3])
@@ -76,6 +76,15 @@ def _extract_period_tuple(entry: Any) -> tuple[Any, Any, Any, Any] | None:
             getattr(period, "in_end"),
             getattr(period, "out_start"),
             getattr(period, "out_end"),
+        )
+    if isinstance(entry, Mapping) and all(
+        key in entry for key in ("in_start", "in_end", "out_start", "out_end")
+    ):
+        return (
+            entry["in_start"],
+            entry["in_end"],
+            entry["out_start"],
+            entry["out_end"],
         )
     return None
 

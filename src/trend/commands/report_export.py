@@ -335,14 +335,15 @@ def _handle_exports(cfg: Any, result: RunResult, structured_log: bool, run_id: s
     export.append_narrative_section(data, result.details, config=cfg)
     if isinstance(result.details, Mapping):
         export.append_data_quality_section(data, result.details)
+    summary_details = _summary_details_payload(result)
     window = resolve_effective_window(
-        result.details if isinstance(result.details, Mapping) else None,
+        summary_details if isinstance(summary_details, Mapping) else None,
         config=cfg,
         result=result,
     )
     if any(fmt.lower() == "xlsx" for fmt in format_list):
         formatter = export.make_summary_formatter(
-            result.details,
+            summary_details,
             window.in_start,
             window.in_end,
             window.out_start,
