@@ -273,7 +273,9 @@ def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() ->
 
 
 def test_streamlit_mc_validation_uses_canonical_preflight() -> None:
-    from streamlit_app.monte_carlo_page import validate_effective_mc_scenario as streamlit_preflight
+    from streamlit_app.monte_carlo_page import (
+        validate_effective_mc_scenario as streamlit_preflight,
+    )
     from trend.mc import commands as mc_commands
 
     assert streamlit_preflight is mc_commands.validate_effective_mc_scenario

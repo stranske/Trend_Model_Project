@@ -12,8 +12,7 @@ from __future__ import annotations
 import pytest
 from baseline_kit import evaluate_direction
 
-from .conftest import load_catalog
-from .harness import run_scenario
+from .conftest import control_patch, load_catalog, run_catalog_scenario, vary_patch
 
 _TOL = 1e-9
 _SCENARIOS = load_catalog()["scenarios"]
@@ -21,7 +20,7 @@ _SCEN_IDS = [s["id"] for s in _SCENARIOS]
 
 
 def _metric(scen, patch):
-    out = run_scenario("config/demo.yml", patch, evaluation=scen.get("evaluation"))
+    out = run_catalog_scenario(scen, patch)
     if (
         scen.get("metric") == "num_selected"
         and scen.get("param") == "portfolio.rank.n"
@@ -33,10 +32,8 @@ def _metric(scen, patch):
 
 @pytest.mark.parametrize("scen", _SCENARIOS, ids=_SCEN_IDS)
 def test_directional(scen, record_property):
-    control_patch = {**(scen.get("base") or {}), **(scen.get("control") or {})}
-    vary_patch = {**(scen.get("base") or {}), **(scen.get("vary") or {})}
-    c = _metric(scen, control_patch)
-    v = _metric(scen, vary_patch)
+    c = _metric(scen, control_patch(scen))
+    v = _metric(scen, vary_patch(scen))
 
     direction = scen["direction"]
     observed = "↑" if v > c + _TOL else "↓" if v < c - _TOL else "≈"
@@ -53,3 +50,12 @@ def test_directional(scen, record_property):
     elif not holds:
         # Recorded for human confirmation; not a failure yet.
         pytest.skip("[report-only] " + msg)
+
+
+def test_turnover_cap_down_max_turnover_binds():
+    """Regress #6459: golden/invariant paths must pass catalog evaluation or max_turnover stays ~1.0."""
+    scen = next(s for s in _SCENARIOS if s["id"] == "turnover_cap_down")
+    control = _metric(scen, control_patch(scen))
+    variant = _metric(scen, vary_patch(scen))
+    assert control == pytest.approx(1.0, abs=1e-6)
+    assert variant == pytest.approx(0.10, abs=1e-6)
