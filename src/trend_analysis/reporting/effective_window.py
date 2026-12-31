@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import numbers
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -38,6 +39,11 @@ def _parse_window_bound(value: Any) -> tuple[pd.Timestamp | None, str]:
     text = _clean_text(value)
     if not text:
         return None, ""
+    if isinstance(value, pd.Period):
+        timestamp = value.to_timestamp()
+        return timestamp, timestamp.strftime("%Y-%m")
+    if isinstance(value, (bool, numbers.Real)):
+        return None, text
     parsed = pd.to_datetime(value, errors="coerce")
     if pd.isna(parsed):
         return None, text
@@ -62,6 +68,15 @@ def _extract_period_tuple(entry: Any) -> tuple[Any, Any, Any, Any] | None:
                 period["out_start"],
                 period["out_end"],
             )
+    if period is not None and all(
+        hasattr(period, key) for key in ("in_start", "in_end", "out_start", "out_end")
+    ):
+        return (
+            getattr(period, "in_start"),
+            getattr(period, "in_end"),
+            getattr(period, "out_start"),
+            getattr(period, "out_end"),
+        )
     return None
 
 

@@ -1978,3 +1978,51 @@ def test_report_export_preserves_sample_split_for_single_period(tmp_path: Path) 
     ws = wb["summary"]
     assert ws["A2"].value == "In:  2015-01 → 2022-12"
     assert ws["A3"].value == "Out: 2023-01 → 2024-12"
+
+
+def test_main_report_demo_multi_period_windows_across_html_text_and_workbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openpyxl
+
+    monkeypatch.setenv("TREND_DISABLE_PERF_LOGS", "1")
+    root = Path(__file__).resolve().parents[1]
+    out_dir = tmp_path / "report_out"
+    html_path = tmp_path / "demo_report.html"
+
+    exit_code = cli.main(
+        [
+            "report",
+            "--config",
+            str(root / "config" / "demo.yml"),
+            "--returns",
+            str(root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(out_dir),
+            "--output",
+            str(html_path),
+            "--formats",
+            "xlsx",
+        ]
+    )
+
+    assert exit_code == 0
+    html = html_path.read_text(encoding="utf-8")
+    assert "In-sample window</th><td>2018-01 → 2023-12</td>" in html
+    assert "Out-of-sample window</th><td>2021-01 → 2024-12</td>" in html
+    assert "2023-01 → 2024-12" not in html
+    assert "2015-01 → 2022-12" not in html
+
+    summary_files = list(out_dir.glob("summary_*.txt"))
+    assert len(summary_files) == 1
+    summary_text = summary_files[0].read_text(encoding="utf-8")
+    assert "In:  2018-01 → 2023-12" in summary_text
+    assert "Out: 2021-01 → 2024-12" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert "In:  2015-01" not in summary_text
+
+    wb = openpyxl.load_workbook(out_dir / "analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2018-01 → 2023-12"
+    assert ws["A3"].value == "Out: 2021-01 → 2024-12"
+    assert "2023-01" not in str(ws["A3"].value)

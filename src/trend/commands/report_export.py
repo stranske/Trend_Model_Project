@@ -138,6 +138,18 @@ def _signal_warning_text(details: Any) -> str:
     return f"\nSignal warnings:\n  - {warmup['message']}"
 
 
+def _summary_details_payload(result: Any) -> Any:
+    details = getattr(result, "details", None)
+    if not isinstance(details, Mapping) or details.get("period_results"):
+        return details
+    period_results = getattr(result, "period_results", None)
+    if period_results:
+        enriched = dict(details)
+        enriched["period_results"] = period_results
+        return enriched
+    return details
+
+
 def _summary_text(cfg: Any, details: Any) -> str:
     window = resolve_effective_window(
         details if isinstance(details, Mapping) else None,
@@ -412,7 +424,7 @@ def _write_trend_run_artifacts(
         if any(fmt.lower() == "xlsx" for fmt in fmt_list):
             data_keys.append("summary")
     artifact_paths = _resolve_export_artifact_paths(out_dir_path, filename, data_keys, fmt_list)
-    summary_text = _summary_text(cfg, result.details)
+    summary_text = _summary_text(cfg, _summary_details_payload(result))
     try:
         raw_config_payload = load_config_yaml(config_path)
         config_payload: Any
@@ -522,7 +534,7 @@ def _write_bundle(
 
 
 def _print_summary(cfg: Any, result: RunResult) -> None:
-    text = _summary_text(cfg, result.details)
+    text = _summary_text(cfg, _summary_details_payload(result))
     print(text)
     cache_stats = extract_cache_stats(result.details)
     if cache_stats:
@@ -536,7 +548,7 @@ def _write_report_files(out_dir: Path, cfg: Any, result: RunResult, *, run_id: s
     metrics_path = out_dir / f"metrics_{run_id}.csv"
     result.metrics.to_csv(metrics_path)
     summary_path = out_dir / f"summary_{run_id}.txt"
-    summary_text = _summary_text(cfg, result.details)
+    summary_text = _summary_text(cfg, _summary_details_payload(result))
     summary_path.write_text(summary_text, encoding="utf-8")
     details_path = out_dir / f"details_{run_id}.json"
     with details_path.open("w", encoding="utf-8") as fh:

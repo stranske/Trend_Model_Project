@@ -350,6 +350,27 @@ def test_demo_multi_period_windows_match_period_results_across_html_text_and_wor
     assert ws["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
     assert "2023-01" not in str(ws["A3"].value)
 
+    # Passing stale sample_split values directly to workbook formatter still resolves period_results.
+    xlsx_split_path = tmp_path / "demo_summary_with_split.xlsx"
+    formatter_with_split = export.make_summary_formatter(
+        result.details,
+        str(cfg.sample_split["in_start"]),
+        str(cfg.sample_split["in_end"]),
+        str(cfg.sample_split["out_start"]),
+        str(cfg.sample_split["out_end"]),
+    )
+    export.export_to_excel(
+        {"summary": export.summary_frame_from_result(result.details)},
+        str(xlsx_split_path),
+        default_sheet_formatter=formatter_with_split,
+    )
+    wb_split = openpyxl.load_workbook(xlsx_split_path, data_only=True)
+    ws_split = wb_split["summary"]
+    assert ws_split["A2"].value == f"In:  {expected_in_start} → {expected_in_end}"
+    assert ws_split["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
+    assert "2023-01" not in str(ws_split["A3"].value)
+    assert "2015-01" not in str(ws_split["A2"].value)
+
 
 def test_single_period_windows_preserve_sample_split_across_html_text_and_workbook(
     tmp_path,
@@ -457,6 +478,34 @@ def test_effective_window_helper_edge_cases() -> None:
         "P5",
         "P2",
         "P6",
+    )
+
+    # pandas.Period bounds and attribute-based period objects resolve cleanly.
+    period_obj = SimpleNamespace(
+        in_start=pd.Period("2018-01", freq="M"),
+        in_end=pd.Period("2020-12", freq="M"),
+        out_start=pd.Period("2021-01", freq="M"),
+        out_end=pd.Period("2021-12", freq="M"),
+    )
+    resolved_period_obj = effective_window_from_period_results([{"period": period_obj}])
+    assert resolved_period_obj == EffectiveWindow(
+        in_start="2018-01",
+        in_end="2020-12",
+        out_start="2021-01",
+        out_end="2021-12",
+        period_count=1,
+        is_multi_period=True,
+    )
+
+    # Numeric scalars are kept as labels instead of being coerced to epoch nanoseconds (1970-01).
+    numeric_window = effective_window_from_period_results([{"period": (1, 2, 3, 4)}])
+    assert numeric_window == EffectiveWindow(
+        in_start="1",
+        in_end="2",
+        out_start="3",
+        out_end="4",
+        period_count=1,
+        is_multi_period=True,
     )
 
     # Multi-period config without period_results does not leak sample_split.
