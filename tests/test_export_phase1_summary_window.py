@@ -10,6 +10,38 @@ from trend_analysis.reporting.effective_window import (
     effective_window_from_period_results,
 )
 
+_MULTI_PERIOD_RESULTS = [
+    {
+        "period": ("2015-01-31", "2019-12-31", "2021-01-31", "2021-12-31"),
+        "periods_per_year": 12,
+    },
+    {
+        "period": ("2020-01-31", "2021-12-31", "2024-01-31", "2024-12-31"),
+        "periods_per_year": 12,
+    },
+]
+
+
+def test_summary_formatter_window_bounds_matches_effective_window() -> None:
+    """Unit proof for the fault at export/__init__.py ~1949: OOS start spans all periods."""
+
+    expected = effective_window_from_period_results(_MULTI_PERIOD_RESULTS)
+    assert expected is not None
+
+    bounds = export._summary_formatter_window_bounds(_MULTI_PERIOD_RESULTS)
+    assert bounds == (
+        expected.in_start,
+        expected.in_end,
+        expected.out_start,
+        expected.out_end,
+    )
+    assert bounds[2] == "2021-01"
+    assert bounds[2] != _MULTI_PERIOD_RESULTS[-1]["period"][2]
+
+
+def test_summary_formatter_window_bounds_empty_results() -> None:
+    assert export._summary_formatter_window_bounds([]) == ("", "", "", "")
+
 
 def _stub_phase1_export(monkeypatch: pytest.MonkeyPatch, captured: dict[str, object]) -> None:
     def fake_phase1_workbook_data(results, include_metrics=False):  # noqa: ARG001
@@ -48,16 +80,7 @@ def test_aggregate_summary_formatter_uses_spanning_out_of_sample_start(
         )
     _stub_phase1_export(monkeypatch, captured)
 
-    results = [
-        {
-            "period": ("2015-01-31", "2019-12-31", "2021-01-31", "2021-12-31"),
-            "periods_per_year": 12,
-        },
-        {
-            "period": ("2020-01-31", "2021-12-31", "2024-01-31", "2024-12-31"),
-            "periods_per_year": 12,
-        },
-    ]
+    results = _MULTI_PERIOD_RESULTS
     expected = effective_window_from_period_results(results)
     assert expected is not None
     assert expected.out_start != str(
