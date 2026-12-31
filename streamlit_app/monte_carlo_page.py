@@ -488,6 +488,79 @@ def _usable_results_row_count(results_frame: pd.DataFrame | None) -> int:
     return int((~failed).sum())
 
 
+def _extract_failed_evaluation_details(results_frame: pd.DataFrame | None) -> list[str]:
+    if results_frame is None or results_frame.empty or "reason_code" not in results_frame.columns:
+        return []
+    reason = results_frame["reason_code"]
+    failed = reason.notna() & reason.astype(str).str.strip().ne("")
+    if not failed.any():
+        return []
+    failed_rows = results_frame.loc[failed]
+    grouped: dict[str, set[str]] = {}
+    has_strategy = "strategy" in failed_rows.columns
+    for _, row in failed_rows.iterrows():
+        code = str(row["reason_code"]).strip()
+        if not code:
+            continue
+        raw_strategy = row["strategy"] if has_strategy else None
+        strategy = (
+            str(raw_strategy).strip()
+            if raw_strategy is not None and pd.notna(raw_strategy) and str(raw_strategy).strip()
+            else "(unknown strategy)"
+        )
+        grouped.setdefault(strategy, set()).add(code)
+    return [
+        f"{strategy}: {', '.join(sorted(codes))}" for strategy, codes in sorted(grouped.items())
+    ]
+
+
+def _no_usable_results_failure(
+    results: object,
+    results_frame: pd.DataFrame | None,
+) -> tuple[str, list[str]] | None:
+    path_errors = _extract_path_errors(results)
+    if _usable_results_row_count(results_frame) == 0:
+        failed_evaluations = _extract_failed_evaluation_details(results_frame)
+        details = list(dict.fromkeys([*path_errors, *failed_evaluations]))
+        if path_errors:
+            summary_error = (
+                f"Simulation produced no usable results ({len(path_errors)} path error(s)): "
+                f"{path_errors[0]}"
+            )
+            if failed_evaluations:
+                summary_error = f"{summary_error} ({'; '.join(failed_evaluations)})"
+        elif failed_evaluations:
+            summary_error = (
+                f"Simulation produced no usable results: {'; '.join(failed_evaluations)}"
+            )
+        else:
+            summary_error = "Simulation produced no usable results."
+        return summary_error, details
+    return None
+
+
+def _render_no_usable_results_error(
+    results: object,
+    results_frame: pd.DataFrame | None,
+    *,
+    clear_session: bool = False,
+) -> str | None:
+    failure = _no_usable_results_failure(results, results_frame)
+    if failure is None:
+        return None
+    summary_error, details = failure
+    if clear_session or st.session_state.get(MC_RESULTS_KEY) is results:
+        st.session_state[MC_RESULTS_KEY] = None
+        st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+    st.session_state[MC_LAST_ERROR_KEY] = summary_error
+    st.error(summary_error)
+    if details:
+        with st.expander("Details"):
+            for message in details:
+                st.write(message)
+    return summary_error
+
+
 class _RunCancelled(RuntimeError):
     """Raised when the user cancels a Monte Carlo run."""
 
@@ -738,22 +811,14 @@ def _render_results(
         return
 
     path_errors = _extract_path_errors(results)
-    if _usable_results_row_count(results_frame) == 0 and path_errors:
-        summary_error = (
-            f"Simulation produced no usable results ({len(path_errors)} path error(s)): "
-            f"{path_errors[0]}"
-        )
-        st.error(summary_error)
-        with st.expander("Details"):
-            for message in dict.fromkeys(path_errors):
-                st.write(message)
-        return
-
-    if results_frame.empty:
+    if results_frame.empty and not path_errors:
         if fold_selection and fold_selection != "All folds":
             st.warning("No results available for the selected fold.")
         else:
             st.warning("No results available to display.")
+        return
+
+    if _render_no_usable_results_error(results, results_frame) is not None:
         return
 
     filtered_results = _filter_results_by_fold(results_frame, fold_selection)
@@ -1218,20 +1283,11 @@ def render() -> None:
                 )
                 results = runner.run(progress_callback=progress_callback, jobs=jobs)
                 results_frame = _extract_results_frame(results)
-                path_errors = _extract_path_errors(results)
-                if _usable_results_row_count(results_frame) == 0 and path_errors:
+                if (
+                    _render_no_usable_results_error(results, results_frame, clear_session=True)
+                    is not None
+                ):
                     progress_bar.progress(1.0, text="Simulation failed.")
-                    st.session_state[MC_RESULTS_KEY] = None
-                    st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
-                    summary_error = (
-                        f"Simulation produced no usable results ({len(path_errors)} path "
-                        f"error(s)): {path_errors[0]}"
-                    )
-                    st.session_state[MC_LAST_ERROR_KEY] = summary_error
-                    st.error(summary_error)
-                    with st.expander("Details"):
-                        for message in dict.fromkeys(path_errors):
-                            st.write(message)
                 else:
                     progress_bar.progress(1.0, text="Simulation complete.")
                     st.session_state[MC_RESULTS_KEY] = results
@@ -1258,3 +1314,7 @@ def render() -> None:
         if not isinstance(result_provenance, str):
             result_provenance = provenance
         _render_results(results, fold_selection=fold_selection, provenance=result_provenance)
+    elif not run_clicked and not errors and not rf_conflict_message:
+        last_error = st.session_state.get(MC_LAST_ERROR_KEY)
+        if isinstance(last_error, str) and last_error.strip():
+            st.error(last_error)

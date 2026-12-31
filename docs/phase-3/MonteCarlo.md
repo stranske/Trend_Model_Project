@@ -709,7 +709,7 @@ outputs/monte_carlo/hf_equity_ls_10y/2026-01-03_143052/
 - For fold runs, `summary.csv` also includes `calibration_observations`: the count of distinct history dates in that fold’s calibration window (`calibration_start` through `calibration_end`, inclusive).
 
 **manifest.json:**
-- `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0`, `trend mc run` prints a warning to `stderr` while keeping exit code `0`.
+- `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0` and at least one usable evaluation remains (partial failure), `trend mc run` prints a warning to `stderr` and exits `0`; when no evaluation produces a usable result (total failure), it prints an error to `stderr` and exits `1`.
 
 **summary_quantiles.csv:**
 ```csv
