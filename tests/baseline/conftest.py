@@ -34,22 +34,3 @@ def baseline_output(baseline_config):
     from .harness import run_scenario
 
     return run_scenario(baseline_config)
-
-
-def vary_patch(scen: dict[str, Any]) -> dict[str, Any]:
-    return {**(scen.get("base") or {}), **(scen.get("vary") or {})}
-
-
-def control_patch(scen: dict[str, Any]) -> dict[str, Any]:
-    return {**(scen.get("base") or {}), **(scen.get("control") or {})}
-
-
-def run_catalog_scenario(scen: dict[str, Any], patch: dict[str, Any], **kwargs: Any):
-    from .harness import run_scenario
-
-    return run_scenario(
-        "config/demo.yml",
-        patch,
-        evaluation=scen.get("evaluation"),
-        **kwargs,
-    )

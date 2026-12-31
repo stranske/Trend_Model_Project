@@ -11,7 +11,8 @@ from __future__ import annotations
 import pytest
 from baseline_kit import DEFAULT_TOLERANCE, check_metrics
 
-from .conftest import load_catalog, run_catalog_scenario, vary_patch
+from .conftest import load_catalog
+from .harness import run_scenario
 
 TOL = DEFAULT_TOLERANCE
 _SCENARIOS = load_catalog()["scenarios"]
@@ -41,5 +42,6 @@ def test_scenario_variant_golden(scen, num_regression):
     """Golden-master the derived metrics of each Tier-1 *variant* config too,
     so future versions are pinned across the whole scenario grid (not just the
     baseline)."""
-    out = run_catalog_scenario(scen, vary_patch(scen))
+    patch = {**(scen.get("base") or {}), **(scen.get("vary") or {})}
+    out = run_scenario("config/demo.yml", patch, evaluation=scen.get("evaluation"))
     check_metrics(num_regression, out.derived())

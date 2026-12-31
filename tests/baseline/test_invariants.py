@@ -7,8 +7,8 @@ import pytest
 from baseline_kit import assert_invariants
 
 from . import invariants
-from .conftest import load_catalog, run_catalog_scenario, vary_patch
-from .harness import ScenarioOutput
+from .conftest import load_catalog
+from .harness import ScenarioOutput, run_scenario
 
 _SCENARIOS = load_catalog()["scenarios"]
 _SCEN_IDS = [s["id"] for s in _SCENARIOS]
@@ -87,8 +87,8 @@ def test_over_leveraged_book_fails_only_the_leverage_invariant():
 
 @pytest.mark.parametrize("scen", _SCENARIOS, ids=_SCEN_IDS)
 def test_scenario_invariants(scen):
-    patch = vary_patch(scen)
-    out = run_catalog_scenario(scen, patch)
+    patch = {**(scen.get("base") or {}), **(scen.get("vary") or {})}
+    out = run_scenario("config/demo.yml", patch, evaluation=scen.get("evaluation"))
     long_only = bool(_effective(patch, "portfolio.constraints.long_only", True))
     # Only assert the max_weight cap when the scenario actually configures one.
     max_weight = _effective(patch, "portfolio.constraints.max_weight", None)
