@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from trend_analysis.monte_carlo.strategy import StrategyVariant
 
 _ALLOWED_MODES = {"two_layer", "mixture"}
-_ALLOWED_FREQUENCIES = {"D", "W", "M", "Q", "Y"}
+_ALLOWED_FREQUENCIES = {"D", "M", "Q"}
 _MISSING = object()
 
 
@@ -197,9 +197,6 @@ class MonteCarloSettings:
             raise ValueError(f"horizon_years must be > 0 (got {self.horizon_years})")
 
         self.frequency = _require_non_empty_str(self.frequency, "frequency").upper()
-        if self.frequency not in _ALLOWED_FREQUENCIES:
-            allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
-            raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")
         if self.frequency in {"W", "Y"}:
             from trend_analysis.monte_carlo.models.base import normalize_frequency_code
 
@@ -207,6 +204,9 @@ class MonteCarloSettings:
                 normalize_frequency_code(self.frequency)
             except ValueError as exc:
                 raise ValueError(str(exc)) from exc
+        if self.frequency not in _ALLOWED_FREQUENCIES:
+            allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
+            raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")
 
         if self.seed is not None:
             self.seed = _coerce_int(self.seed, "seed", minimum=0)
