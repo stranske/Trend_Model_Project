@@ -19,7 +19,10 @@ except Exception:  # pragma: no cover - openpyxl not installed
 import numpy as np
 import pandas as pd
 
-from ..reporting.effective_window import resolve_effective_window
+from ..reporting.effective_window import (
+    effective_window_from_period_results,
+    resolve_effective_window,
+)
 from ..reporting.narrative import (
     DEFAULT_NARRATIVE_TEMPLATES,
     build_narrative_sections,
@@ -1892,6 +1895,17 @@ def flat_frames_from_results(
     return out
 
 
+def _summary_formatter_window_bounds(
+    results_list: Sequence[Mapping[str, object]],
+) -> tuple[str, str, str, str]:
+    """Return spanning in/out labels for an aggregate multi-period summary sheet."""
+
+    window = effective_window_from_period_results(results_list)
+    if window is None:
+        return "", "", "", ""
+    return window.in_start, window.in_end, window.out_start, window.out_end
+
+
 def export_phase1_workbook(
     results: Iterable[Mapping[str, object]],
     output_path: str,
@@ -1923,39 +1937,26 @@ def export_phase1_workbook(
     if results_list and "summary" in frames:
         summary = combined_summary_result(results_list)
         contrib_df = manager_contrib_table(results_list)
-        first = results_list[0].get("period")
-        last = results_list[-1].get("period")
-        if isinstance(first, (list, tuple)) and isinstance(last, (list, tuple)):
-            # Aggregate manager changes across periods with Period labels
-            changes_rows: list[dict[str, Any]] = []
-            for res in results_list:
-                period = res.get("period")
-                period_label = (
-                    str(period[3]) if isinstance(period, (list, tuple)) and len(period) >= 4 else ""
-                )
-                for ev in cast(list[Mapping[str, Any]] | None, res.get("manager_changes")) or []:
-                    row: dict[str, Any] = {"Period": period_label}
-                    for k in ["action", "manager", "firm", "reason", "detail"]:
-                        val = ev.get(k) if isinstance(ev, Mapping) else None
-                        row[k] = val if val is not None else ""
-                    changes_rows.append(row)
-            summary_ext = dict(summary)
-            if changes_rows:
-                summary_ext["manager_changes"] = changes_rows
-            if not contrib_df.empty:
-                summary_ext["manager_contrib"] = contrib_df
-            make_summary_formatter(
-                summary_ext,
-                str(first[0]),
-                str(first[1]),
-                str(last[2]),
-                str(last[3]),
+        # Aggregate manager changes across periods with Period labels
+        changes_rows: list[dict[str, Any]] = []
+        for res in results_list:
+            period = res.get("period")
+            period_label = (
+                str(period[3]) if isinstance(period, (list, tuple)) and len(period) >= 4 else ""
             )
-        else:
-            summary_ext = dict(summary)
-            if not contrib_df.empty:
-                summary_ext["manager_contrib"] = contrib_df
-            make_summary_formatter(summary_ext, "", "", "", "")
+            for ev in cast(list[Mapping[str, Any]] | None, res.get("manager_changes")) or []:
+                row: dict[str, Any] = {"Period": period_label}
+                for k in ["action", "manager", "firm", "reason", "detail"]:
+                    val = ev.get(k) if isinstance(ev, Mapping) else None
+                    row[k] = val if val is not None else ""
+                changes_rows.append(row)
+        summary_ext = dict(summary)
+        if changes_rows:
+            summary_ext["manager_changes"] = changes_rows
+        if not contrib_df.empty:
+            summary_ext["manager_contrib"] = contrib_df
+        in_s, in_e, out_s, out_e = _summary_formatter_window_bounds(results_list)
+        make_summary_formatter(summary_ext, in_s, in_e, out_s, out_e)
     # Reorder sheets to place summary first if present
     if "summary" in frames:
         ordered: OrderedDict[str, pd.DataFrame] = OrderedDict()
@@ -2094,24 +2095,11 @@ def export_multi_period_metrics(
         if results_list and "summary" in frames:
             summary = combined_summary_result(results_list)
             contrib_df = manager_contrib_table(results_list)
-            first = results_list[0].get("period")
-            last = results_list[-1].get("period")
-            if isinstance(first, (list, tuple)) and isinstance(last, (list, tuple)):
-                summary_ext = dict(summary)
-                if not contrib_df.empty:
-                    summary_ext["manager_contrib"] = contrib_df
-                make_summary_formatter(
-                    summary_ext,
-                    str(first[0]),
-                    str(first[1]),
-                    str(last[2]),
-                    str(last[3]),
-                )
-            else:
-                summary_ext = dict(summary)
-                if not contrib_df.empty:
-                    summary_ext["manager_contrib"] = contrib_df
-                make_summary_formatter(summary_ext, "", "", "", "")
+            summary_ext = dict(summary)
+            if not contrib_df.empty:
+                summary_ext["manager_contrib"] = contrib_df
+            in_s, in_e, out_s, out_e = _summary_formatter_window_bounds(results_list)
+            make_summary_formatter(summary_ext, in_s, in_e, out_s, out_e)
             if include_metrics:
                 excel_data["metrics_summary"] = metrics_from_result(summary)
         # Reorder sheets to place summary first if present
