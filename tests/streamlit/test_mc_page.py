@@ -1080,6 +1080,7 @@ def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
     # Pre-populate stored results so we confirm a failed run clears them.
     stub.session_state[page.MC_RESULTS_KEY] = _sample_results()
     stub.session_state[page.MC_RESULTS_PROVENANCE_KEY] = "stale provenance"
+    stub.session_state["_mc_download_snapshot"] = ("stale",)
     stub.slider_returns = [100, 5, 1]
     stub.button_responses = [True, False]
 
@@ -1092,6 +1093,7 @@ def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
 
     assert stub.session_state.get(page.MC_RESULTS_KEY) is None
     assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "_mc_download_snapshot" not in stub.session_state
     assert "Simulation completed." not in stub.success_messages
     assert any(
         "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
@@ -1104,9 +1106,10 @@ def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
     assert not stub.dataframes
     assert not stub.downloads
 
-    # Rerender without clicking Run: still reports diagnostic error and renders no outputs.
+    # Rerender without clicking Run: still reports diagnostic error and details with no outputs.
     stub.error_messages.clear()
     stub.success_messages.clear()
+    stub.write_calls.clear()
     stub.plotly_calls.clear()
     stub.dataframes.clear()
     stub.downloads.clear()
@@ -1121,6 +1124,9 @@ def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
     assert any(
         "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
         for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
     )
     assert not stub.plotly_calls
     assert not stub.dataframes
@@ -1149,10 +1155,14 @@ def test_diagnostic_only_stored_results_without_path_errors_shows_error_not_outp
 
     results_frame = pd.DataFrame(
         {
-            "strategy": ["NoFundsStrategy", "NoFundsStrategy"],
-            "path_id": [0, 1],
-            "reason_code": ["PIPELINE_NO_FUNDS_SELECTED", "PIPELINE_NO_FUNDS_SELECTED"],
-            "sharpe": [float("nan"), float("nan")],
+            "strategy": ["NoFundsStrategy", "NoFundsStrategy", "EmptyWindowStrategy"],
+            "path_id": [0, 1, 0],
+            "reason_code": [
+                "PIPELINE_NO_FUNDS_SELECTED",
+                "PIPELINE_NO_FUNDS_SELECTED",
+                "EMPTY_OUT_OF_SAMPLE",
+            ],
+            "sharpe": [float("nan"), float("nan"), float("nan")],
         }
     )
     unusable_results = MonteCarloResults(
@@ -1165,21 +1175,51 @@ def test_diagnostic_only_stored_results_without_path_errors_shows_error_not_outp
 
     stub.session_state[page.MC_RESULTS_KEY] = unusable_results
     stub.session_state[page.MC_RESULTS_PROVENANCE_KEY] = "stored provenance"
+    stub.session_state["_mc_download_snapshot"] = ("stale",)
     stub.button_responses = [False, False]
 
     page.render()
 
     assert stub.session_state.get(page.MC_RESULTS_KEY) is None
     assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "_mc_download_snapshot" not in stub.session_state
     assert "Simulation completed." not in stub.success_messages
     assert any(
-        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
+        "PIPELINE_NO_FUNDS_SELECTED" in msg
+        and "NoFundsStrategy" in msg
+        and "EMPTY_OUT_OF_SAMPLE" in msg
+        and "EmptyWindowStrategy" in msg
         for msg in stub.error_messages
     )
-    assert any(
-        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
-    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
     assert not any("selected fold" in msg for msg in stub.warning_messages)
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+    # Rerender after stored failed results were cleared: diagnostic error persists cleanly.
+    stub.error_messages.clear()
+    stub.warning_messages.clear()
+    stub.write_calls.clear()
+    stub.plotly_calls.clear()
+    stub.dataframes.clear()
+    stub.downloads.clear()
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg
+        and "NoFundsStrategy" in msg
+        and "EMPTY_OUT_OF_SAMPLE" in msg
+        and "EmptyWindowStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
     assert not stub.plotly_calls
     assert not stub.dataframes
     assert not stub.downloads
@@ -1197,9 +1237,8 @@ def test_diagnostic_only_stored_results_without_path_errors_shows_error_not_outp
         "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
         for msg in stub.error_messages
     )
-    assert any(
-        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
-    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
     assert not any("selected fold" in msg for msg in stub.warning_messages)
     assert not stub.plotly_calls
     assert not stub.dataframes

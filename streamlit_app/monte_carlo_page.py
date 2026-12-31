@@ -54,6 +54,7 @@ MC_RESULTS_PROVENANCE_KEY = "mc_results_provenance"
 MC_RUNNING_KEY = "mc_running"
 MC_CANCEL_KEY = "mc_cancel_requested"
 MC_LAST_ERROR_KEY = "mc_last_error"
+MC_LAST_ERROR_DETAILS_KEY = "mc_last_error_details"
 MC_LAST_VALIDATION_KEY = "mc_last_validation"
 MC_RISK_FREE_RESOLUTION_KEY = "mc_risk_free_resolution"
 
@@ -497,12 +498,16 @@ def _extract_failed_evaluation_details(results_frame: pd.DataFrame | None) -> li
         return []
     failed_rows = results_frame.loc[failed]
     grouped: dict[str, set[str]] = {}
-    has_strategy = "strategy" in failed_rows.columns
+    strategy_col = (
+        "strategy"
+        if "strategy" in failed_rows.columns
+        else ("strategy_name" if "strategy_name" in failed_rows.columns else None)
+    )
     for _, row in failed_rows.iterrows():
         code = str(row["reason_code"]).strip()
         if not code:
             continue
-        raw_strategy = row["strategy"] if has_strategy else None
+        raw_strategy = row[strategy_col] if strategy_col is not None else None
         strategy = (
             str(raw_strategy).strip()
             if raw_strategy is not None and pd.notna(raw_strategy) and str(raw_strategy).strip()
@@ -552,7 +557,9 @@ def _render_no_usable_results_error(
     if clear_session or st.session_state.get(MC_RESULTS_KEY) is results:
         st.session_state[MC_RESULTS_KEY] = None
         st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+        st.session_state.pop("_mc_download_snapshot", None)
     st.session_state[MC_LAST_ERROR_KEY] = summary_error
+    st.session_state[MC_LAST_ERROR_DETAILS_KEY] = list(details)
     st.error(summary_error)
     if details:
         with st.expander("Details"):
@@ -1241,6 +1248,7 @@ def render() -> None:
 
     if run_clicked:
         st.session_state[MC_LAST_ERROR_KEY] = None
+        st.session_state[MC_LAST_ERROR_DETAILS_KEY] = None
         run_scenario = _build_override_scenario(
             scenario,
             n_paths=n_paths,
@@ -1299,9 +1307,11 @@ def render() -> None:
                 st.warning("Simulation cancelled.")
                 st.session_state[MC_RESULTS_KEY] = None
                 st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+                st.session_state.pop("_mc_download_snapshot", None)
             except Exception as exc:
                 st.error("Simulation failed.")
                 st.session_state[MC_LAST_ERROR_KEY] = str(exc)
+                st.session_state[MC_LAST_ERROR_DETAILS_KEY] = None
                 with st.expander("Details"):
                     st.write(str(exc))
             finally:
@@ -1318,3 +1328,8 @@ def render() -> None:
         last_error = st.session_state.get(MC_LAST_ERROR_KEY)
         if isinstance(last_error, str) and last_error.strip():
             st.error(last_error)
+            last_details = st.session_state.get(MC_LAST_ERROR_DETAILS_KEY)
+            if isinstance(last_details, list) and last_details:
+                with st.expander("Details"):
+                    for message in last_details:
+                        st.write(message)
