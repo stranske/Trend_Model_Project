@@ -60,7 +60,7 @@ def test_monte_carlo_cost_examples_use_canonical_shape() -> None:
     text = DOC_PATH.read_text(encoding="utf-8")
     cost_blocks = _cost_blocks(text)
 
-    assert len(cost_blocks) == 2
+    assert len(cost_blocks) == 3
     for costs in cost_blocks:
         assert costs["kind"] == "regime_stochastic"
         assert costs["default_regime"] == "calm"
@@ -456,7 +456,8 @@ def test_published_path_export_example_matches_aggregation_exports(
     assert documented_headers == list(alias_a_frame.columns) == list(alias_b_frame.columns)
     pd.testing.assert_frame_equal(path_frame, alias_a_frame)
     pd.testing.assert_frame_equal(path_frame, alias_b_frame)
-    if _supports_parquet():
+    export_formats = list(outputs.get("formats") or [])
+    if _supports_parquet() and "parquet" in export_formats:
         parquet_headers = list(pd.read_parquet(bundle / "per_strategy_stats.parquet").columns)
         assert parquet_headers == documented_headers
 

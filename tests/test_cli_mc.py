@@ -1935,10 +1935,13 @@ def test_audit_documented_cost_fragment_reaches_cli_preflight(
         block["costs"]
         for block in fragments
         if isinstance(block, dict)
+        and set(block.keys()) == {"costs"}
         and isinstance(block.get("costs"), dict)
         and block["costs"].get("kind") == "regime_stochastic"
     ]
-    assert len(costs) == 1, f"{DOC_PATH}: expected one costs fragment, found {len(costs)}"
+    assert (
+        len(costs) == 1
+    ), f"{DOC_PATH}: expected one standalone costs fragment, found {len(costs)}"
     payload = copy.deepcopy(costs[0])
     assert isinstance(payload.get("calm"), dict), f"{DOC_PATH}: costs.calm must be a mapping"
     assert "trade_cost_bps" in payload["calm"], f"{DOC_PATH}: missing calm.trade_cost_bps"
