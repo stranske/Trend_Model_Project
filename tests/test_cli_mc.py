@@ -126,6 +126,7 @@ def test_validate_effective_mc_scenario_delegates_to_validate_mc_scenario(
 
 def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None:
     import yaml
+
     from trend.mc import commands as mc_commands
 
     scenario = MonteCarloScenario(

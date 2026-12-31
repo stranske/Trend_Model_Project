@@ -6,11 +6,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.test_pipeline_integration_direct import (
+    _build_demo_config,
+    _make_returns_frame,
+)
 from trend.reporting.unified import generate_unified_report
 from trend_analysis import api, export
 from trend_analysis.config import load
-
-from tests.test_pipeline_integration_direct import _build_demo_config, _make_returns_frame
 
 
 def test_multi_period_run_populates_performance_by_regime(tmp_path: Path) -> None:

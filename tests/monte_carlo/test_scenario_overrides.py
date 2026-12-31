@@ -63,9 +63,10 @@ def test_scenario_only_sections_do_not_leak_into_pipeline_config(tmp_path: Path)
 def test_cli_manifest_records_effective_scenario_sections(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import pandas as pd
+
     from trend import cli
     from trend_analysis.api import RunResult
-    import pandas as pd
 
     runner = _scenario(
         tmp_path,
@@ -161,9 +162,10 @@ def test_cli_manifest_serialises_unquoted_yaml_dates(
 ) -> None:
     from datetime import date
 
+    import pandas as pd
+
     from trend import cli
     from trend_analysis.api import RunResult
-    import pandas as pd
 
     base_config = Path("config/defaults.yml").resolve()
     scenario_path = tmp_path / "scenario.yml"

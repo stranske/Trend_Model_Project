@@ -44,7 +44,10 @@ from trend_analysis.config.models import Config, ConfigType
 from trend_analysis.constants import NUMERICAL_TOLERANCE_LOW
 from trend_analysis.core.path_metrics import MetricCache, use_metric_cache
 from trend_analysis.core.rank_selection import RiskStatsConfig, canonical_metric_list
-from trend_analysis.monte_carlo.config import _resolve_indices_list, resolve_risk_free_source
+from trend_analysis.monte_carlo.config import (
+    _resolve_indices_list,
+    resolve_risk_free_source,
+)
 from trend_analysis.monte_carlo.costs import CostProcess, CostProcessOutput
 from trend_analysis.monte_carlo.history import load_price_history
 from trend_analysis.monte_carlo.models import (

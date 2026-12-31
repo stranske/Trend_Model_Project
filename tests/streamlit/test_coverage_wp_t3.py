@@ -25,7 +25,11 @@ import pytest
 
 from tests.support.dummy_streamlit import DummyStreamlit, Placeholder, StubContext
 from trend_analysis.config.patch import ConfigPatch, PatchOperation
-from trend_analysis.llm import ConfigPatchChain, ConfigPatchVariantsChain, LLMProviderConfig
+from trend_analysis.llm import (
+    ConfigPatchChain,
+    ConfigPatchVariantsChain,
+    LLMProviderConfig,
+)
 
 _PAGE = "streamlit_app.pages.2_Model"
 

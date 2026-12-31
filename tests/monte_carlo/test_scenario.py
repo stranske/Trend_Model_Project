@@ -157,7 +157,6 @@ def test_monte_carlo_scenario_accepts_daily_and_monthly_frequencies(
     frequency: str, return_model_kind: str
 ) -> None:
     from tests.monte_carlo.test_runner import _base_config, _price_history
-
     from trend_analysis.monte_carlo.runner import MonteCarloRunner
 
     scenario = MonteCarloScenario(
@@ -177,7 +176,6 @@ def test_monte_carlo_scenario_accepts_daily_and_monthly_frequencies(
 
 def test_quarterly_ten_year_scenario_requests_120_monthly_periods() -> None:
     from tests.monte_carlo.test_runner import _base_config, _price_history
-
     from trend_analysis.monte_carlo.runner import MonteCarloRunner
 
     scenario = MonteCarloScenario(
