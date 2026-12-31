@@ -25,6 +25,23 @@ _WALK_FORWARD_PORTFOLIO_SERIES_KEYS = (
 _PORTFOLIO_SERIES_KEYS = _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
 
 
+def portfolio_selection_payload(result: Any, details: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return a details mapping carrying multi-period metadata from ``result`` if needed."""
+
+    if "period_count" in details or "period_results" in details:
+        return details
+    period_count = getattr(result, "period_count", None)
+    period_results = getattr(result, "period_results", None)
+    if not period_count and not period_results:
+        return details
+    enriched = dict(details)
+    if period_count is not None:
+        enriched["period_count"] = period_count
+    if period_results is not None:
+        enriched["period_results"] = period_results
+    return enriched
+
+
 def _is_walk_forward_payload(res: Mapping[str, Any]) -> bool:
     """Return True when ``res`` represents a multi-period walk-forward run."""
     period_results = res.get("period_results")

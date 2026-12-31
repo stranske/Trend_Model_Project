@@ -262,3 +262,18 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
     assert len(ew_backtest.value.returns) == 48
     ew_artifacts = generate_unified_report(ew_only_result, cfg, run_id="ew-only", include_pdf=False)
     assert "Vol-Adj Trend Analysis Report" in ew_artifacts.html
+
+    # Walk-forward period_count on result (absent from details) still picks stitched 48 months.
+    attr_only_details = {
+        k: v for k, v in ew_only_details.items() if k not in {"period_count", "period_results"}
+    }
+    attr_only_details["portfolio_equal_weight"] = ew_backtest.value.returns.iloc[-12:]
+    attr_only_result = SimpleNamespace(
+        metrics=result.metrics,
+        details=attr_only_details,
+        period_count=4,
+        seed=result.seed,
+    )
+    attr_backtest = _build_backtest(attr_only_result)
+    assert attr_backtest.value is not None
+    assert len(attr_backtest.value.returns) == 48

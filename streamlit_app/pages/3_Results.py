@@ -26,7 +26,10 @@ from streamlit_app.components.universe_membership_input import (
 )
 from streamlit_app.theme import apply_density_compact, apply_ds_theme
 from trend_analysis.diagnostics import PipelineReasonCode
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import (
+    portfolio_selection_payload,
+    select_primary_portfolio_series,
+)
 from trend_analysis.util.weights import normalize_weights
 
 apply_ds_theme()
@@ -1997,7 +2000,7 @@ def _resolve_result_returns(result: Any) -> pd.Series | None:
         if candidate is not None:
             returns = candidate
     if returns is None or not isinstance(returns, pd.Series) or returns.empty:
-        selected = select_primary_portfolio_series(details_map)
+        selected = select_primary_portfolio_series(portfolio_selection_payload(result, details_map))
         if selected is not None and not selected.empty:
             returns = selected
     if returns is None or not isinstance(returns, pd.Series) or returns.empty:

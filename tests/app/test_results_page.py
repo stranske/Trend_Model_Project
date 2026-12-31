@@ -871,7 +871,10 @@ def test_results_page_single_period_config_uses_evaluated_oos_series(
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
-    from trend_analysis.reporting.narrative import extract_narrative_metrics
+    from trend_analysis.reporting.narrative import (
+        build_narrative_sections,
+        extract_narrative_metrics,
+    )
 
     page, stub = results_page
     root = Path(__file__).resolve().parents[2]
@@ -882,6 +885,10 @@ def test_results_page_single_period_config_uses_evaluated_oos_series(
     expected = result.details["portfolio_user_weight"]
     expected_total = float((1.0 + expected).prod() - 1.0)
     expected_positive = int((expected > 0).sum())
+    expected_years = len(expected) / 12.0
+    expected_cagr = (1.0 + expected_total) ** (1.0 / expected_years) - 1.0
+    expected_vol = float(expected.std() * (12.0**0.5))
+    expected_sharpe = expected_cagr / expected_vol
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
@@ -892,12 +899,17 @@ def test_results_page_single_period_config_uses_evaluated_oos_series(
 
     captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, result)
 
-    # Summary trailing stats and headline metric reflect the 24-month OOS series.
+    # Summary trailing stats and headline metrics reflect the 24-month OOS series.
     assert len(captured["trailing"]) == 1
     pd.testing.assert_series_equal(captured["trailing"][0], expected)
+    trailing_table = page._compute_trailing_stats(captured["trailing"][0])
+    assert list(trailing_table.index) == ["1Y", "LOF"]
     metrics_map = dict(stub.metrics)
     assert metrics_map["Total Return"] == page._fmt_pct(expected_total, 1)
     assert metrics_map["Total Return"] == "12.8%"
+    assert metrics_map["CAGR"] == page._fmt_pct(expected_cagr, 1)
+    assert metrics_map["Ann. Volatility"] == page._fmt_pct(expected_vol, 1)
+    assert metrics_map["Sharpe Ratio"] == page._fmt_ratio(expected_sharpe)
 
     # Equity and drawdown charts cover Jan 2023 through Dec 2024 (24 observations).
     assert len(captured["equity"]) == 1
@@ -919,6 +931,11 @@ def test_results_page_single_period_config_uses_evaluated_oos_series(
     assert narrative["observations"] == "24"
     assert narrative["positive_months"] == str(expected_positive)
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+    assert narrative["analysis_start"].startswith("2023-01")
+    assert narrative["analysis_end"].startswith("2024-12")
+    sections = build_narrative_sections(result.details)
+    assert f"{expected_positive} positive months out of 24 observed" in sections["key_findings"]
+    assert f"{expected_total * 100:.2f}% total return" in sections["executive_summary"]
 
     # Analysis-absent fallback on Results page routes charts and summary through the same helper.
     fallback_result = SimpleNamespace(
@@ -955,10 +972,19 @@ def test_results_page_robust_demo_config_uses_36_user_observations(
     result = run_simulation(cfg, returns_df)
 
     expected = result.details["portfolio_user_weight"]
+    expected_ew = result.details["portfolio_equal_weight"]
     expected_total = float((1.0 + expected).prod() - 1.0)
+    expected_ew_total = float((1.0 + expected_ew).prod() - 1.0)
+    expected_years = len(expected) / 12.0
+    expected_cagr = (1.0 + expected_total) ** (1.0 / expected_years) - 1.0
+    expected_vol = float(expected.std() * (12.0**0.5))
+    expected_sharpe = expected_cagr / expected_vol
 
     assert len(expected) == 36
+    assert expected.index[0] == pd.Timestamp("2022-01-31")
+    assert expected.index[-1] == pd.Timestamp("2024-12-31")
     assert expected_total == pytest.approx(0.05942499, abs=1e-4)
+    assert expected_total != pytest.approx(expected_ew_total, abs=1e-4)
     assert result.analysis is not None
     pd.testing.assert_series_equal(result.analysis.returns, expected)
 
@@ -967,25 +993,107 @@ def test_results_page_robust_demo_config_uses_36_user_observations(
     # Page statistics, equity, drawdown, and reported return all use the same 36 user observations.
     assert len(captured["trailing"]) == 1
     pd.testing.assert_series_equal(captured["trailing"][0], expected)
+    trailing_table = page._compute_trailing_stats(captured["trailing"][0])
+    assert list(trailing_table.index) == ["1Y", "3Y", "LOF"]
     metrics_map = dict(stub.metrics)
     assert metrics_map["Total Return"] == page._fmt_pct(expected_total, 1)
     assert metrics_map["Total Return"] == "5.9%"
+    assert metrics_map["CAGR"] == page._fmt_pct(expected_cagr, 1)
+    assert metrics_map["Ann. Volatility"] == page._fmt_pct(expected_vol, 1)
+    assert metrics_map["Sharpe Ratio"] == page._fmt_ratio(expected_sharpe)
 
     assert len(captured["equity"]) == 1
     equity = captured["equity"][0]
     assert len(equity) == 36
+    assert equity.index[0] == pd.Timestamp("2022-01-31")
+    assert equity.index[-1] == pd.Timestamp("2024-12-31")
     assert float(equity.iloc[-1] - 1.0) == pytest.approx(expected_total, rel=1e-6)
     assert len(captured["drawdown"]) == 1
-    pd.testing.assert_series_equal(captured["drawdown"][0], page._prepare_drawdown(equity))
+    expected_drawdown = page._prepare_drawdown(equity)
+    pd.testing.assert_series_equal(captured["drawdown"][0], expected_drawdown)
+    expected_max_dd = float(expected_drawdown.min())
 
     report = generate_unified_report(result, cfg, run_id="robust-regression", include_pdf=False)
     assert "From Jan 2022 through Dec 2024" in report.html
     assert f"{expected_total:.1%}" in report.html
+    assert f"{expected_max_dd:.1%}" in report.html
     assert "23.4%" not in report.html
     assert "24.3%" not in report.html
     narrative = extract_narrative_metrics(result.details)
     assert narrative["observations"] == "36"
+    assert narrative["positive_months"] == str(int((expected > 0).sum()))
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+
+    # Analysis-absent fallback also resolves the 36 user-weighted observations.
+    fallback_result = SimpleNamespace(
+        analysis=None,
+        portfolio=None,
+        metrics=result.metrics,
+        details=result.details,
+        fallback_info=None,
+    )
+    fallback_captured = _capture_results_page_outputs(
+        monkeypatch, page, stub, returns_df, fallback_result
+    )
+    pd.testing.assert_series_equal(fallback_captured["trailing"][0], expected)
+    pd.testing.assert_series_equal(fallback_captured["equity"][0], equity)
+    pd.testing.assert_series_equal(fallback_captured["drawdown"][0], expected_drawdown)
+
+
+def test_results_page_demo_walk_forward_evaluates_48_months_and_equal_weight_only_renders(
+    monkeypatch: pytest.MonkeyPatch, results_page
+) -> None:
+    from pathlib import Path
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    page, stub = results_page
+    root = Path(__file__).resolve().parents[2]
+    cfg = load_config(root / "config" / "demo.yml")
+    returns_df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, returns_df)
+
+    expected = result.details["portfolio_user_weight_combined"]
+    assert len(expected) == 48
+    assert result.analysis is not None
+    pd.testing.assert_series_equal(result.analysis.returns, expected)
+
+    captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, result)
+    assert len(captured["trailing"]) == 1
+    pd.testing.assert_series_equal(captured["trailing"][0], expected)
+    assert len(captured["equity"]) == 1
+    assert len(captured["equity"][0]) == 48
+    assert len(captured["drawdown"]) == 1
+    assert len(captured["drawdown"][0]) == 48
+
+    # Walk-forward equal-weight-only fallback (with period_count on result) still renders 48 months.
+    ew_only_details = {
+        k: v
+        for k, v in result.details.items()
+        if k
+        not in {
+            "portfolio_user_weight",
+            "portfolio_user_weight_combined",
+            "period_count",
+            "period_results",
+        }
+    }
+    ew_only_details["portfolio_equal_weight"] = expected.iloc[-12:]
+    ew_wf_result = SimpleNamespace(
+        analysis=None,
+        portfolio=None,
+        period_count=4,
+        metrics=result.metrics,
+        details=ew_only_details,
+        fallback_info=None,
+    )
+    ew_captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, ew_wf_result)
+    assert len(ew_captured["trailing"]) == 1
+    assert len(ew_captured["trailing"][0]) == 48
+    assert len(ew_captured["equity"]) == 1
+    assert len(ew_captured["equity"][0]) == 48
 
 
 def test_results_page_renders_equal_weight_only_payload(

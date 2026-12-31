@@ -27,7 +27,10 @@ from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FO
 from trend_analysis.export.run_envelope import write_run_envelope
 from trend_analysis.identity import IdentityMap
 from trend_analysis.logging_setup import setup_logging
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import (
+    portfolio_selection_payload,
+    select_primary_portfolio_series,
+)
 from trend_analysis.reporting.run_artifacts import write_run_artifacts
 from trend_analysis.util.hash import working_run_id
 from trend_analysis.util.json_compat import (
@@ -173,23 +176,6 @@ def _prepare_export_config(cfg: Any, directory: Path | None, formats: Iterable[s
         logger.warning("Failed to apply export configuration overrides: %s", exc)
 
 
-def _portfolio_selection_payload(result: Any, details: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return a details mapping carrying multi-period metadata from ``result`` if needed."""
-
-    if "period_count" in details or "period_results" in details:
-        return details
-    period_count = getattr(result, "period_count", None)
-    period_results = getattr(result, "period_results", None)
-    if not period_count and not period_results:
-        return details
-    enriched = dict(details)
-    if period_count is not None:
-        enriched["period_count"] = period_count
-    if period_results is not None:
-        enriched["period_results"] = period_results
-    return enriched
-
-
 def _run_pipeline(
     cfg: Any,
     returns_df: pd.DataFrame,
@@ -245,7 +231,7 @@ def _run_pipeline(
     if isinstance(details, Mapping):
         if analysis is None:
             portfolio_series = select_primary_portfolio_series(
-                _portfolio_selection_payload(result, details),
+                portfolio_selection_payload(result, details),
                 prefer_raw=True,
             )
             if portfolio_series is not None:
