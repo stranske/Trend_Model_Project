@@ -15,7 +15,9 @@ multi-period run path. When ``cfg.portfolio.policy == 'threshold_hold'`` we:
     existing result schema expected by exporters/tests.
 """
 
-from __future__ import annotations  # mypy: ignore-errors
+# mypy: ignore-errors
+
+from __future__ import annotations
 
 import hashlib
 import inspect
@@ -4585,10 +4587,25 @@ def _run_threshold_hold_multi_periods(
         if rebalance_frame is not None:
             res_dict["rebalance_weights"] = rebalance_frame
 
-        if rebalance_frame is not None and not rebalance_frame.empty:
+        weights_for_returns = rebalance_frame
+        if weights_for_returns is None or weights_for_returns.empty:
+            out_probe = res_dict.get("out_sample_scaled")
+            if (
+                isinstance(out_probe, pd.DataFrame)
+                and not out_probe.empty
+                and not effective_w.empty
+            ):
+                static_row = effective_w.reindex(out_probe.columns, fill_value=0.0)
+                weights_for_returns = pd.DataFrame(
+                    [static_row.to_dict()],
+                    index=pd.DatetimeIndex([out_probe.index[0]]),
+                )
+                weights_for_returns.index.name = "rebalance_date"
+
+        if weights_for_returns is not None and not weights_for_returns.empty:
             out_scaled = res_dict.get("out_sample_scaled")
             if isinstance(out_scaled, pd.DataFrame) and not out_scaled.empty:
-                weights_by_date = rebalance_frame.reindex(out_scaled.index).ffill().fillna(0.0)
+                weights_by_date = weights_for_returns.reindex(out_scaled.index).ffill().fillna(0.0)
                 weights_by_date = weights_by_date.reindex(
                     columns=out_scaled.columns, fill_value=0.0
                 )
@@ -4608,7 +4625,7 @@ def _run_threshold_hold_multi_periods(
                     rf_out.reindex(out_scaled.index).fillna(0.0) * cash_weight_series
                 )
                 res_dict["portfolio_user_weight"] = rebalance_returns
-                res_dict["weights_user_weight"] = rebalance_frame
+                res_dict["weights_user_weight"] = weights_for_returns
 
                 res_dict["out_user_stats"] = _compute_stats(
                     pd.DataFrame({"user": rebalance_returns}),
@@ -4618,7 +4635,7 @@ def _run_threshold_hold_multi_periods(
 
                 out_raw = out_df.reindex(columns=out_scaled.columns)
                 if isinstance(out_raw, pd.DataFrame) and not out_raw.empty:
-                    weights_raw = rebalance_frame.reindex(out_raw.index).ffill().fillna(0.0)
+                    weights_raw = weights_for_returns.reindex(out_raw.index).ffill().fillna(0.0)
                     weights_raw = weights_raw.reindex(columns=out_raw.columns, fill_value=0.0)
                     rebalance_raw = (out_raw * weights_raw).sum(axis=1)
                     rebalance_raw = rebalance_raw + (

@@ -134,6 +134,33 @@ def test_warmup_fallback_keeps_volatility_target() -> None:
             assert "trend signals were not applied" in message
 
 
+def test_warmup_fallback_portfolio_returns_match_published_weights_without_rebalance() -> None:
+    """Without rebalance_freq, OOS returns must follow published fund_weights (issue #6444)."""
+
+    returns = _volatile_returns()
+    cfg = WarmupRiskConfig()
+    cfg.vol_adjust["target_vol"] = 0.02
+
+    period = mp_engine.run(cfg, returns)[0]
+    fund_total = sum(period["fund_weights"].values())
+    assert fund_total > 0
+    assert period["signal_warmup"]["all_cash"] is False
+
+    out_scaled = period["out_sample_scaled"]
+    weights = pd.Series(period["fund_weights"]).reindex(out_scaled.columns, fill_value=0.0)
+    rf_series = returns.set_index("Date")["RF"].reindex(out_scaled.index).fillna(0.0)
+    cash_weight = 1.0 - fund_total
+    expected_returns = (out_scaled * weights).sum(axis=1) + rf_series * cash_weight
+
+    assert period["portfolio_user_weight"].to_numpy() == pytest.approx(
+        expected_returns.to_numpy(), rel=1e-9, abs=1e-12
+    )
+    assert not np.allclose(
+        period["portfolio_user_weight"].to_numpy(),
+        rf_series.to_numpy(),
+    )
+
+
 def test_warmup_fallback_preserves_exposure_just_below_full_investment() -> None:
     returns = _volatile_returns()
     cfg = WarmupRiskConfig()
