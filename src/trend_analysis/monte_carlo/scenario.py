@@ -198,15 +198,8 @@ class MonteCarloSettings:
 
         self.frequency = _require_non_empty_str(self.frequency, "frequency").upper()
         if self.frequency in {"W", "Y"}:
-            from trend_analysis.monte_carlo.models.base import normalize_frequency_code
-
-            try:
-                normalize_frequency_code(self.frequency)
-            except ValueError:
-                allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
-                raise ValueError(
-                    f"frequency: unsupported frequency {self.frequency!r}; use {allowed}"
-                ) from None
+            allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
+            raise ValueError(f"frequency: unsupported frequency {self.frequency!r}; use {allowed}")
         if self.frequency not in _ALLOWED_FREQUENCIES:
             allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
             raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")
