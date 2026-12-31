@@ -1362,6 +1362,9 @@ def test_net_nav_preserves_actual_weighted_returns_between_rebalances(monkeypatc
                 costs["net_returns"][debits == 0], expected_gross[debits == 0]
             )
         else:
+            # Issue #6442: Monte Carlo actual.portfolio now matches portfolio_user_weight after the
+            # Results selection fix; np.allclose negation targets details["portfolio_equal_weight"]
+            # intentionally (user weight must differ from equal-weight fallback).
             pd.testing.assert_series_equal(actual.portfolio, expected_gross)
             assert not np.allclose(
                 expected_gross,
