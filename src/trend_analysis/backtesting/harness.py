@@ -262,8 +262,11 @@ def run_backtest(
         exec_start = decision_pos + execution_lag
         next_date = eligible_dates[i + 1] if i + 1 < len(eligible_dates) else None
         if next_date is not None:
-            next_decision_pos = _last_index_position(data.index, next_date)
-            exec_stop = next_decision_pos + execution_lag
+            if execution_lag <= 1:
+                exec_stop = _first_index_position(data.index, next_date) + 1
+            else:
+                next_decision_pos = _last_index_position(data.index, next_date)
+                exec_stop = next_decision_pos + execution_lag
         else:
             exec_stop = len(data.index)
         apply_slice = slice(exec_start, exec_stop)

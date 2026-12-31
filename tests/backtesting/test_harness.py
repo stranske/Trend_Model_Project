@@ -557,7 +557,7 @@ def test_execution_lag_two_weight_change_on_execution_bar() -> None:
     index = pd.bdate_range("2026-01-05", periods=12)
     returns = pd.DataFrame({"A": 0.02, "B": 0.0}, index=index)
 
-    signal_date = index[4]
+    signal_date = index[6]
 
     def switch_on_signal(window: pd.DataFrame) -> pd.Series:
         if window.index[-1] < signal_date:
@@ -569,7 +569,7 @@ def test_execution_lag_two_weight_change_on_execution_bar() -> None:
         switch_on_signal,
         rebalance_freq="B",
         window_size=3,
-        transaction_cost_bps=0.0,
+        transaction_cost_bps=10.0,
         min_trade=0.0,
         execution_lag=2,
     )
@@ -588,9 +588,13 @@ def test_execution_lag_two_weight_change_on_execution_bar() -> None:
     intervening = result.returns.loc[rebalance_on_signal:execution_bar].iloc[:-1].dropna()
     assert not intervening.empty
     assert np.allclose(intervening.values, 0.02)
+    intervening_cost = result.cost_drag.reindex(intervening.index).fillna(0.0)
+    assert (intervening_cost == 0.0).all()
 
-    assert result.returns.loc[execution_bar] == pytest.approx(0.0)
+    assert result.returns.loc[execution_bar] == pytest.approx(-0.002)
     assert result.turnover.loc[rebalance_on_signal] == pytest.approx(2.0)
+    assert result.per_period_turnover.loc[execution_bar] == pytest.approx(2.0)
+    assert result.cost_drag.loc[execution_bar] == pytest.approx(0.002)
 
     after = result.returns.loc[execution_bar:].iloc[1:].dropna()
     assert not after.empty
