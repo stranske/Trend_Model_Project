@@ -792,3 +792,212 @@ def test_period_count_uses_period_results_when_explicit_count_missing(
     )
 
     assert page._result_period_count(result, result.details) == 2
+
+
+def _capture_results_page_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+    page: ModuleType,
+    stub: DummyStreamlit,
+    returns_df: pd.DataFrame,
+    result: object,
+) -> dict[str, list[pd.Series]]:
+    captured: dict[str, list[pd.Series]] = {
+        "equity": [],
+        "drawdown": [],
+        "rolling_sharpe": [],
+        "trailing": [],
+    }
+    orig_trailing = page._render_trailing_stats
+
+    def _spy_trailing(series: pd.Series) -> None:
+        captured["trailing"].append(series)
+        orig_trailing(series)
+
+    monkeypatch.setattr(page, "_render_trailing_stats", _spy_trailing)
+    monkeypatch.setattr(
+        page.charts,
+        "equity_chart",
+        lambda series, *_args, **_kwargs: captured["equity"].append(series) or "equity_chart",
+    )
+    monkeypatch.setattr(
+        page.charts,
+        "drawdown_chart",
+        lambda series, *_args, **_kwargs: captured["drawdown"].append(series) or "drawdown_chart",
+    )
+    monkeypatch.setattr(
+        page.charts,
+        "rolling_sharpe_chart",
+        lambda series, *_args, **_kwargs: captured["rolling_sharpe"].append(series)
+        or "rolling_sharpe_chart",
+    )
+    monkeypatch.setattr(page.charts, "turnover_chart", lambda *_args, **_kwargs: "turnover_chart")
+    monkeypatch.setattr(page.charts, "exposure_chart", lambda *_args, **_kwargs: "exposure_chart")
+    monkeypatch.setattr(
+        page.explain_results, "render_explain_results", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(page, "_render_download_section", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(page.analysis_runner, "run_analysis", lambda *_args, **_kwargs: result)
+
+    stub.session_state.clear()
+    stub.metrics.clear()
+    stub.error_messages.clear()
+    stub.info_messages.clear()
+    indexed_df = returns_df.set_index("Date") if "Date" in returns_df.columns else returns_df
+    stub.session_state.update(
+        {
+            "model_state": {
+                "trend_spec": {"window": 63, "lag": 1},
+                "metric_weights": {"sharpe": 1.0},
+            },
+            "selected_benchmark": None,
+            "data_fingerprint": "demo-regression",
+            "returns_df": indexed_df,
+            "schema_meta": {},
+            "upload_status": "success",
+        }
+    )
+    stub.button_responses = [True]
+
+    page.render_results_page()
+    return captured
+
+
+def test_results_page_single_period_config_uses_evaluated_oos_series(
+    monkeypatch: pytest.MonkeyPatch, results_page
+) -> None:
+    from pathlib import Path
+
+    from trend.reporting import generate_unified_report
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    page, stub = results_page
+    root = Path(__file__).resolve().parents[2]
+    cfg = load_config(root / "config" / "single_period.yml")
+    returns_df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, returns_df)
+
+    expected = result.details["portfolio_user_weight"]
+    expected_total = float((1.0 + expected).prod() - 1.0)
+    expected_positive = int((expected > 0).sum())
+
+    assert len(expected) == 24
+    assert expected.index[0] == pd.Timestamp("2023-01-31")
+    assert expected.index[-1] == pd.Timestamp("2024-12-31")
+    assert expected_total == pytest.approx(0.12773066, abs=1e-4)
+    assert result.analysis is not None
+    pd.testing.assert_series_equal(result.analysis.returns, expected)
+
+    captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, result)
+
+    # Summary trailing stats and headline metric reflect the 24-month OOS series.
+    assert len(captured["trailing"]) == 1
+    pd.testing.assert_series_equal(captured["trailing"][0], expected)
+    metrics_map = dict(stub.metrics)
+    assert metrics_map["Total Return"] == page._fmt_pct(expected_total, 1)
+    assert metrics_map["Total Return"] == "12.8%"
+
+    # Equity and drawdown charts cover Jan 2023 through Dec 2024 (24 observations).
+    assert len(captured["equity"]) == 1
+    equity = captured["equity"][0]
+    assert len(equity) == 24
+    assert equity.index[0] == pd.Timestamp("2023-01-31")
+    assert equity.index[-1] == pd.Timestamp("2024-12-31")
+    assert float(equity.iloc[-1] - 1.0) == pytest.approx(expected_total, rel=1e-6)
+    assert len(captured["drawdown"]) == 1
+    pd.testing.assert_series_equal(captured["drawdown"][0], page._prepare_drawdown(equity))
+
+    # Report and narrative match the same 24-month series and positive-month count.
+    report = generate_unified_report(result, cfg, run_id="sp-regression", include_pdf=False)
+    assert f"{expected_total:.1%}" in report.html
+    assert "285.4%" not in report.html
+    narrative = extract_narrative_metrics(result.details)
+    assert narrative["observations"] == "24"
+    assert narrative["positive_months"] == str(expected_positive)
+    assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+
+    # Analysis-absent fallback on Results page routes charts and summary through the same helper.
+    fallback_result = SimpleNamespace(
+        analysis=None,
+        portfolio=None,
+        metrics=result.metrics,
+        details=result.details,
+        fallback_info=None,
+    )
+    fallback_captured = _capture_results_page_outputs(
+        monkeypatch, page, stub, returns_df, fallback_result
+    )
+    pd.testing.assert_series_equal(fallback_captured["trailing"][0], expected)
+    pd.testing.assert_series_equal(
+        fallback_captured["equity"][0], page._prepare_equity_series(expected)
+    )
+
+
+def test_results_page_robust_demo_config_uses_36_user_observations(
+    monkeypatch: pytest.MonkeyPatch, results_page
+) -> None:
+    from pathlib import Path
+
+    from trend.reporting import generate_unified_report
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    page, stub = results_page
+    root = Path(__file__).resolve().parents[2]
+    cfg = load_config(root / "config" / "robust_demo.yml")
+    returns_df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, returns_df)
+
+    expected = result.details["portfolio_user_weight"]
+    expected_total = float((1.0 + expected).prod() - 1.0)
+
+    assert len(expected) == 36
+    assert expected_total == pytest.approx(0.05942499, abs=1e-4)
+    assert result.analysis is not None
+    pd.testing.assert_series_equal(result.analysis.returns, expected)
+
+    captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, result)
+
+    # Page statistics, equity, drawdown, and reported return all use the same 36 user observations.
+    assert len(captured["trailing"]) == 1
+    pd.testing.assert_series_equal(captured["trailing"][0], expected)
+    metrics_map = dict(stub.metrics)
+    assert metrics_map["Total Return"] == page._fmt_pct(expected_total, 1)
+    assert metrics_map["Total Return"] == "5.9%"
+
+    assert len(captured["equity"]) == 1
+    equity = captured["equity"][0]
+    assert len(equity) == 36
+    assert float(equity.iloc[-1] - 1.0) == pytest.approx(expected_total, rel=1e-6)
+    assert len(captured["drawdown"]) == 1
+    pd.testing.assert_series_equal(captured["drawdown"][0], page._prepare_drawdown(equity))
+
+    report = generate_unified_report(result, cfg, run_id="robust-regression", include_pdf=False)
+    assert f"{expected_total:.1%}" in report.html
+    assert "23.4%" not in report.html
+
+
+def test_results_page_renders_equal_weight_only_payload(
+    monkeypatch: pytest.MonkeyPatch, results_page
+) -> None:
+    page, stub = results_page
+    idx = pd.date_range("2023-01-31", periods=12, freq="ME")
+    ew_series = pd.Series([0.01] * 12, index=idx)
+    returns_df = pd.DataFrame({"Date": idx, "FundA": ew_series.values})
+    ew_only_result = SimpleNamespace(
+        analysis=None,
+        portfolio=None,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details={"portfolio_equal_weight_combined": ew_series},
+        fallback_info=None,
+    )
+
+    captured = _capture_results_page_outputs(monkeypatch, page, stub, returns_df, ew_only_result)
+
+    assert len(captured["trailing"]) == 1
+    pd.testing.assert_series_equal(captured["trailing"][0], ew_series)
+    assert len(captured["equity"]) == 1
+    assert len(captured["equity"][0]) == 12

@@ -8,12 +8,38 @@ from typing import Any, Literal, Mapping, Sequence, overload
 
 import pandas as pd
 
-_PORTFOLIO_SERIES_KEYS = (
-    "portfolio_user_weight_combined",
+_SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS = (
     "portfolio_user_weight",
+    "portfolio_equal_weight",
+    "portfolio_user_weight_combined",
     "portfolio_equal_weight_combined",
+)
+
+_WALK_FORWARD_PORTFOLIO_SERIES_KEYS = (
+    "portfolio_user_weight_combined",
+    "portfolio_equal_weight_combined",
+    "portfolio_user_weight",
     "portfolio_equal_weight",
 )
+
+_PORTFOLIO_SERIES_KEYS = _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
+
+
+def _is_walk_forward_payload(res: Mapping[str, Any]) -> bool:
+    """Return True when ``res`` represents a multi-period walk-forward run."""
+    period_results = res.get("period_results")
+    if isinstance(period_results, Sequence) and not isinstance(
+        period_results, (str, bytes, bytearray)
+    ):
+        if len(period_results) > 1:
+            return True
+
+    period_count = res.get("period_count")
+    if isinstance(period_count, numbers.Integral) and not isinstance(period_count, bool):
+        if int(period_count) > 1:
+            return True
+
+    return False
 
 
 def _series_is_empty(series: pd.Series) -> bool:
@@ -139,8 +165,19 @@ def select_primary_portfolio_series(
 def select_primary_portfolio_series(
     res: Mapping[str, Any], *, prefer_raw: bool = False
 ) -> pd.Series | Any | None:
-    """Select the preferred portfolio series from a run result payload."""
-    for key in _PORTFOLIO_SERIES_KEYS:
+    """Select the preferred portfolio series from a run result payload.
+
+    Single-period runs prefer evaluated out-of-sample series (user-weighted
+    before equal-weighted) over combined in-sample+out-of-sample series.
+    Multi-period walk-forward runs prefer the stitched combined out-of-sample
+    series across periods.
+    """
+    keys = (
+        _WALK_FORWARD_PORTFOLIO_SERIES_KEYS
+        if _is_walk_forward_payload(res)
+        else _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
+    )
+    for key in keys:
         raw_value = res.get(key)
         series = _coerce_series(raw_value)
         if series is not None:

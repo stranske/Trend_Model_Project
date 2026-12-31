@@ -171,3 +171,94 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     artifacts = generate_unified_report(result, config, run_id="nonarrative", include_pdf=False)
 
     assert '<section id="narrative">' not in artifacts.html
+
+
+def test_single_period_report_narrative_and_quick_summary_use_evaluated_series() -> None:
+    from pathlib import Path
+
+    from trend.reporting.quick_summary import _extract_returns
+    from trend.reporting.unified import _build_backtest
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "single_period.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    expected = result.details["portfolio_user_weight"]
+    expected_total = float((1.0 + expected).prod() - 1.0)
+    expected_positive = int((expected > 0).sum())
+
+    assert len(expected) == 24
+    assert expected.index[0] == pd.Timestamp("2023-01-31")
+    assert expected.index[-1] == pd.Timestamp("2024-12-31")
+    assert expected_total == pytest.approx(0.12773066, abs=1e-4)
+
+    backtest_diag = _build_backtest(result)
+    assert backtest_diag.value is not None
+    backtest = backtest_diag.value
+    assert len(backtest.returns) == 24
+    assert backtest.returns.index[0] == pd.Timestamp("2023-01-31")
+    assert backtest.returns.index[-1] == pd.Timestamp("2024-12-31")
+    assert backtest.metrics["total_return"] == pytest.approx(expected_total, rel=1e-6)
+
+    artifacts = generate_unified_report(result, cfg, run_id="single-period", include_pdf=False)
+    assert f"{expected_total:.1%}" in artifacts.html
+    assert "285.4%" not in artifacts.html
+
+    narrative = extract_narrative_metrics(result.details)
+    assert narrative["observations"] == "24"
+    assert narrative["positive_months"] == str(expected_positive)
+    assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+
+    quick_returns = _extract_returns(result.details)
+    assert len(quick_returns) == 24
+    pd.testing.assert_series_equal(quick_returns, expected.sort_index(), check_names=False)
+
+
+def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_renders() -> None:
+    from pathlib import Path
+
+    from trend.reporting.quick_summary import _extract_returns
+    from trend.reporting.unified import _build_backtest
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    backtest_diag = _build_backtest(result)
+    assert backtest_diag.value is not None
+    assert len(backtest_diag.value.returns) == 48
+
+    narrative = extract_narrative_metrics(result.details)
+    assert narrative["observations"] == "48"
+    assert len(_extract_returns(result.details)) == 48
+
+    artifacts = generate_unified_report(result, cfg, run_id="demo-wf", include_pdf=False)
+    assert "Vol-Adj Trend Analysis Report" in artifacts.html
+
+    # A payload with only equal-weight series still renders cleanly.
+    ew_only_details = {
+        k: v
+        for k, v in result.details.items()
+        if k not in {"portfolio_user_weight", "portfolio_user_weight_combined"}
+    }
+    ew_only_result = RunResult(
+        metrics=result.metrics,
+        details=ew_only_details,
+        seed=result.seed,
+        environment=result.environment,
+    )
+    ew_backtest = _build_backtest(ew_only_result)
+    assert ew_backtest.value is not None
+    assert len(ew_backtest.value.returns) == 48
+    ew_artifacts = generate_unified_report(ew_only_result, cfg, run_id="ew-only", include_pdf=False)
+    assert "Vol-Adj Trend Analysis Report" in ew_artifacts.html

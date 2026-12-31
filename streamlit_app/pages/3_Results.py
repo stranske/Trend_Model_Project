@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,7 @@ from streamlit_app.components.universe_membership_input import (
 )
 from streamlit_app.theme import apply_density_compact, apply_ds_theme
 from trend_analysis.diagnostics import PipelineReasonCode
+from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
 from trend_analysis.util.weights import normalize_weights
 
 apply_ds_theme()
@@ -1982,18 +1983,34 @@ def _get_current_exposures(result) -> pd.Series | None:
 # =============================================================================
 
 
-def _render_charts(result) -> None:
-    """Render portfolio charts."""
+def _resolve_result_returns(result: Any) -> pd.Series | None:
+    """Resolve the evaluated portfolio return series for summary and charts."""
     analysis = getattr(result, "analysis", None)
-    details = result.details if hasattr(result, "details") else {}
+    details = getattr(result, "details", None)
+    details_map = details if isinstance(details, Mapping) else {}
     returns = None
 
     if analysis is not None:
         returns = analysis.returns
-    if returns is None:
-        returns = getattr(result, "portfolio", None)
-    if returns is None:
-        returns = details.get("portfolio_equal_weight_combined")
+    if returns is None or (isinstance(returns, pd.Series) and returns.empty):
+        candidate = getattr(result, "portfolio", None)
+        if candidate is not None:
+            returns = candidate
+    if returns is None or not isinstance(returns, pd.Series) or returns.empty:
+        selected = select_primary_portfolio_series(details_map)
+        if selected is not None and not selected.empty:
+            returns = selected
+    if returns is None or not isinstance(returns, pd.Series) or returns.empty:
+        if isinstance(details, dict):
+            returns = _portfolio_series_from_details(details)
+    return returns
+
+
+def _render_charts(result) -> None:
+    """Render portfolio charts."""
+    analysis = getattr(result, "analysis", None)
+    details = result.details if hasattr(result, "details") else {}
+    returns = _resolve_result_returns(result)
 
     if not isinstance(returns, pd.Series) or returns.empty:
         st.info("Run the analysis to see portfolio charts.")
@@ -2187,22 +2204,8 @@ def render_results_page() -> None:
         )
 
     # Get returns for stats
-    analysis = getattr(result, "analysis", None)
     details = getattr(result, "details", {}) or {}
-    returns = None
-    if analysis is not None:
-        returns = analysis.returns
-    if returns is None:
-        returns = getattr(result, "portfolio", None)
-    if returns is None:
-        returns = details.get("portfolio_equal_weight_combined")
-    if (
-        returns is None
-        or not isinstance(returns, pd.Series)
-        or (isinstance(returns, pd.Series) and returns.empty)
-    ):
-        if isinstance(details, dict):
-            returns = _portfolio_series_from_details(details)
+    returns = _resolve_result_returns(result)
 
     # Multi-period info
     period_count = _result_period_count(result, details)

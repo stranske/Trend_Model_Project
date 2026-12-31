@@ -178,18 +178,16 @@ class Results:
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> "Results":
         """Build :class:`Results` from a pipeline result mapping."""
+        from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
 
         metadata = dict(payload.get("metadata", {}))
-        portfolio = None
-        for key in (
-            "portfolio_equal_weight_combined",
-            "portfolio",
-            "returns",
-        ):
-            candidate = payload.get(key)
-            if candidate is not None:
-                portfolio = candidate
-                break
+        portfolio: Any = select_primary_portfolio_series(payload)
+        if portfolio is None:
+            for key in ("portfolio", "returns"):
+                candidate = payload.get(key)
+                if candidate is not None:
+                    portfolio = candidate
+                    break
         returns_series = _coerce_series(portfolio)
         weights = _coerce_series(payload.get("fund_weights", {}))
 
