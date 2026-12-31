@@ -202,8 +202,11 @@ class MonteCarloSettings:
 
             try:
                 normalize_frequency_code(self.frequency)
-            except ValueError as exc:
-                raise ValueError(str(exc)) from exc
+            except ValueError:
+                allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
+                raise ValueError(
+                    f"frequency: unsupported frequency {self.frequency!r}; use {allowed}"
+                ) from None
         if self.frequency not in _ALLOWED_FREQUENCIES:
             allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
             raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")

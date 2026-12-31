@@ -134,7 +134,7 @@ def test_monte_carlo_scenario_rejects_non_bool_enable_fold_runs() -> None:
 def test_monte_carlo_scenario_rejects_unsupported_bootstrap_frequencies(
     frequency: str, return_model_kind: str
 ) -> None:
-    with pytest.raises(ValueError, match=r"monte_carlo\.Unsupported frequency"):
+    with pytest.raises(ValueError, match=r"monte_carlo\.frequency"):
         MonteCarloScenario(
             name="unsupported_frequency",
             base_config="config/defaults.yml",

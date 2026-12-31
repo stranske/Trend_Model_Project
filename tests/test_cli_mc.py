@@ -926,7 +926,7 @@ return_model:
     )
     assert rc == 1
     stderr = capsys.readouterr().err
-    assert "monte_carlo." in stderr and "frequency" in stderr.lower()
+    assert "monte_carlo.frequency" in stderr
     assert set(tmp_path.rglob("*")) == before
 
 
