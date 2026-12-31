@@ -1094,6 +1094,10 @@ def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
     assert stub.session_state.get(page.MC_RESULTS_KEY) is None
     assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
     assert "_mc_download_snapshot" not in stub.session_state
+    assert "PIPELINE_NO_FUNDS_SELECTED" in str(stub.session_state.get(page.MC_LAST_ERROR_KEY))
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) == [
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED"
+    ]
     assert "Simulation completed." not in stub.success_messages
     assert any(
         "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
@@ -1183,6 +1187,11 @@ def test_diagnostic_only_stored_results_without_path_errors_shows_error_not_outp
     assert stub.session_state.get(page.MC_RESULTS_KEY) is None
     assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
     assert "_mc_download_snapshot" not in stub.session_state
+    assert "PIPELINE_NO_FUNDS_SELECTED" in str(stub.session_state.get(page.MC_LAST_ERROR_KEY))
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) == [
+        "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE",
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED",
+    ]
     assert "Simulation completed." not in stub.success_messages
     assert any(
         "PIPELINE_NO_FUNDS_SELECTED" in msg
@@ -1277,6 +1286,10 @@ def test_mixed_run_with_failed_and_usable_strategies_shows_usable_results(
         lambda **_kwargs: ({"price_history": prices}, None),
     )
 
+    stub.session_state[page.MC_LAST_ERROR_KEY] = "stale diagnostic error"
+    stub.session_state[page.MC_LAST_ERROR_DETAILS_KEY] = [
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED"
+    ]
     stub.slider_returns = [100, 5, 1]
     stub.button_responses = [True, False]
 
@@ -1284,14 +1297,47 @@ def test_mixed_run_with_failed_and_usable_strategies_shows_usable_results(
 
     assert "Simulation completed." in stub.success_messages
     assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) is None
     results = stub.session_state.get(page.MC_RESULTS_KEY)
     assert results is not None
+    assert isinstance(stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY), str)
     assert list(results.errors) == []
+    results_frame = results.results_frame
+    assert page._usable_results_row_count(results_frame) == 2
+    usable_frame = results_frame.loc[results_frame["strategy"] == "UsableStrategy"]
+    failed_frame = results_frame.loc[results_frame["strategy"] == "NoFundsStrategy"]
+    assert len(usable_frame) == 2
+    assert usable_frame["reason_code"].isna().all()
+    assert len(failed_frame) == 2
+    assert (failed_frame["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
     assert stub.dataframes
     summary_table = stub.dataframes[0]
     usable_rows = summary_table.loc[summary_table["Strategy"] == "UsableStrategy"]
     assert len(usable_rows) == 1
     assert np.isfinite(usable_rows["Terminal Wealth"].iloc[0])
+    assert stub.plotly_calls
+    assert stub.downloads
+
+    # Rerender without clicking Run: stored mixed results remain visible with no error.
+    stub.error_messages.clear()
+    stub.success_messages.clear()
+    stub.dataframes.clear()
+    stub.plotly_calls.clear()
+    stub.downloads.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is results
+    assert isinstance(stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY), str)
+    assert stub.dataframes
+    rerender_summary = stub.dataframes[0]
+    rerender_usable = rerender_summary.loc[rerender_summary["Strategy"] == "UsableStrategy"]
+    assert len(rerender_usable) == 1
+    assert np.isfinite(rerender_usable["Terminal Wealth"].iloc[0])
     assert stub.plotly_calls
     assert stub.downloads
 
