@@ -911,9 +911,11 @@ def test_results_page_single_period_config_uses_evaluated_oos_series(
 
     # Report and narrative match the same 24-month series and positive-month count.
     report = generate_unified_report(result, cfg, run_id="sp-regression", include_pdf=False)
+    assert "From Jan 2023 through Dec 2024" in report.html
     assert f"{expected_total:.1%}" in report.html
     assert "285.4%" not in report.html
     narrative = extract_narrative_metrics(result.details)
+    assert expected_positive == 13
     assert narrative["observations"] == "24"
     assert narrative["positive_months"] == str(expected_positive)
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
@@ -944,6 +946,7 @@ def test_results_page_robust_demo_config_uses_36_user_observations(
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
 
     page, stub = results_page
     root = Path(__file__).resolve().parents[2]
@@ -976,8 +979,13 @@ def test_results_page_robust_demo_config_uses_36_user_observations(
     pd.testing.assert_series_equal(captured["drawdown"][0], page._prepare_drawdown(equity))
 
     report = generate_unified_report(result, cfg, run_id="robust-regression", include_pdf=False)
+    assert "From Jan 2022 through Dec 2024" in report.html
     assert f"{expected_total:.1%}" in report.html
     assert "23.4%" not in report.html
+    assert "24.3%" not in report.html
+    narrative = extract_narrative_metrics(result.details)
+    assert narrative["observations"] == "36"
+    assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
 
 
 def test_results_page_renders_equal_weight_only_payload(

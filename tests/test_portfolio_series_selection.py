@@ -1,5 +1,7 @@
+from collections import UserDict
 from pathlib import Path
 from types import SimpleNamespace
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -266,3 +268,166 @@ def test_report_export_analysis_absent_fallback_selects_evaluated_series(
         bundle=None,
     )
     assert out_wf.portfolio is stitched_walk_forward
+
+
+def test_report_export_analysis_absent_fallback_variants_and_analysis_guard(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    oos_user = pd.Series([0.02, -0.01], index=pd.date_range("2024-01-31", periods=2, freq="ME"))
+    oos_ew = pd.Series([0.015, 0.005], index=pd.date_range("2024-01-31", periods=2, freq="ME"))
+    combined_is_oos = pd.Series(
+        [0.04, 0.03, 0.02, -0.01],
+        index=pd.date_range("2023-11-30", periods=4, freq="ME"),
+    )
+    stitched_wf = pd.Series(
+        [0.01, 0.02, 0.03, 0.04],
+        index=pd.date_range("2023-01-31", periods=4, freq="ME"),
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: None)
+    monkeypatch.setattr(report_export, "_handle_exports", lambda *a, **k: None)
+    monkeypatch.setattr(
+        report_export,
+        "_persist_turnover_ledger",
+        lambda *a, **k: SimpleNamespace(diagnostic=None),
+    )
+
+    cfg = SimpleNamespace(
+        export={},
+        sample_split={},
+        portfolio={"cost_model": {"per_trade_bps": 0.0, "half_spread_bps": 0.0}},
+    )
+    returns_df = pd.DataFrame({"FundA": [0.01, 0.02]}, index=pd.RangeIndex(2))
+
+    # Equal-weight only single-period prefers evaluated equal-weight series over combined.
+    ew_single = SimpleNamespace(
+        analysis=None,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details={
+            "portfolio_equal_weight": oos_ew,
+            "portfolio_equal_weight_combined": combined_is_oos,
+        },
+    )
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: ew_single)
+    out_ew, _, _ = report_export._run_pipeline(
+        cfg, returns_df, source_path=None, log_file=None, structured_log=False, bundle=None
+    )
+    assert out_ew.portfolio is oos_ew
+
+    # Equal-weight combined-only payload still populates portfolio.
+    ew_combined_only = SimpleNamespace(
+        analysis=None,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details={"portfolio_equal_weight_combined": combined_is_oos},
+    )
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: ew_combined_only)
+    out_ew_comb, _, _ = report_export._run_pipeline(
+        cfg, returns_df, source_path=None, log_file=None, structured_log=False, bundle=None
+    )
+    assert out_ew_comb.portfolio is combined_is_oos
+
+    # Walk-forward period_count on result (even if absent from details) still picks stitched series.
+    wf_attr_only = SimpleNamespace(
+        analysis=None,
+        period_count=2,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details={
+            "portfolio_user_weight_combined": stitched_wf,
+            "portfolio_user_weight": oos_user,
+        },
+    )
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: wf_attr_only)
+    out_wf_attr, _, _ = report_export._run_pipeline(
+        cfg, returns_df, source_path=None, log_file=None, structured_log=False, bundle=None
+    )
+    assert out_wf_attr.portfolio is stitched_wf
+
+    # Non-dict Mapping details still backfill evaluated series when analysis is absent.
+    mapping_result = SimpleNamespace(
+        analysis=None,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details=UserDict(
+            {
+                "portfolio_user_weight": oos_user,
+                "portfolio_user_weight_combined": combined_is_oos,
+            }
+        ),
+    )
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: mapping_result)
+    out_mapping, _, _ = report_export._run_pipeline(
+        cfg, returns_df, source_path=None, log_file=None, structured_log=False, bundle=None
+    )
+    assert out_mapping.portfolio is oos_user
+
+    # When analysis is already present, _run_pipeline preserves existing portfolio without overwrite.
+    existing = pd.Series([0.09, 0.08], index=oos_user.index)
+    with_analysis = SimpleNamespace(
+        analysis=SimpleNamespace(returns=existing),
+        portfolio=existing,
+        metrics=pd.DataFrame({"Sharpe": [1.0]}),
+        details={
+            "portfolio_user_weight": oos_user,
+            "portfolio_user_weight_combined": combined_is_oos,
+        },
+    )
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: with_analysis)
+    out_with_analysis, _, _ = report_export._run_pipeline(
+        cfg, returns_df, source_path=None, log_file=None, structured_log=False, bundle=None
+    )
+    assert out_with_analysis.portfolio is existing
+
+
+def test_report_export_analysis_absent_fallback_single_period_config_and_bundle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from trend_analysis.api import RunResult, run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "single_period.yml")
+    returns_df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    sim_result = run_simulation(cfg, returns_df)
+    expected = sim_result.details["portfolio_user_weight"]
+
+    analysis_absent = RunResult(
+        metrics=sim_result.metrics,
+        details=sim_result.details,
+        seed=sim_result.seed,
+        environment=sim_result.environment,
+        analysis=None,
+        portfolio=None,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report_export, "run_simulation", lambda *_a, **_k: analysis_absent)
+    monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: None)
+    monkeypatch.setattr(report_export, "_handle_exports", lambda *a, **k: None)
+    monkeypatch.setattr(
+        report_export,
+        "_persist_turnover_ledger",
+        lambda *a, **k: SimpleNamespace(diagnostic=None),
+    )
+
+    bundle_path = tmp_path / "single_period_bundle.zip"
+    out_result, _run_id, _log_path = report_export._run_pipeline(
+        cfg,
+        returns_df,
+        source_path=root / "demo" / "demo_returns.csv",
+        log_file=None,
+        structured_log=False,
+        bundle=bundle_path,
+    )
+
+    assert out_result.portfolio is not None
+    pd.testing.assert_series_equal(out_result.portfolio, expected)
+    assert len(out_result.portfolio) == 24
+    assert float((1.0 + out_result.portfolio).prod() - 1.0) == pytest.approx(0.12773066, abs=1e-4)
+
+    with zipfile.ZipFile(bundle_path) as zf:
+        with zf.open("results/portfolio.csv") as fh:
+            bundled = pd.read_csv(fh, comment="#")
+    assert len(bundled) == 24
+    assert str(bundled.iloc[0, 0]).startswith("2023-01-31")
+    assert str(bundled.iloc[-1, 0]).startswith("2024-12-31")
