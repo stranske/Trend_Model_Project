@@ -964,6 +964,18 @@ def test_adjust_for_scenario_updates_sample_split() -> None:
     assert cfg.sample_split["out_end"] == SCENARIO_WINDOWS["2008"][1][1]
 
 
+def test_adjust_for_scenario_clears_multi_period() -> None:
+    class DummyCfg:
+        sample_split = {}
+        multi_period: dict[str, str] | None = {"start": "2018-01", "end": "2024-12"}
+
+    cfg = DummyCfg()
+    _adjust_for_scenario(cfg, "2020")
+    assert cfg.multi_period is None
+    assert cfg.sample_split["in_start"] == SCENARIO_WINDOWS["2020"][0][0]
+    assert cfg.sample_split["out_start"] == SCENARIO_WINDOWS["2020"][1][0]
+
+
 def test_main_run_invokes_pipeline(monkeypatch, tmp_path: Path) -> None:
     csv_path = tmp_path / "returns.csv"
     csv_path.write_text("Date,Mgr_01\n2020-01-31,0.01\n", encoding="utf-8")

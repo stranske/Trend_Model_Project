@@ -862,6 +862,11 @@ def _adjust_for_scenario(cfg: Any, scenario: str) -> None:
         setattr(cfg, "sample_split", split)
     except Exception:
         pass
+    if getattr(cfg, "multi_period", None) is not None:
+        try:
+            setattr(cfg, "multi_period", None)
+        except Exception:
+            pass
 
 
 def _load_configuration(path: str) -> Any:
