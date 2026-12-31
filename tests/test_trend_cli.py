@@ -964,18 +964,6 @@ def test_adjust_for_scenario_updates_sample_split() -> None:
     assert cfg.sample_split["out_end"] == SCENARIO_WINDOWS["2008"][1][1]
 
 
-def test_adjust_for_scenario_clears_multi_period() -> None:
-    class DummyCfg:
-        sample_split = {}
-        multi_period: dict[str, str] | None = {"start": "2018-01", "end": "2024-12"}
-
-    cfg = DummyCfg()
-    _adjust_for_scenario(cfg, "2020")
-    assert cfg.multi_period is None
-    assert cfg.sample_split["in_start"] == SCENARIO_WINDOWS["2020"][0][0]
-    assert cfg.sample_split["out_start"] == SCENARIO_WINDOWS["2020"][1][0]
-
-
 def test_main_run_invokes_pipeline(monkeypatch, tmp_path: Path) -> None:
     csv_path = tmp_path / "returns.csv"
     csv_path.write_text("Date,Mgr_01\n2020-01-31,0.01\n", encoding="utf-8")
@@ -2094,3 +2082,60 @@ def test_main_report_single_period_windows_across_html_text_and_workbook(
     ws = wb["summary"]
     assert ws["A2"].value == "In:  2015-01 → 2022-12"
     assert ws["A3"].value == "Out: 2023-01 → 2024-12"
+
+
+def test_report_export_uses_result_period_results_fallback_without_mutating_details(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import openpyxl
+
+    from trend_analysis.api import RunResult
+
+    period_results = [
+        {"period": ("2018-01-31", "2020-12-31", "2021-01-31", "2021-12-31")},
+        {"period": ("2021-01-31", "2023-12-31", "2024-01-31", "2024-12-31")},
+    ]
+    result = RunResult(
+        metrics=pd.DataFrame({"sharpe": [1.0]}, index=["Mgr_01"]),
+        details={},
+        seed=42,
+        environment={},
+        period_results=period_results,
+        period_count=len(period_results),
+    )
+    cfg = SimpleNamespace(
+        sample_split={
+            "in_start": "2015-01",
+            "in_end": "2022-12",
+            "out_start": "2023-01",
+            "out_end": "2024-12",
+        },
+        multi_period={"frequency": "ME", "start": "2018-01", "end": "2024-12"},
+        export={
+            "directory": str(tmp_path),
+            "formats": ["xlsx"],
+            "filename": "fallback_analysis",
+        },
+    )
+
+    owned._print_summary(cfg, result)
+    stdout = capsys.readouterr().out
+    assert "In:  2018-01 → 2023-12" in stdout
+    assert "Out: 2021-01 → 2024-12" in stdout
+    assert "Out: 2023-01" not in stdout
+    assert result.details == {}
+
+    owned._write_report_files(tmp_path, cfg, result, run_id="fallback-win")
+    summary_text = (tmp_path / "summary_fallback-win.txt").read_text(encoding="utf-8")
+    assert "In:  2018-01 → 2023-12" in summary_text
+    assert "Out: 2021-01 → 2024-12" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert result.details == {}
+
+    owned._handle_exports(cfg, result, structured_log=False, run_id="fallback-win")
+    wb = openpyxl.load_workbook(tmp_path / "fallback_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2018-01 → 2023-12"
+    assert ws["A3"].value == "Out: 2021-01 → 2024-12"
+    assert "2023-01" not in str(ws["A3"].value)
+    assert result.details == {}

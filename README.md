@@ -135,7 +135,7 @@ trend run -c config/demo.yml --returns demo/demo_returns.csv --preset conservati
 trend report -c config/demo.yml -i demo/demo_returns.csv --output report.html
 
 # Run stress test scenarios (supported canned windows: 2008, 2020)
-trend stress -c config/demo.yml --scenario 2020
+trend stress -c config/single_period.yml --scenario 2020
 
 # Walk-forward analysis
 python scripts/walk_forward.py --config config/walk_forward.yml
