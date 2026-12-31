@@ -543,6 +543,21 @@ def test_published_path_export_example_matches_aggregation_exports(
     ).iloc[0]["breach_probability"]
     assert exact_prob == pytest.approx(1.0)
 
+    # Asymmetric around the threshold: a lower-tail comparison would give 0.5.
+    asymmetric_frame = build_path_frame(
+        pd.DataFrame(
+            [
+                {"strategy": "S", "path_id": path_id, "fold_id": None, "max_drawdown": value}
+                for path_id, value in enumerate([0.04, 0.05, 0.06, 0.07])
+            ]
+        )
+    )
+    asymmetric_prob = build_breach_frame(
+        asymmetric_frame,
+        {"max_drawdown": {"threshold": 0.05, "direction": "upper"}},
+    ).iloc[0]["breach_probability"]
+    assert asymmetric_prob == pytest.approx(0.75)
+
     failed_results = pd.concat(
         [
             results_frame,
