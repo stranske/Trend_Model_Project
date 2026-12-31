@@ -27,7 +27,10 @@ from trend_analysis.constants import DEFAULT_OUTPUT_DIRECTORY, DEFAULT_OUTPUT_FO
 from trend_analysis.export.run_envelope import write_run_envelope
 from trend_analysis.identity import IdentityMap
 from trend_analysis.logging_setup import setup_logging
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import (
+    portfolio_selection_payload,
+    select_primary_portfolio_series,
+)
 from trend_analysis.reporting.run_artifacts import write_run_artifacts
 from trend_analysis.util.hash import working_run_id
 from trend_analysis.util.json_compat import (
@@ -225,13 +228,16 @@ def _run_pipeline(
     # The following attributes are already set by run_simulation when analysis exists,
     # but we need to backfill them when analysis is absent.
     details = result.details
-    if isinstance(details, dict):
+    if isinstance(details, Mapping):
         if analysis is None:
-            portfolio_series = select_primary_portfolio_series(details, prefer_raw=True)
+            portfolio_series = select_primary_portfolio_series(
+                portfolio_selection_payload(result, details),
+                prefer_raw=True,
+            )
             if portfolio_series is not None:
                 setattr(result, "portfolio", portfolio_series)
         benchmarks = details.get("benchmarks")
-        if isinstance(benchmarks, dict) and benchmarks:
+        if isinstance(benchmarks, Mapping) and benchmarks:
             first = next(iter(benchmarks.values()))
             setattr(result, "benchmark", first)
         weights_user = details.get("weights_user_weight")

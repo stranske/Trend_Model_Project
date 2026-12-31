@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from trend.reporting.quick_summary import build_run_report, main
+from trend.reporting.quick_summary import _extract_returns, build_run_report, main
 
 
 def _write_run_artifacts(base_dir: Path, run_id: str) -> Path:
@@ -86,3 +86,50 @@ def test_cli_infers_run_id_and_handles_missing_sections(tmp_path: Path) -> None:
 
     heatmap_path = base_dir / f"heatmap_{run_id}.png"
     assert heatmap_path.exists()
+
+
+def test_quick_summary_extracts_evaluated_oos_single_period_and_stitched_walk_forward(
+    tmp_path: Path,
+) -> None:
+    base_dir = tmp_path / "perf"
+    run_id = "sp-quick"
+    run_dir = base_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    metrics = pd.DataFrame({"Sharpe": [0.9]}, index=["FundA"])
+    metrics.to_csv(run_dir / f"metrics_{run_id}.csv")
+    single_details = {
+        "portfolio_user_weight": {
+            "2023-01-31": 0.02,
+            "2023-02-28": -0.01,
+        },
+        "portfolio_user_weight_combined": {
+            "2022-11-30": 0.05,
+            "2022-12-31": 0.04,
+            "2023-01-31": 0.02,
+            "2023-02-28": -0.01,
+        },
+        "portfolio_equal_weight_combined": {
+            "2022-11-30": 0.03,
+            "2022-12-31": 0.03,
+            "2023-01-31": 0.01,
+            "2023-02-28": 0.01,
+        },
+    }
+    (run_dir / f"details_{run_id}.json").write_text(json.dumps(single_details), encoding="utf-8")
+
+    extracted_single = _extract_returns(single_details)
+    assert list(extracted_single.index) == list(pd.to_datetime(["2023-01-31", "2023-02-28"]))
+    assert extracted_single.tolist() == [0.02, -0.01]
+
+    output = build_run_report(run_id, run_dir, base_dir=base_dir)
+    assert output.exists()
+    assert "data:image/png;base64" in output.read_text(encoding="utf-8")
+
+    walk_forward_details = {
+        **single_details,
+        "period_count": 2,
+    }
+    extracted_wf = _extract_returns(walk_forward_details)
+    assert len(extracted_wf) == 4
+    assert extracted_wf.tolist() == [0.05, 0.04, 0.02, -0.01]

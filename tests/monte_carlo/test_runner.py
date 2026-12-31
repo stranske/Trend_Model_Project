@@ -3226,6 +3226,14 @@ def test_nav_user_weighted_named_regression_fails_when_returns_omitted(
     """Deliberate-break guard: pre-fix passes only net_returns (None) into NAV extraction."""
 
     original = MonteCarloRunner._extract_nav_series
+    original_run_sim = runner_module.run_simulation
+
+    def equal_weight_portfolio_run(*args: Any, **kwargs: Any) -> RunResult:
+        res = original_run_sim(*args, **kwargs)
+        equal_weight = res.details.get("portfolio_equal_weight_combined")
+        if isinstance(equal_weight, pd.Series):
+            res.portfolio = equal_weight
+        return res
 
     def legacy_nav_extract(
         self: MonteCarloRunner,
@@ -3237,6 +3245,7 @@ def test_nav_user_weighted_named_regression_fails_when_returns_omitted(
         # Ignore the explicit user-weighted stream; mirror returns=net_returns only.
         return original(self, run_result, context, returns=None)
 
+    monkeypatch.setattr(runner_module, "run_simulation", equal_weight_portfolio_run)
     monkeypatch.setattr(MonteCarloRunner, "_extract_nav_series", legacy_nav_extract)
     results, sim_runs = _run_weighted_nav_scenario()
     with pytest.raises(AssertionError, match="Series are different"):
