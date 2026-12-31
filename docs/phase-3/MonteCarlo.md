@@ -605,7 +605,7 @@ monte_carlo:
   mode: two_layer              # two_layer | mixture
   n_paths: 2000
   horizon_years: 10
-  frequency: M                  # M | D
+  frequency: M                  # M | D | Q (Q simulates monthly)
   seed: 12345
   jobs: 8                       # Parallel workers
 
