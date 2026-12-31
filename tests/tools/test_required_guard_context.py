@@ -2,10 +2,14 @@
 
 from pathlib import Path
 
-import yaml
 import pytest
+import yaml
 
-from tools.enforce_gate_branch_protection import DEFAULT_CONTEXTS, load_required_contexts, main
+from tools.enforce_gate_branch_protection import (
+    DEFAULT_CONTEXTS,
+    load_required_contexts,
+    main,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 

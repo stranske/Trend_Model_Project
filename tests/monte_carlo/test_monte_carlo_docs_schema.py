@@ -191,8 +191,8 @@ def test_return_model_rejects_unknown_or_conflicting_settings(spec, tmp_path):
 @pytest.mark.parametrize("nested", [False, True])
 def test_disabled_regime_preserves_dormant_settings_as_a_toggle(tmp_path, nested):
     from trend_analysis.monte_carlo.models import (
-        StationaryBootstrapModel,
         RegimeConditionedBootstrapModel,
+        StationaryBootstrapModel,
     )
 
     spec = {
@@ -407,7 +407,10 @@ def test_published_path_export_example_matches_aggregation_exports(
     import numpy as np
     import pandas as pd
 
-    from trend_analysis.monte_carlo.aggregator import build_breach_frame, build_path_frame
+    from trend_analysis.monte_carlo.aggregator import (
+        build_breach_frame,
+        build_path_frame,
+    )
     from trend_analysis.monte_carlo.export import _supports_parquet
     from trend_analysis.monte_carlo.history import load_price_history
     from trend_analysis.monte_carlo.registry import load_scenario_from_path

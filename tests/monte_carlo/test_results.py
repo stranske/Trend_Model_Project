@@ -945,7 +945,10 @@ def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
 
 
 def test_no_result_mixed_paths_exclude_failed_metrics_and_count_failed_evaluations() -> None:
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     evaluations = [
         StrategyEvaluation(
@@ -1026,7 +1029,10 @@ def test_no_result_empty_multi_period_returns_diagnostic_and_skips_score_frame_f
 ) -> None:
     import trend_analysis.multi_period as multi_period
     from trend_analysis.diagnostics import PipelineReasonCode
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     mp_calls: list[bool] = []
 
@@ -1087,7 +1093,10 @@ def test_no_result_runner_ignores_whitespace_only_reason_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from trend.diagnostics import DiagnosticPayload
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     def _blank_reason_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
         return RunResult(
@@ -1142,7 +1151,10 @@ def test_no_result_normalizes_nan_and_padded_reason_codes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from trend.diagnostics import DiagnosticPayload
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     evaluations = [
         StrategyEvaluation(
@@ -1233,7 +1245,10 @@ def test_no_result_multi_period_exception_returns_diagnostic_and_skips_score_fra
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import trend_analysis.multi_period as multi_period
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     def _boom_multi_period(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise RuntimeError("boom in multi-period")
