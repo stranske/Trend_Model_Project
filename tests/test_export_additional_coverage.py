@@ -67,6 +67,9 @@ from trend_analysis.export import (
     summary_frame_from_result,
     workbook_frames_from_results,
 )
+from trend_analysis.reporting.effective_window import (
+    effective_window_from_period_results,
+)
 from trend_analysis.stages.portfolio import _compute_stats, calc_portfolio_returns
 
 
@@ -250,12 +253,9 @@ def test_export_phase1_workbook_collects_manager_changes(monkeypatch, tmp_path):
     export_phase1_workbook(results, str(tmp_path / "out.xlsx"))
 
     args = summary_call["args"]
-    assert args == (
-        results[0]["period"][0],
-        results[0]["period"][1],
-        results[-1]["period"][2],
-        results[-1]["period"][3],
-    )
+    window = effective_window_from_period_results(results)
+    assert window is not None
+    assert args == (window.in_start, window.in_end, window.out_start, window.out_end)
 
     payload = summary_call["payload"]
     assert "manager_changes" in payload
