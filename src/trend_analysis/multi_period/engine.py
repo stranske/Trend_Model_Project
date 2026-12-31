@@ -63,7 +63,7 @@ from ..pipeline_runner import _run_analysis_with_diagnostics
 from ..portfolio import apply_weight_policy
 from ..rebalancing import apply_rebalancing_strategies
 from ..regimes import compute_regimes, normalise_settings
-from ..risk import periods_per_year_from_code
+from ..risk import RiskWindow, periods_per_year_from_code, realised_volatility
 from ..schedules import get_rebalance_dates
 from ..stages.portfolio import _compute_stats
 from ..stages.preprocessing import (
@@ -779,6 +779,47 @@ def _patch_signal_warmup_intended_weight_fallback(
     else:
         patched["message"] = f"{message.strip()} {outcome}".strip()
     res_dict["signal_warmup"] = patched
+
+
+def _risk_window_spec(
+    risk_window: Mapping[str, Any] | None,
+    *,
+    fallback_length: int = 12,
+) -> RiskWindow:
+    window_cfg = dict(risk_window or {})
+    try:
+        window_length = int(window_cfg.get("length", fallback_length))
+    except (TypeError, ValueError):
+        window_length = fallback_length
+    if window_length <= 0:
+        window_length = max(fallback_length, 1)
+    decay_mode = str(window_cfg.get("decay", "simple"))
+    lambda_value = window_cfg.get("lambda", window_cfg.get("ewma_lambda", 0.94))
+    try:
+        ewma_lambda = float(lambda_value)
+    except (TypeError, ValueError):
+        ewma_lambda = 0.94
+    return RiskWindow(length=window_length, decay=decay_mode, ewma_lambda=ewma_lambda)
+
+
+def _refresh_portfolio_volatility_diagnostic(
+    res_dict: dict[str, Any],
+    user_returns: pd.Series,
+    *,
+    risk_window: Mapping[str, Any] | None,
+    periods_per_year: int,
+) -> None:
+    """Recompute portfolio volatility from the published user-return series."""
+
+    risk_diag = res_dict.get("risk_diagnostics")
+    if not isinstance(risk_diag, dict) or user_returns.empty:
+        return
+    window_spec = _risk_window_spec(risk_window, fallback_length=max(len(user_returns), 1))
+    risk_diag["portfolio_volatility"] = realised_volatility(
+        user_returns.to_frame("portfolio"),
+        window_spec,
+        periods_per_year=float(periods_per_year),
+    )["portfolio"]
 
 
 def _assemble_period_result(
@@ -4632,19 +4673,25 @@ def _run_threshold_hold_multi_periods(
                     rf_out,
                     periods_per_year=periods_per_year,
                 )["user"]
+                _refresh_portfolio_volatility_diagnostic(
+                    res_dict,
+                    rebalance_returns,
+                    risk_window=cfg.vol_adjust.get("window"),
+                    periods_per_year=periods_per_year,
+                )
 
                 out_raw = out_df.reindex(columns=out_scaled.columns)
                 if isinstance(out_raw, pd.DataFrame) and not out_raw.empty:
                     weights_raw = weights_for_returns.reindex(out_raw.index).ffill().fillna(0.0)
                     weights_raw = weights_raw.reindex(columns=out_raw.columns, fill_value=0.0)
                     rebalance_raw = (out_raw * weights_raw).sum(axis=1)
-                    rebalance_raw = rebalance_raw + (
-                        rf_out.reindex(out_raw.index).fillna(0.0) * cash_weight_series
-                    )
+                    rf_raw = rf_out.reindex(out_raw.index).fillna(0.0)
+                    cash_raw = cash_weight_series.reindex(out_raw.index).ffill().fillna(0.0)
+                    rebalance_raw = rebalance_raw + (rf_raw * cash_raw)
                     res_dict["portfolio_user_weight_raw"] = rebalance_raw
                     res_dict["out_user_stats_raw"] = _compute_stats(
                         pd.DataFrame({"user": rebalance_raw}),
-                        rf_out,
+                        rf_raw,
                         periods_per_year=periods_per_year,
                     )["user"]
 

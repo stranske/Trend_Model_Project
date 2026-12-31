@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from trend_analysis.multi_period import engine as mp_engine
+from trend_analysis.risk import RiskWindow, realised_volatility
 
 WARNING_CODE = "signal_insufficient_history"
 
@@ -159,6 +160,21 @@ def test_warmup_fallback_portfolio_returns_match_published_weights_without_rebal
         period["portfolio_user_weight"].to_numpy(),
         rf_series.to_numpy(),
     )
+
+    window_cfg = cfg.vol_adjust["window"]
+    window_spec = RiskWindow(
+        length=int(window_cfg["length"]),
+        decay=str(window_cfg["decay"]),
+        ewma_lambda=float(window_cfg["lambda"]),
+    )
+    expected_vol = realised_volatility(
+        period["portfolio_user_weight"].to_frame("portfolio"),
+        window_spec,
+        periods_per_year=12,
+    )["portfolio"]
+    reported_vol = period["risk_diagnostics"]["portfolio_volatility"]
+    pd.testing.assert_series_equal(reported_vol, expected_vol, check_freq=False)
+    assert float(reported_vol.dropna().iloc[-1]) > 0.0
 
 
 def test_warmup_fallback_preserves_exposure_just_below_full_investment() -> None:
