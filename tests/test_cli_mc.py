@@ -879,6 +879,57 @@ def test_mc_cost_preflight_rejects_before_execution(
     assert set(tmp_path.rglob("*")) == before
 
 
+@pytest.mark.parametrize("frequency", ["W", "Y"])
+@pytest.mark.parametrize(
+    "return_model_kind",
+    ["stationary_bootstrap", "regime_bootstrap"],
+)
+@pytest.mark.parametrize("command", [("validate",), ("run", "--dry-run")])
+def test_mc_frequency_preflight_rejects_weekly_and_annual_before_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    frequency: str,
+    return_model_kind: str,
+    command: tuple[str, ...],
+) -> None:
+    scenario_path = tmp_path / f"invalid-frequency-{frequency}-{return_model_kind}.yml"
+    scenario_path.write_text(
+        f"""
+scenario:
+  name: mc_frequency_preflight
+  description: Unsupported cadence
+
+base_config: config/defaults.yml
+
+monte_carlo:
+  mode: two_layer
+  n_paths: 1
+  horizon_years: 1.0
+  frequency: {frequency}
+  seed: 7
+
+return_model:
+  kind: {return_model_kind}
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    before = set(tmp_path.rglob("*"))
+
+    def _unexpected(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("execution/output must not occur after failed frequency preflight")
+
+    monkeypatch.setattr(runner_module.MonteCarloRunner, "run", _unexpected)
+    monkeypatch.setattr("trend.mc.commands.export_results", _unexpected)
+    rc = cli.main(
+        ["mc", *command, *(["--scenario"] if command[0] == "run" else []), str(scenario_path)]
+    )
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "monte_carlo." in stderr and "frequency" in stderr.lower()
+    assert set(tmp_path.rglob("*")) == before
+
+
 @pytest.mark.parametrize("costs", ["", "costs: null", "costs:\n  enabled: false"])
 def test_mc_cost_preflight_accepts_omitted_null_and_disabled_costs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], costs: str

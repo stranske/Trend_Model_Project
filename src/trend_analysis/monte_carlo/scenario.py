@@ -104,7 +104,8 @@ class MonteCarloSettings:
     - ``n_paths`` (int): Number of Monte Carlo paths. Must be an integer >= 1.
     - ``horizon_years`` (float): Forecast horizon in years. Must be finite and > 0.
     - ``frequency`` (str): Sampling frequency for generated paths. Allowed values are
-      ``D``, ``W``, ``M``, ``Q``, or ``Y`` (case-insensitive). Stored uppercase after validation.
+      ``D``, ``M``, or ``Q`` (case-insensitive). ``Q`` is simulated at a monthly cadence.
+      Stored uppercase after validation.
 
     Optional fields
     ---------------
@@ -158,8 +159,8 @@ class MonteCarloSettings:
             "doc": (
                 "Purpose: Sampling frequency for generated paths. "
                 "Type: str. "
-                "Constraints: required, allowed values D, W, M, Q, Y (case-insensitive), "
-                "stored uppercase."
+                "Constraints: required, allowed values D, M, Q (case-insensitive; Q simulates "
+                "monthly), stored uppercase."
             )
         },
     )
@@ -199,6 +200,13 @@ class MonteCarloSettings:
         if self.frequency not in _ALLOWED_FREQUENCIES:
             allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
             raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")
+        if self.frequency in {"W", "Y"}:
+            from trend_analysis.monte_carlo.models.base import normalize_frequency_code
+
+            try:
+                normalize_frequency_code(self.frequency)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
 
         if self.seed is not None:
             self.seed = _coerce_int(self.seed, "seed", minimum=0)
