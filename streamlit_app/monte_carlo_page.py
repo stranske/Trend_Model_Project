@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+import json
 import tempfile
 import zipfile
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from time import monotonic
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -54,6 +55,8 @@ MC_RESULTS_PROVENANCE_KEY = "mc_results_provenance"
 MC_RUNNING_KEY = "mc_running"
 MC_CANCEL_KEY = "mc_cancel_requested"
 MC_LAST_ERROR_KEY = "mc_last_error"
+MC_LAST_ERROR_DETAILS_KEY = "mc_last_error_details"
+MC_LAST_ERROR_CONTEXT_KEY = "mc_last_error_context"
 MC_LAST_VALIDATION_KEY = "mc_last_validation"
 MC_RISK_FREE_RESOLUTION_KEY = "mc_risk_free_resolution"
 
@@ -488,6 +491,157 @@ def _usable_results_row_count(results_frame: pd.DataFrame | None) -> int:
     return int((~failed).sum())
 
 
+def _extract_failed_evaluation_details(results_frame: pd.DataFrame | None) -> list[str]:
+    if results_frame is None or results_frame.empty or "reason_code" not in results_frame.columns:
+        return []
+    reason = results_frame["reason_code"]
+    failed = reason.notna() & reason.astype(str).str.strip().ne("")
+    if not failed.any():
+        return []
+    failed_rows = results_frame.loc[failed]
+    grouped: dict[str, set[str]] = {}
+    strategy_col = (
+        "strategy"
+        if "strategy" in failed_rows.columns
+        else ("strategy_name" if "strategy_name" in failed_rows.columns else None)
+    )
+    for _, row in failed_rows.iterrows():
+        code = str(row["reason_code"]).strip()
+        if not code:
+            continue
+        raw_strategy = row[strategy_col] if strategy_col is not None else None
+        strategy = (
+            str(raw_strategy).strip()
+            if raw_strategy is not None and pd.notna(raw_strategy) and str(raw_strategy).strip()
+            else "(unknown strategy)"
+        )
+        grouped.setdefault(strategy, set()).add(code)
+    return [
+        f"{strategy}: {', '.join(sorted(codes))}" for strategy, codes in sorted(grouped.items())
+    ]
+
+
+def _no_usable_results_failure(
+    results: object,
+    results_frame: pd.DataFrame | None,
+) -> tuple[str, list[str]] | None:
+    path_errors = _extract_path_errors(results)
+    if _usable_results_row_count(results_frame) == 0:
+        failed_evaluations = _extract_failed_evaluation_details(results_frame)
+        details = list(dict.fromkeys([*path_errors, *failed_evaluations]))
+        if path_errors:
+            summary_error = (
+                f"Simulation produced no usable results ({len(path_errors)} path error(s)): "
+                f"{path_errors[0]}"
+            )
+            if failed_evaluations:
+                summary_error = f"{summary_error} ({'; '.join(failed_evaluations)})"
+        elif failed_evaluations:
+            summary_error = (
+                f"Simulation produced no usable results: {'; '.join(failed_evaluations)}"
+            )
+        else:
+            summary_error = "Simulation produced no usable results."
+        return summary_error, details
+    return None
+
+
+def _config_fingerprint(config: Any) -> str:
+    if config is None:
+        return ""
+    if hasattr(config, "model_dump"):
+        try:
+            payload = config.model_dump(mode="json")
+        except TypeError:
+            payload = config.model_dump()
+        return json.dumps(payload, sort_keys=True, default=str)
+    if isinstance(config, Mapping):
+        return json.dumps(dict(config), sort_keys=True, default=str)
+    return repr(config)
+
+
+def _run_context_signature(
+    *,
+    scenario_name: str,
+    n_paths: int,
+    horizon_years: int,
+    seed: int | None,
+    jobs: int,
+    provenance: str,
+    runner_kwargs: Mapping[str, Any],
+    rf_reconciliation: RiskFreeReconciliation,
+) -> tuple[Any, ...]:
+    price_history = runner_kwargs.get("price_history")
+    price_key = (
+        cache_key_for_frame(price_history) if isinstance(price_history, pd.DataFrame) else None
+    )
+    config_key = _config_fingerprint(runner_kwargs.get("base_config"))
+    return (
+        scenario_name,
+        n_paths,
+        horizon_years,
+        seed,
+        jobs,
+        provenance,
+        price_key,
+        config_key,
+        rf_reconciliation.effective_column,
+        rf_reconciliation.winner,
+    )
+
+
+def _clear_last_error_state() -> None:
+    st.session_state[MC_LAST_ERROR_KEY] = None
+    st.session_state[MC_LAST_ERROR_DETAILS_KEY] = None
+    st.session_state[MC_LAST_ERROR_CONTEXT_KEY] = None
+
+
+def _record_last_error_context(
+    *,
+    signature: tuple[Any, ...] | None,
+    messages: Sequence[str],
+    details: Sequence[str] = (),
+) -> None:
+    if signature is None:
+        st.session_state[MC_LAST_ERROR_CONTEXT_KEY] = None
+        return
+    st.session_state[MC_LAST_ERROR_CONTEXT_KEY] = {
+        "signature": signature,
+        "messages": list(messages),
+        "details": list(details),
+    }
+
+
+def _render_no_usable_results_error(
+    results: object,
+    results_frame: pd.DataFrame | None,
+    *,
+    clear_session: bool = False,
+    run_signature: tuple[Any, ...] | None = None,
+) -> str | None:
+    failure = _no_usable_results_failure(results, results_frame)
+    if failure is None:
+        return None
+    summary_error, details = failure
+    if clear_session or st.session_state.get(MC_RESULTS_KEY) is results:
+        st.session_state[MC_RESULTS_KEY] = None
+        st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+        st.session_state.pop("_mc_download_snapshot", None)
+    st.session_state[MC_LAST_ERROR_KEY] = summary_error
+    st.session_state[MC_LAST_ERROR_DETAILS_KEY] = list(details)
+    _record_last_error_context(
+        signature=run_signature,
+        messages=[summary_error],
+        details=details,
+    )
+    st.error(summary_error)
+    if details:
+        with st.expander("Details"):
+            for message in details:
+                st.write(message)
+    return summary_error
+
+
 class _RunCancelled(RuntimeError):
     """Raised when the user cancels a Monte Carlo run."""
 
@@ -731,29 +885,17 @@ def _render_results(
     *,
     fold_selection: str | None,
     provenance: str = REGISTRY_SCENARIO_PROVENANCE,
+    run_signature: tuple[Any, ...] | None = None,
 ) -> None:
     results_frame = _extract_results_frame(results)
     if results_frame is None:
         st.warning("No results frame available to display.")
         return
 
-    path_errors = _extract_path_errors(results)
-    if _usable_results_row_count(results_frame) == 0 and path_errors:
-        summary_error = (
-            f"Simulation produced no usable results ({len(path_errors)} path error(s)): "
-            f"{path_errors[0]}"
-        )
-        st.error(summary_error)
-        with st.expander("Details"):
-            for message in dict.fromkeys(path_errors):
-                st.write(message)
-        return
-
-    if results_frame.empty:
-        if fold_selection and fold_selection != "All folds":
-            st.warning("No results available for the selected fold.")
-        else:
-            st.warning("No results available to display.")
+    if (
+        _render_no_usable_results_error(results, results_frame, run_signature=run_signature)
+        is not None
+    ):
         return
 
     filtered_results = _filter_results_by_fold(results_frame, fold_selection)
@@ -1174,8 +1316,19 @@ def render() -> None:
             with st.expander("Details"):
                 st.write(str(exc))
 
+    current_run_signature = _run_context_signature(
+        scenario_name=scenario.name,
+        n_paths=n_paths,
+        horizon_years=horizon_years,
+        seed=seed,
+        jobs=jobs,
+        provenance=provenance,
+        runner_kwargs=runner_kwargs,
+        rf_reconciliation=rf_reconciliation,
+    )
+
     if run_clicked:
-        st.session_state[MC_LAST_ERROR_KEY] = None
+        _clear_last_error_state()
         run_scenario = _build_override_scenario(
             scenario,
             n_paths=n_paths,
@@ -1197,9 +1350,16 @@ def render() -> None:
                 }
             summary_error = blocking_errors[0]
             st.session_state[MC_LAST_ERROR_KEY] = summary_error
-            st.error(f"Simulation blocked by validation: {summary_error}")
-            for issue in blocking_errors[1:]:
-                st.error(str(issue))
+            rendered_messages = [
+                f"Simulation blocked by validation: {summary_error}",
+                *(str(issue) for issue in blocking_errors[1:]),
+            ]
+            _record_last_error_context(
+                signature=current_run_signature,
+                messages=rendered_messages,
+            )
+            for message in rendered_messages:
+                st.error(message)
         else:
             st.session_state[MC_RUNNING_KEY] = True
             st.session_state[MC_CANCEL_KEY] = False
@@ -1218,20 +1378,16 @@ def render() -> None:
                 )
                 results = runner.run(progress_callback=progress_callback, jobs=jobs)
                 results_frame = _extract_results_frame(results)
-                path_errors = _extract_path_errors(results)
-                if _usable_results_row_count(results_frame) == 0 and path_errors:
-                    progress_bar.progress(1.0, text="Simulation failed.")
-                    st.session_state[MC_RESULTS_KEY] = None
-                    st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
-                    summary_error = (
-                        f"Simulation produced no usable results ({len(path_errors)} path "
-                        f"error(s)): {path_errors[0]}"
+                if (
+                    _render_no_usable_results_error(
+                        results,
+                        results_frame,
+                        clear_session=True,
+                        run_signature=current_run_signature,
                     )
-                    st.session_state[MC_LAST_ERROR_KEY] = summary_error
-                    st.error(summary_error)
-                    with st.expander("Details"):
-                        for message in dict.fromkeys(path_errors):
-                            st.write(message)
+                    is not None
+                ):
+                    progress_bar.progress(1.0, text="Simulation failed.")
                 else:
                     progress_bar.progress(1.0, text="Simulation complete.")
                     st.session_state[MC_RESULTS_KEY] = results
@@ -1243,9 +1399,16 @@ def render() -> None:
                 st.warning("Simulation cancelled.")
                 st.session_state[MC_RESULTS_KEY] = None
                 st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+                st.session_state.pop("_mc_download_snapshot", None)
             except Exception as exc:
                 st.error("Simulation failed.")
                 st.session_state[MC_LAST_ERROR_KEY] = str(exc)
+                st.session_state[MC_LAST_ERROR_DETAILS_KEY] = None
+                _record_last_error_context(
+                    signature=current_run_signature,
+                    messages=["Simulation failed."],
+                    details=[str(exc)],
+                )
                 with st.expander("Details"):
                     st.write(str(exc))
             finally:
@@ -1257,4 +1420,23 @@ def render() -> None:
         result_provenance = st.session_state.get(MC_RESULTS_PROVENANCE_KEY)
         if not isinstance(result_provenance, str):
             result_provenance = provenance
-        _render_results(results, fold_selection=fold_selection, provenance=result_provenance)
+        _render_results(
+            results,
+            fold_selection=fold_selection,
+            provenance=result_provenance,
+            run_signature=current_run_signature,
+        )
+    elif not run_clicked:
+        error_context = st.session_state.get(MC_LAST_ERROR_CONTEXT_KEY)
+        if isinstance(error_context, Mapping):
+            if error_context.get("signature") != current_run_signature:
+                _clear_last_error_state()
+            elif not errors and not rf_conflict_message:
+                for message in error_context.get("messages") or ():
+                    if isinstance(message, str) and message.strip():
+                        st.error(message)
+                context_details = error_context.get("details")
+                if isinstance(context_details, list) and context_details:
+                    with st.expander("Details"):
+                        for message in context_details:
+                            st.write(message)
