@@ -19,6 +19,7 @@ except Exception:  # pragma: no cover - openpyxl not installed
 import numpy as np
 import pandas as pd
 
+from ..reporting.effective_window import resolve_effective_window
 from ..reporting.narrative import (
     DEFAULT_NARRATIVE_TEMPLATES,
     build_narrative_sections,
@@ -506,6 +507,13 @@ def _build_summary_formatter(
     """Return a formatter function for a summary sheet."""
 
     aggregate_rows, in_sample_stats, out_sample_stats = _summary_result_contract(res)
+    window = resolve_effective_window(
+        res,
+        in_start=in_start,
+        in_end=in_end,
+        out_start=out_start,
+        out_end=out_end,
+    )
 
     def fmt_summary(ws: Any, wb: Any) -> None:
         bold = wb.add_format({"bold": True})
@@ -544,8 +552,8 @@ def _build_summary_formatter(
             return [tup[0], tup[1], tup[2], tup[3], tup[4], tup[5]]
 
         ws.write_row(0, 0, ["Vol-Adj Trend Analysis"], bold)
-        ws.write_row(1, 0, [f"In:  {in_start} → {in_end}"], bold)
-        ws.write_row(2, 0, [f"Out: {out_start} → {out_end}"], bold)
+        ws.write_row(1, 0, [f"In:  {window.in_start} → {window.in_end}"], bold)
+        ws.write_row(2, 0, [f"Out: {window.out_start} → {window.out_end}"], bold)
         meta_lines = _metadata_summary_lines(res)
         start_row = 3
         for offset, line in enumerate(meta_lines):
@@ -926,10 +934,17 @@ def format_summary_text(
 
     df = pd.DataFrame(rows, columns=columns)
     df_formatted = df.map(safe)
+    window = resolve_effective_window(
+        res,
+        in_start=in_start,
+        in_end=in_end,
+        out_start=out_start,
+        out_end=out_end,
+    )
     header = [
         "Vol-Adj Trend Analysis",
-        f"In:  {in_start} → {in_end}",
-        f"Out: {out_start} → {out_end}",
+        f"In:  {window.in_start} → {window.in_end}",
+        f"Out: {window.out_start} → {window.out_end}",
     ]
     header.extend(_metadata_summary_lines(res))
     from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines

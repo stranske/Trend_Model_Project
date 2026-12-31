@@ -1871,3 +1871,271 @@ def test_main_reports_unknown_command(monkeypatch, capsys) -> None:
 
     assert exit_code == 2
     assert "Unknown command" in capsys.readouterr().err
+
+
+def test_report_export_uses_effective_windows_for_demo_multi_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openpyxl
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    period_results = result.details["period_results"]
+    expected_in_start = min(pd.Timestamp(p["period"][0]) for p in period_results).strftime("%Y-%m")
+    expected_in_end = max(pd.Timestamp(p["period"][1]) for p in period_results).strftime("%Y-%m")
+    expected_out_start = min(pd.Timestamp(p["period"][2]) for p in period_results).strftime("%Y-%m")
+    expected_out_end = max(pd.Timestamp(p["period"][3]) for p in period_results).strftime("%Y-%m")
+
+    summary_text = owned._summary_text(cfg, result.details)
+    assert f"In:  {expected_in_start} → {expected_in_end}" in summary_text
+    assert f"Out: {expected_out_start} → {expected_out_end}" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert "In:  2015-01" not in summary_text
+
+    cfg.export = {
+        "directory": str(tmp_path),
+        "formats": ["xlsx"],
+        "filename": "demo_analysis",
+    }
+    owned._handle_exports(cfg, result, structured_log=False, run_id="demo-cli-win")
+
+    wb = openpyxl.load_workbook(tmp_path / "demo_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == f"In:  {expected_in_start} → {expected_in_end}"
+    assert ws["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
+    assert "2023-01" not in str(ws["A3"].value)
+
+    # Confirm report_export itself passes resolved multi-period bounds, not sample_split.
+    captured: list[tuple[str, str, str, str]] = []
+    monkeypatch.setattr(
+        owned.export,
+        "format_summary_text",
+        lambda _details, in_s, in_e, out_s, out_e: (
+            captured.append((in_s, in_e, out_s, out_e)) or "ok"
+        ),
+    )
+    owned._summary_text(cfg, result.details)
+    assert captured == [(expected_in_start, expected_in_end, expected_out_start, expected_out_end)]
+
+    formatter_captured: list[tuple[str, str, str, str]] = []
+    monkeypatch.setattr(
+        owned.export,
+        "make_summary_formatter",
+        lambda _details, in_s, in_e, out_s, out_e: (
+            formatter_captured.append((in_s, in_e, out_s, out_e)) or (lambda *_a: None)
+        ),
+    )
+    monkeypatch.setattr(owned.export, "export_to_excel", lambda *_a, **_k: None)
+    owned._handle_exports(cfg, result, structured_log=False, run_id="demo-cli-args")
+    assert formatter_captured == [
+        (expected_in_start, expected_in_end, expected_out_start, expected_out_end)
+    ]
+
+
+def test_report_export_preserves_sample_split_for_single_period(tmp_path: Path) -> None:
+    import openpyxl
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "single_period.yml")
+    df = load_csv(str(root / "demo" / "demo_returns.csv"))
+    result = run_simulation(cfg, df)
+
+    summary_text = owned._summary_text(cfg, result.details)
+    assert "In:  2015-01 → 2022-12" in summary_text
+    assert "Out: 2023-01 → 2024-12" in summary_text
+
+    cfg.export = {
+        "directory": str(tmp_path),
+        "formats": ["xlsx"],
+        "filename": "single_analysis",
+    }
+    owned._handle_exports(cfg, result, structured_log=False, run_id="single-cli-win")
+
+    wb = openpyxl.load_workbook(tmp_path / "single_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2015-01 → 2022-12"
+    assert ws["A3"].value == "Out: 2023-01 → 2024-12"
+
+
+def test_main_report_demo_multi_period_windows_across_html_text_and_workbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    import openpyxl
+
+    monkeypatch.setenv("TREND_DISABLE_PERF_LOGS", "1")
+    root = Path(__file__).resolve().parents[1]
+    out_dir = tmp_path / "report_out"
+    html_path = tmp_path / "demo_report.html"
+
+    exit_code = cli.main(
+        [
+            "report",
+            "--config",
+            str(root / "config" / "demo.yml"),
+            "--returns",
+            str(root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(out_dir),
+            "--output",
+            str(html_path),
+            "--formats",
+            "xlsx",
+        ]
+    )
+
+    assert exit_code == 0
+    stdout = capsys.readouterr().out
+
+    details_files = list(out_dir.glob("details_*.json"))
+    assert len(details_files) == 1
+    details_payload = json.loads(details_files[0].read_text(encoding="utf-8"))
+    period_results = details_payload["period_results"]
+    assert len(period_results) == 4
+    expected_in_start = min(pd.Timestamp(p["period"][0]) for p in period_results).strftime("%Y-%m")
+    expected_in_end = max(pd.Timestamp(p["period"][1]) for p in period_results).strftime("%Y-%m")
+    expected_out_start = min(pd.Timestamp(p["period"][2]) for p in period_results).strftime("%Y-%m")
+    expected_out_end = max(pd.Timestamp(p["period"][3]) for p in period_results).strftime("%Y-%m")
+    assert (expected_in_start, expected_in_end) == ("2018-01", "2023-12")
+    assert (expected_out_start, expected_out_end) == ("2021-01", "2024-12")
+
+    assert f"In:  {expected_in_start} → {expected_in_end}" in stdout
+    assert f"Out: {expected_out_start} → {expected_out_end}" in stdout
+    assert "Out: 2023-01" not in stdout
+    assert "In:  2015-01" not in stdout
+
+    html = html_path.read_text(encoding="utf-8")
+    assert f"In-sample window</th><td>{expected_in_start} → {expected_in_end}</td>" in html
+    assert f"Out-of-sample window</th><td>{expected_out_start} → {expected_out_end}</td>" in html
+    assert "2023-01 → 2024-12" not in html
+    assert "2015-01 → 2022-12" not in html
+
+    summary_files = list(out_dir.glob("summary_*.txt"))
+    assert len(summary_files) == 1
+    summary_text = summary_files[0].read_text(encoding="utf-8")
+    assert f"In:  {expected_in_start} → {expected_in_end}" in summary_text
+    assert f"Out: {expected_out_start} → {expected_out_end}" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert "In:  2015-01" not in summary_text
+
+    wb = openpyxl.load_workbook(out_dir / "analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == f"In:  {expected_in_start} → {expected_in_end}"
+    assert ws["A3"].value == f"Out: {expected_out_start} → {expected_out_end}"
+    assert "2023-01" not in str(ws["A3"].value)
+
+
+def test_main_report_single_period_windows_across_html_text_and_workbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import openpyxl
+
+    monkeypatch.setenv("TREND_DISABLE_PERF_LOGS", "1")
+    root = Path(__file__).resolve().parents[1]
+    out_dir = tmp_path / "single_report_out"
+    html_path = tmp_path / "single_report.html"
+
+    exit_code = cli.main(
+        [
+            "report",
+            "--config",
+            str(root / "config" / "single_period.yml"),
+            "--returns",
+            str(root / "demo" / "demo_returns.csv"),
+            "--out",
+            str(out_dir),
+            "--output",
+            str(html_path),
+            "--formats",
+            "xlsx",
+        ]
+    )
+
+    assert exit_code == 0
+    stdout = capsys.readouterr().out
+    assert "In:  2015-01 → 2022-12" in stdout
+    assert "Out: 2023-01 → 2024-12" in stdout
+
+    html = html_path.read_text(encoding="utf-8")
+    assert "In-sample window</th><td>2015-01 → 2022-12</td>" in html
+    assert "Out-of-sample window</th><td>2023-01 → 2024-12</td>" in html
+
+    summary_files = list(out_dir.glob("summary_*.txt"))
+    assert len(summary_files) == 1
+    summary_text = summary_files[0].read_text(encoding="utf-8")
+    assert "In:  2015-01 → 2022-12" in summary_text
+    assert "Out: 2023-01 → 2024-12" in summary_text
+
+    wb = openpyxl.load_workbook(out_dir / "analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2015-01 → 2022-12"
+    assert ws["A3"].value == "Out: 2023-01 → 2024-12"
+
+
+def test_report_export_uses_result_period_results_fallback_without_mutating_details(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import openpyxl
+
+    from trend_analysis.api import RunResult
+
+    period_results = [
+        {"period": ("2018-01-31", "2020-12-31", "2021-01-31", "2021-12-31")},
+        {"period": ("2021-01-31", "2023-12-31", "2024-01-31", "2024-12-31")},
+    ]
+    result = RunResult(
+        metrics=pd.DataFrame({"sharpe": [1.0]}, index=["Mgr_01"]),
+        details={},
+        seed=42,
+        environment={},
+        period_results=period_results,
+        period_count=len(period_results),
+    )
+    cfg = SimpleNamespace(
+        sample_split={
+            "in_start": "2015-01",
+            "in_end": "2022-12",
+            "out_start": "2023-01",
+            "out_end": "2024-12",
+        },
+        multi_period={"frequency": "ME", "start": "2018-01", "end": "2024-12"},
+        export={
+            "directory": str(tmp_path),
+            "formats": ["xlsx"],
+            "filename": "fallback_analysis",
+        },
+    )
+
+    owned._print_summary(cfg, result)
+    stdout = capsys.readouterr().out
+    assert "In:  2018-01 → 2023-12" in stdout
+    assert "Out: 2021-01 → 2024-12" in stdout
+    assert "Out: 2023-01" not in stdout
+    assert result.details == {}
+
+    owned._write_report_files(tmp_path, cfg, result, run_id="fallback-win")
+    summary_text = (tmp_path / "summary_fallback-win.txt").read_text(encoding="utf-8")
+    assert "In:  2018-01 → 2023-12" in summary_text
+    assert "Out: 2021-01 → 2024-12" in summary_text
+    assert "Out: 2023-01" not in summary_text
+    assert result.details == {}
+
+    owned._handle_exports(cfg, result, structured_log=False, run_id="fallback-win")
+    wb = openpyxl.load_workbook(tmp_path / "fallback_analysis.xlsx", data_only=True)
+    ws = wb["summary"]
+    assert ws["A2"].value == "In:  2018-01 → 2023-12"
+    assert ws["A3"].value == "Out: 2021-01 → 2024-12"
+    assert "2023-01" not in str(ws["A3"].value)
+    assert result.details == {}
