@@ -94,3 +94,11 @@ def test_generate_narrative_sections_handles_sparse_metrics():
 
     assert "nan" not in sections["executive_summary"].lower()
     assert "N/A" in sections["executive_summary"]
+
+
+def test_export_narrative_uses_user_weight_sharpe_from_mapping() -> None:
+    sections = build_narrative_sections(
+        {"out_user_stats": {"sharpe": -0.04}, "out_ew_stats": {"sharpe": 0.29}}
+    )
+
+    assert "-0.04 Sharpe" in sections["executive_summary"]

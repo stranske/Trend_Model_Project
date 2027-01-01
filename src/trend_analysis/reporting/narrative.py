@@ -281,9 +281,11 @@ def validate_narrative_quality(sections: Mapping[str, str]) -> list[NarrativeQua
     return issues
 
 
-def _coerce_stats(stats_obj: Any) -> dict[str, float | None]:
+def _coerce_stats(stats_obj: Any) -> Mapping[str, Any]:
     if stats_obj is None:
         return {}
+    if isinstance(stats_obj, Mapping):
+        return stats_obj
     if isinstance(stats_obj, tuple) and len(stats_obj) >= 6:
         values = [float(val) if val is not None else float("nan") for val in stats_obj[:6]]
         return {
