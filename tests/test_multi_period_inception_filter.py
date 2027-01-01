@@ -134,7 +134,10 @@ def test_demo_zero_return_rf_remains_available_for_fallback() -> None:
     first = results[0]
     assert first["risk_free_column"] == "RF"
     assert first["risk_free_source"] == "fallback"
-    risk_free_returns = first["risk_free_out_sample"]
-    assert len(risk_free_returns) == 12
-    assert risk_free_returns.eq(0.0).all()
+    risk_free_in_sample = first["risk_free_in_sample"]
+    assert len(risk_free_in_sample) == 36
+    assert risk_free_in_sample.eq(0.0).all()
+    risk_free_out_sample = first["risk_free_out_sample"]
+    assert len(risk_free_out_sample) == 12
+    assert risk_free_out_sample.eq(0.0).all()
     assert "RF" not in first["selected_funds"]
