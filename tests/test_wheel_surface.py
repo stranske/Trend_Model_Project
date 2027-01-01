@@ -37,7 +37,7 @@ def _build_wheel(destination: Path) -> Path:
     # ``pip wheel`` materializes ``*.egg-info`` while preparing metadata. Build
     # from tracked files plus non-ignored candidate additions so this contract
     # remains safe when the full suite creates ignored build artifacts. Let pip
-    # install the build backend declared by the copied project in isolation.
+    # install the declared build backend and use the venv's pip regardless of PYTHONPATH.
     build_root = destination / "source"
     environment = destination / "wheel-build-env"
     venv.EnvBuilder(with_pip=True).create(environment)
@@ -76,6 +76,7 @@ def _build_wheel(destination: Path) -> Path:
     subprocess.run(
         [
             python,
+            "-I",
             "-m",
             "pip",
             "wheel",
@@ -120,6 +121,15 @@ def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(
 ) -> None:
     """Build a wheel and inspect its files/metadata instead of trusting setup config alone."""
 
+    # Exercise the entire wheel check with modules exposed through PYTHONPATH.
+    checkout_modules = tmp_path / "checkout-modules"
+    checkout_modules.mkdir()
+    (checkout_modules / "pip.py").write_text(
+        "raise RuntimeError('pip was imported from PYTHONPATH')\n", encoding="utf-8"
+    )
+    (checkout_modules / "utils.py").touch()
+    monkeypatch.setenv("PYTHONPATH", str(checkout_modules))
+
     wheel = _build_wheel(tmp_path)
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
@@ -139,20 +149,12 @@ def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(
 
     python = tmp_path / "wheel-build-env" / "bin" / "python"
     subprocess.run(
-        [python, "-m", "pip", "install", "--force-reinstall", "--no-deps", str(wheel)],
-        # Keep checkout metadata and any relative PYTHONPATH out of pip's
-        # installed-distribution discovery. The assertion below must exercise
-        # this wheel, not an editable install visible from the repository root.
+        [python, "-I", "-m", "pip", "install", "--force-reinstall", "--no-deps", str(wheel)],
         cwd=tmp_path,
         check=True,
         capture_output=True,
         text=True,
     )
-    # Exercise isolation even when the test runner exposes modules through PYTHONPATH.
-    checkout_modules = tmp_path / "checkout-modules"
-    checkout_modules.mkdir()
-    (checkout_modules / "utils.py").touch()
-    monkeypatch.setenv("PYTHONPATH", str(checkout_modules))
     isolated = subprocess.run(
         [
             python,
