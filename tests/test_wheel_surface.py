@@ -65,7 +65,13 @@ def _copy_wheel_sources(project_root: Path, build_root: Path) -> None:
             continue
         target_path = build_root / relative_path
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_path, target_path)
+        try:
+            shutil.copy2(source_path, target_path)
+        except FileNotFoundError as error:
+            if error.filename != str(source_path):
+                raise
+            # Another worker may remove a generated file during the copy.
+            target_path.unlink(missing_ok=True)
 
 
 def _build_wheel(destination: Path) -> Path:
@@ -100,21 +106,33 @@ def _build_wheel(destination: Path) -> Path:
 def test_wheel_builder_skips_non_file_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Missing paths and nested-checkout directories must not break the source copy."""
+    """Missing, disappearing, and directory candidates must not break the source copy."""
     project_root = tmp_path / "checkout"
     project_root.mkdir()
     (project_root / "pyproject.toml").touch()
     (project_root / "nested-checkout").mkdir()
+    transient = project_root / "transient-output.txt"
+    transient.touch()
     build_root = tmp_path / "build"
 
     def list_candidates(command, *, cwd, **kwargs):
         assert command[:3] == ["git", "ls-files", "--cached"]
         assert cwd == project_root
         return subprocess.CompletedProcess(
-            command, 0, stdout=b"pyproject.toml\0missing-tracked-file.py\0nested-checkout\0"
+            command,
+            0,
+            stdout=b"transient-output.txt\0pyproject.toml\0missing-tracked-file.py\0nested-checkout\0",
         )
 
+    copy2 = shutil.copy2
+
+    def remove_transient_before_copy(source: Path, target: Path) -> None:
+        if source == transient:
+            source.unlink()
+        copy2(source, target)
+
     monkeypatch.setattr(subprocess, "run", list_candidates)
+    monkeypatch.setattr(shutil, "copy2", remove_transient_before_copy)
     _copy_wheel_sources(project_root, build_root)
     assert list(build_root.iterdir()) == [build_root / "pyproject.toml"]
 
