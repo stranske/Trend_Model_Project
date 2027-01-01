@@ -123,10 +123,15 @@ def test_preinception_fund_excluded_until_min_history(
     assert "FundB" in sf2.index
 
 
-def test_demo_zero_return_rf_remains_available_for_fallback() -> None:
+@pytest.mark.parametrize("rank_all_managers", [False, True], ids=["demo", "all-managers"])
+def test_demo_zero_return_rf_remains_available_for_fallback(rank_all_managers: bool) -> None:
     cfg = load_config("config/demo.yml")
     returns = pd.read_csv("demo/demo_returns.csv")
     returns["RF"] = 0.0
+    if rank_all_managers:
+        manager_count = len(returns.filter(regex=r"^Mgr_").columns)
+        cfg.portfolio["rank"]["n"] = manager_count
+        cfg.portfolio["selector"]["params"]["top_n"] = manager_count
 
     results = engine.run(cfg, df=returns)
 
@@ -141,3 +146,5 @@ def test_demo_zero_return_rf_remains_available_for_fallback() -> None:
     assert len(risk_free_out_sample) == 12
     assert risk_free_out_sample.eq(0.0).all()
     assert "RF" not in first["selected_funds"]
+    if rank_all_managers:
+        assert "Mgr_05" in first["selected_funds"]
