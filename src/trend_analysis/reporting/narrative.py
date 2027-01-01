@@ -10,7 +10,7 @@ from typing import OrderedDict as OrderedDictType
 
 import pandas as pd
 
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import select_primary_portfolio_with_stats
 
 
 @dataclass(frozen=True)
@@ -389,9 +389,10 @@ def extract_narrative_metrics(res: Mapping[str, Any]) -> dict[str, str]:
     out_df = out_df if isinstance(out_df, pd.DataFrame) else None
     weights = res.get("fund_weights")
     weights_map = weights if isinstance(weights, Mapping) else None
-    stats_obj = res.get("out_user_stats") or res.get("out_ew_stats")
+    port_series, stats_obj = select_primary_portfolio_with_stats(res)
+    if port_series is None:
+        stats_obj = res.get("out_user_stats") or res.get("out_ew_stats")
     stats = _coerce_stats(stats_obj)
-    port_series = select_primary_portfolio_series(res)
 
     total_return = _total_return(port_series)
     out_cagr = _to_float(stats.get("cagr"))

@@ -28,7 +28,7 @@ from trend_analysis.reporting.narrative import (
 )
 from trend_analysis.reporting.portfolio_series import (
     portfolio_selection_payload,
-    select_primary_portfolio_series,
+    select_primary_portfolio_with_stats,
 )
 
 plt = init_matplotlib()
@@ -187,7 +187,9 @@ def _coerce_window_mode(value: Any) -> WindowMode:
 def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     details_obj = getattr(result, "details", None)
     details: Mapping[str, Any] = details_obj if isinstance(details_obj, Mapping) else {}
-    portfolio_series = select_primary_portfolio_series(portfolio_selection_payload(result, details))
+    portfolio_series, portfolio_stats = select_primary_portfolio_with_stats(
+        portfolio_selection_payload(result, details)
+    )
     if portfolio_series is None:
         portfolio_series = _maybe_series(getattr(result, "portfolio", None))
         if portfolio_series is None:
@@ -243,11 +245,10 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
         "max_drawdown": drawdown_min,
         "turnover_mean": (float(turnover_series.mean()) if not turnover_series.empty else 0.0),
     }
-    out_stats = _stats_to_dict(details.get("out_user_stats"))
-    if (volatility := out_stats["vol"]) is not None:
-        metrics["volatility"] = volatility
-    if (sharpe := out_stats["sharpe"]) is not None:
-        metrics["sharpe_ratio"] = sharpe
+    out_stats = _stats_to_dict(portfolio_stats)
+    for metric, value in (("volatility", out_stats["vol"]), ("sharpe_ratio", out_stats["sharpe"])):
+        if value is not None:
+            metrics[metric] = value
     window_mode_value = details.get("window_mode") if details else None
     window_mode = _coerce_window_mode(window_mode_value)
     window_size_value = details.get("window_size") if details else None

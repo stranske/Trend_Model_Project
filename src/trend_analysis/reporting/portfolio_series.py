@@ -191,28 +191,62 @@ def select_primary_portfolio_series(
     walk-forward runs prefer the stitched combined out-of-sample series across
     periods.
     """
+    series, _ = _select_portfolio_series(res, prefer_raw=prefer_raw)
+    return series
+
+
+def select_primary_portfolio_with_stats(res: Mapping[str, Any]) -> tuple[pd.Series | None, Any]:
+    """Select returns and engine statistics for the same portfolio and sample."""
+    series, stats_key = _select_portfolio_series(res)
+    return series, res.get(stats_key) if stats_key is not None else None
+
+
+def _select_portfolio_series(
+    res: Mapping[str, Any], *, prefer_raw: bool = False
+) -> tuple[Any, str | None]:
+    walk_forward = _is_walk_forward_payload(res)
     keys = (
         _WALK_FORWARD_PORTFOLIO_SERIES_KEYS
-        if _is_walk_forward_payload(res)
+        if walk_forward
         else _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
     )
+    stats_key: str | None
     for key in keys:
         raw_value = res.get(key)
         series = _coerce_series(raw_value)
         if series is not None:
-            return raw_value if prefer_raw else series
+            stats_key = (
+                "out_user_stats" if key.startswith("portfolio_user_weight") else "out_ew_stats"
+            )
+            combined = key.endswith("_combined")
+            if combined != walk_forward:
+                # A single-period combined series can contain training returns, and an
+                # unstitched walk-forward fallback can cover only part of the evaluation.
+                period_results = res.get("period_results")
+                if combined and isinstance(period_results, Sequence) and len(period_results) == 1:
+                    period = period_results[0]
+                    evaluated = (
+                        _coerce_series(period.get(key.removesuffix("_combined")))
+                        if isinstance(period, Mapping)
+                        else None
+                    )
+                    if evaluated is None or not series.sort_index().equals(evaluated.sort_index()):
+                        stats_key = None
+                else:
+                    stats_key = None
+            return (raw_value if prefer_raw else series), stats_key
 
     out_df = res.get("out_sample_scaled")
     out_df = out_df if isinstance(out_df, pd.DataFrame) else None
     weights = res.get("fund_weights")
+    stats_key = "out_user_stats" if isinstance(weights, Mapping) and weights else None
+    if not isinstance(weights, Mapping):
+        weights = res.get("ew_weights")
+        stats_key = "out_ew_stats" if isinstance(weights, Mapping) and weights else None
     if not isinstance(weights, Mapping):
         weights = None
-    if weights is None:
-        weights = res.get("ew_weights")
-        if not isinstance(weights, Mapping):
-            weights = None
 
-    return _weighted_portfolio(
+    series = _weighted_portfolio(
         out_df,
         weights,
         cash_weight=(
@@ -224,3 +258,4 @@ def select_primary_portfolio_series(
             else None
         ),
     )
+    return series, stats_key if series is not None and not walk_forward else None

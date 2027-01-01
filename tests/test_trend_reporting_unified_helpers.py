@@ -84,7 +84,7 @@ def _build_result_with_details() -> tuple[SimpleNamespace, SimpleNamespace]:
         index=["CAGR", "Volatility", "Max Drawdown", "Sharpe", "Observations"],
     )
     details = {
-        "portfolio_user_weight_combined": portfolio,
+        "portfolio_user_weight": portfolio,
         "risk_diagnostics": {"turnover": turnover, "final_weights": final_weights},
         "window_mode": "expanding",
         "window_size": 12,
@@ -282,6 +282,8 @@ def test_build_backtest_handles_fallback_portfolio():
     details = {
         "portfolio": fallback_series,
         "risk_diagnostics": {"turnover": [0.05, 0.02]},
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.25, "sharpe": 0.2},
     }
     result = SimpleNamespace(details=details, portfolio=None)
 
@@ -293,6 +295,40 @@ def test_build_backtest_handles_fallback_portfolio():
     assert backtest.turnover.empty is False
     assert "sharpe_ratio" not in backtest.metrics
     assert "volatility" not in backtest.metrics
+
+
+@pytest.mark.parametrize(
+    ("series_key", "period_count"),
+    [("portfolio_user_weight_combined", 0), ("portfolio_user_weight", 2)],
+)
+def test_backtest_and_narrative_omit_stats_for_a_different_sample(series_key, period_count):
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    details = {
+        series_key: pd.Series([0.01, -0.02, 0.015]),
+        "period_count": period_count,
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    assert "sharpe_ratio" not in backtest.metrics
+    assert "volatility" not in backtest.metrics
+    assert extract_narrative_metrics(details)["out_sharpe"] == "N/A"
+
+
+def test_backtest_accepts_stitched_stats_for_a_one_period_walk_forward():
+    returns = pd.Series([0.01, -0.02, 0.015])
+    details = {
+        "portfolio_user_weight_combined": returns,
+        "period_results": [{"portfolio_user_weight": returns}],
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    assert backtest.metrics["sharpe_ratio"] == 0.8
+    assert backtest.metrics["volatility"] == 0.12
 
 
 def test_build_backtest_returns_diagnostic_for_empty_series():

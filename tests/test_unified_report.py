@@ -383,6 +383,9 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
         for k, v in result.details.items()
         if k not in {"portfolio_user_weight", "portfolio_user_weight_combined"}
     }
+    ew_stats = ew_only_details["out_ew_stats"]
+    # The demo's weights produce similar stats, so give the stale user stats distinct values.
+    ew_only_details["out_user_stats"] = {"vol": 0.99, "sharpe": 9.99}
     ew_only_result = RunResult(
         metrics=result.metrics,
         details=ew_only_details,
@@ -392,8 +395,16 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
     ew_backtest = _build_backtest(ew_only_result)
     assert ew_backtest.value is not None
     assert len(ew_backtest.value.returns) == 48
+    assert ew_backtest.value.metrics["volatility"] == ew_stats.vol
+    assert ew_backtest.value.metrics["sharpe_ratio"] == ew_stats.sharpe
     ew_artifacts = generate_unified_report(ew_only_result, cfg, run_id="ew-only", include_pdf=False)
     assert "Vol-Adj Trend Analysis Report" in ew_artifacts.html
+    assert any(
+        f"realised volatility {ew_stats.vol:.1%} and Sharpe {ew_stats.sharpe:.2f}." in bullet
+        for bullet in ew_artifacts.context["exec_summary"]
+    )
+    assert f"with a Sharpe ratio of {ew_stats.sharpe:.2f}." in ew_artifacts.context["narrative"]
+    assert extract_narrative_metrics(ew_only_details)["out_sharpe"] == f"{ew_stats.sharpe:.2f}"
 
     # Walk-forward period_count on result (absent from details) still picks stitched 48 months.
     attr_only_details = {
