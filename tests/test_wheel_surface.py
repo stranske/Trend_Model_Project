@@ -9,6 +9,8 @@ import venv
 import zipfile
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Split ``trend_analysis/`` literals below so this file does not self-match the
 # legacy-surface scanner while still asserting retired wheel paths.
@@ -113,7 +115,9 @@ def test_wheel_builder_skips_non_file_candidates(tmp_path: Path, monkeypatch) ->
     assert _build_wheel(tmp_path).exists()
 
 
-def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(tmp_path: Path) -> None:
+def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Build a wheel and inspect its files/metadata instead of trusting setup config alone."""
 
     wheel = _build_wheel(tmp_path)
@@ -144,9 +148,15 @@ def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(tmp_
         capture_output=True,
         text=True,
     )
+    # Exercise isolation even when the test runner exposes modules through PYTHONPATH.
+    checkout_modules = tmp_path / "checkout-modules"
+    checkout_modules.mkdir()
+    (checkout_modules / "utils.py").touch()
+    monkeypatch.setenv("PYTHONPATH", str(checkout_modules))
     isolated = subprocess.run(
         [
             python,
+            "-I",
             "-c",
             "import importlib.util; from trend_analysis.util.paths import proj_path; "
             "assert importlib.util.find_spec('utils') is None; assert proj_path()",
