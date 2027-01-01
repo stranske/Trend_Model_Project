@@ -254,6 +254,9 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series()
     expected = result.details["portfolio_user_weight"]
     expected_total = float((1.0 + expected).prod() - 1.0)
     expected_positive = int((expected > 0).sum())
+    assert result.details["risk_free_out_sample"].abs().gt(0).any()
+    stats = result.details["out_user_stats"]
+    expected_sharpe = f"{stats.sharpe:.2f}"
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
@@ -267,15 +270,27 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series()
     assert backtest.returns.index[0] == pd.Timestamp("2023-01-31")
     assert backtest.returns.index[-1] == pd.Timestamp("2024-12-31")
     assert backtest.metrics["total_return"] == pytest.approx(expected_total, rel=1e-6)
+    assert backtest.metrics["sharpe_ratio"] == pytest.approx(stats.sharpe)
 
     artifacts = generate_unified_report(result, cfg, run_id="single-period", include_pdf=False)
     assert f"{expected_total:.1%}" in artifacts.html
     assert "285.4%" not in artifacts.html
+    portfolio_bullets = [
+        bullet
+        for bullet in artifacts.context["exec_summary"]
+        if bullet.startswith(("User-weight portfolio", "Portfolio compounded"))
+    ]
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(portfolio_bullets)) == [
+        expected_sharpe,
+        expected_sharpe,
+    ]
+    assert f"Sharpe ratio of {expected_sharpe}." in artifacts.context["narrative"]
 
     narrative = extract_narrative_metrics(result.details)
     assert narrative["observations"] == "24"
     assert narrative["positive_months"] == str(expected_positive)
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+    assert narrative["out_sharpe"] == expected_sharpe
 
     quick_returns = _extract_returns(result.details)
     assert len(quick_returns) == 24
