@@ -293,17 +293,13 @@ def _coerce_stats(stats_obj: Any) -> Mapping[str, Any]:
         return {}
     if isinstance(stats_obj, Mapping):
         return stats_obj
-    if isinstance(stats_obj, tuple) and len(stats_obj) >= 6:
-        values = [float(val) if val is not None else float("nan") for val in stats_obj[:6]]
-        return {
-            "cagr": values[0],
-            "vol": values[1],
-            "sharpe": values[2],
-            "sortino": values[3],
-            "information_ratio": values[4],
-            "max_drawdown": values[5],
-        }
     fields = ("cagr", "vol", "sharpe", "sortino", "information_ratio", "max_drawdown")
+    if (
+        isinstance(stats_obj, Sequence)
+        and not isinstance(stats_obj, (str, bytes, bytearray))
+        and not hasattr(stats_obj, "_fields")
+    ):
+        return dict(zip(fields, stats_obj))
     return {field: getattr(stats_obj, field, None) for field in fields}
 
 

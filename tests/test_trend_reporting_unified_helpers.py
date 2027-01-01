@@ -344,6 +344,31 @@ def test_backtest_accepts_stitched_stats_for_a_one_period_walk_forward():
     assert backtest.metrics["volatility"] == 0.12
 
 
+def test_reconstructed_equal_weight_portfolio_matches_baseline_stats():
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    returns = pd.DataFrame({"A": [0.10, 0.01, 0.04], "B": [0.02, -0.03, 0.02]})
+    details = {
+        "out_sample_scaled": returns,
+        "ew_weights": {"A": 0.5, "B": 0.5},
+        "cash_weight": 0.5,
+        "risk_free_out_sample": pd.Series([0.01, 0.02, 0.01]),
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.09, "sharpe": 0.3},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    expected = returns.mean(axis=1)
+    pd.testing.assert_series_equal(backtest.returns, expected)
+    assert backtest.metrics["sharpe_ratio"] == 0.3
+    narrative = extract_narrative_metrics(details)
+    assert narrative["out_sharpe"] == "0.30"
+    assert float(narrative["out_total_return"]) == pytest.approx(
+        ((1 + expected).prod() - 1) * 100, abs=0.005
+    )
+
+
 def test_build_backtest_returns_diagnostic_for_empty_series():
     details = {"portfolio": []}
     result = SimpleNamespace(details=details, portfolio=None)

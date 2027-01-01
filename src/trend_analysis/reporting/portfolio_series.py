@@ -251,6 +251,7 @@ def _select_portfolio_series(
     out_df = res.get("out_sample_scaled")
     out_df = out_df if isinstance(out_df, pd.DataFrame) else None
     weights = res.get("fund_weights")
+    cash_weight = res.get("cash_weight") if isinstance(weights, Mapping) else None
     stats_key = "out_user_stats" if isinstance(weights, Mapping) and weights else None
     if not isinstance(weights, Mapping):
         weights = res.get("ew_weights")
@@ -261,9 +262,7 @@ def _select_portfolio_series(
     series = _weighted_portfolio(
         out_df,
         weights,
-        cash_weight=(
-            res.get("cash_weight") if isinstance(res.get("cash_weight"), numbers.Real) else None
-        ),
+        cash_weight=float(cash_weight) if isinstance(cash_weight, numbers.Real) else None,
         risk_free=(
             res.get("risk_free_out_sample")
             if isinstance(res.get("risk_free_out_sample"), pd.Series)

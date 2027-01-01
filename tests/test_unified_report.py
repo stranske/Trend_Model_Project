@@ -4,6 +4,7 @@ from collections import UserDict
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pandas as pd
 import pytest
@@ -284,7 +285,9 @@ def test_report_uses_engine_sharpe_and_volatility(
     assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
 
 
-@pytest.mark.parametrize("stats_format", ["engine", "mapping", "partial_attributes", "slots"])
+@pytest.mark.parametrize(
+    "stats_format", ["engine", "mapping", "partial_attributes", "slots", "named_tuple", "sequence"]
+)
 def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
     stats_format: str,
 ) -> None:
@@ -321,6 +324,26 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
             sharpe: float
 
         result.details["out_user_stats"] = PortfolioStats(stats.cagr, stats.vol, stats.sharpe)
+    elif stats_format == "named_tuple":
+
+        class ReorderedPortfolioStats(NamedTuple):
+            sharpe: float
+            cagr: float
+            vol: float
+            sortino: float
+            max_drawdown: float
+            information_ratio: float
+
+        result.details["out_user_stats"] = ReorderedPortfolioStats(
+            stats.sharpe,
+            stats.cagr,
+            stats.vol,
+            stats.sortino,
+            stats.max_drawdown,
+            stats.information_ratio,
+        )
+    elif stats_format == "sequence":
+        result.details["out_user_stats"] = [stats.cagr, stats.vol, stats.sharpe]
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
