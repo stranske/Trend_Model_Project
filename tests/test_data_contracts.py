@@ -100,6 +100,14 @@ def test_validate_prices_accepts_matching_two_month_cadence(observed_freq: str) 
     assert validate_prices(frame, freq="2ME") is frame
 
 
+@pytest.mark.parametrize("observed_freq", ["ME", "BME"])
+def test_validate_prices_rejects_monthly_data_for_two_month_cadence(observed_freq: str) -> None:
+    idx = pd.date_range("2024-01-31", periods=3, freq=observed_freq, tz=timezone.utc)
+
+    with pytest.raises(ValueError, match=rf"expected frequency 2ME, observed {observed_freq}\."):
+        validate_prices(_price_frame(idx), freq="2ME")
+
+
 def test_mixed_frequency_error_names_gap_month() -> None:
     def monthly_frame(dates: list[str]) -> pd.DataFrame:
         idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
