@@ -1,6 +1,7 @@
 import math
 import re
 from collections import UserDict
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,7 +284,7 @@ def test_report_uses_engine_sharpe_and_volatility(
     assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
 
 
-@pytest.mark.parametrize("stats_format", ["engine", "mapping", "partial_attributes"])
+@pytest.mark.parametrize("stats_format", ["engine", "mapping", "partial_attributes", "slots"])
 def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
     stats_format: str,
 ) -> None:
@@ -311,6 +312,15 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
         result.details["out_user_stats"] = SimpleNamespace(
             cagr=stats.cagr, vol=stats.vol, sharpe=stats.sharpe
         )
+    elif stats_format == "slots":
+
+        @dataclass(slots=True)
+        class PortfolioStats:
+            cagr: float
+            vol: float
+            sharpe: float
+
+        result.details["out_user_stats"] = PortfolioStats(stats.cagr, stats.vol, stats.sharpe)
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
@@ -325,6 +335,7 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
     assert backtest.returns.index[-1] == pd.Timestamp("2024-12-31")
     assert backtest.metrics["total_return"] == pytest.approx(expected_total, rel=1e-6)
     assert backtest.metrics["sharpe_ratio"] == pytest.approx(stats.sharpe)
+    assert backtest.metrics["volatility"] == pytest.approx(stats.vol)
 
     artifacts = generate_unified_report(result, cfg, run_id="single-period", include_pdf=False)
     assert f"{expected_total:.1%}" in artifacts.html
@@ -345,6 +356,7 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
     assert narrative["positive_months"] == str(expected_positive)
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
     assert narrative["out_sharpe"] == expected_sharpe
+    assert narrative["out_volatility"] == f"{stats.vol * 100:.2f}"
 
     quick_returns = _extract_returns(result.details)
     assert len(quick_returns) == 24

@@ -94,15 +94,15 @@ def _stats_to_dict(stats: Any) -> dict[str, float | None]:
             mapping = cast(Mapping[str, Any], stats._asdict())
         except Exception:
             mapping = None
-    if mapping is None and hasattr(stats, "__dict__"):
-        mapping = cast(Mapping[str, Any], vars(stats))
     if mapping is not None:
         for field in fields:
             values[field] = _safe_float(mapping.get(field))
-        return values
-    if isinstance(stats, Sequence) and not isinstance(stats, (str, bytes)):
+    elif isinstance(stats, Sequence) and not isinstance(stats, (str, bytes)):
         for field, value in zip(fields, stats):
             values[field] = _safe_float(value)
+    else:
+        for field in fields:
+            values[field] = _safe_float(getattr(stats, field, None))
     return values
 
 
