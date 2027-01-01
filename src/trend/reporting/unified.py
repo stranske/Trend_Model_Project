@@ -187,14 +187,10 @@ def _coerce_window_mode(value: Any) -> WindowMode:
 def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     details_obj = getattr(result, "details", None)
     details: Mapping[str, Any] = details_obj if isinstance(details_obj, Mapping) else {}
-    portfolio_series, portfolio_stats = select_primary_portfolio_with_stats(
-        portfolio_selection_payload(result, details)
+    series, portfolio_stats = select_primary_portfolio_with_stats(
+        portfolio_selection_payload(result, details),
+        fallback_portfolio=getattr(result, "portfolio", None),
     )
-    if portfolio_series is None:
-        portfolio_series = _maybe_series(getattr(result, "portfolio", None))
-        if portfolio_series is None:
-            portfolio_series = _maybe_series(details.get("portfolio"))
-    series = portfolio_series
     if series is None or series.empty:
         return DiagnosticResult.failure(
             reason_code="NO_PORTFOLIO_SERIES",

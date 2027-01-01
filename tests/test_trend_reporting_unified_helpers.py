@@ -278,6 +278,11 @@ def test_periods_per_year_yearly_and_business(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_build_backtest_handles_fallback_portfolio():
+    from trend_analysis.reporting.narrative import (
+        build_narrative_sections,
+        extract_narrative_metrics,
+    )
+
     fallback_series = pd.Series([0.01, -0.02, 0.015], index=[0, 1, 2])
     details = {
         "portfolio": fallback_series,
@@ -295,6 +300,14 @@ def test_build_backtest_handles_fallback_portfolio():
     assert backtest.turnover.empty is False
     assert "sharpe_ratio" not in backtest.metrics
     assert "volatility" not in backtest.metrics
+    metrics = extract_narrative_metrics(details)
+    assert metrics["out_sharpe"] == "N/A"
+    assert metrics["out_volatility"] == "N/A"
+    assert metrics["observations"] == "3"
+    assert float(metrics["out_total_return"]) == pytest.approx(
+        ((1 + fallback_series).prod() - 1) * 100, abs=0.005
+    )
+    assert "N/A Sharpe" in build_narrative_sections(details)["executive_summary"]
 
 
 @pytest.mark.parametrize(

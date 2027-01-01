@@ -84,7 +84,10 @@ def _coerce_series(value: Any) -> pd.Series | None:
         except (TypeError, ValueError):
             return None
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        series = pd.Series(list(value), dtype=float)
+        try:
+            series = pd.Series(list(value), dtype=float)
+        except (TypeError, ValueError):
+            return None
     else:
         series_like = getattr(value, "series", None)
         if isinstance(series_like, pd.Series) and not _series_is_empty(series_like):
@@ -195,10 +198,19 @@ def select_primary_portfolio_series(
     return series
 
 
-def select_primary_portfolio_with_stats(res: Mapping[str, Any]) -> tuple[pd.Series | None, Any]:
+def select_primary_portfolio_with_stats(
+    res: Mapping[str, Any], *, fallback_portfolio: Any = None
+) -> tuple[pd.Series | None, Any]:
     """Select returns and engine statistics for the same portfolio and sample."""
     series, stats_key = _select_portfolio_series(res)
-    return series, res.get(stats_key) if stats_key is not None else None
+    if series is not None:
+        return series, res.get(stats_key) if stats_key is not None else None
+
+    # A generic return series carries no weighting or sample information.
+    series = _coerce_series(fallback_portfolio)
+    if series is None:
+        series = _coerce_series(res.get("portfolio"))
+    return series, None
 
 
 def _select_portfolio_series(
