@@ -195,13 +195,13 @@ def latest_verifier_report(text: str) -> str:
         if re.match(
             r"##[ \t]+(?:PR Verification|LLM Evaluation Report|Provider Comparison Report)\b",
             candidate,
-            re.I,
+            re.IGNORECASE,
         ):
             raw = candidate
     heading = re.search(
         r"^##[ \t]+(?:PR Verification(?: Report| Comparison)?|LLM Evaluation Report|Provider Comparison Report)\b",
         raw,
-        re.I | re.M,
+        re.IGNORECASE | re.MULTILINE,
     )
     return raw[heading.start() :] if heading else raw
 
@@ -229,14 +229,14 @@ def _coerce_artifact(value: Any) -> Any:
 def _extract_verdicts(text: str) -> list[str]:
     verdicts: list[str] = []
     for match in re.finditer(
-        r"verdict:\s*\*?\*?\s*(pass|concerns|fail|error|unverifiable_input)\b", text, re.I
+        r"verdict:\s*\*?\*?\s*(pass|concerns|fail|error|unverifiable_input)\b", text, re.IGNORECASE
     ):
         verdicts.append(match.group(1).upper())
 
     for match in re.finditer(
         r"\|\s*[^|\n]+\s*\|\s*[^|\n]*\|\s*(pass|concerns|fail|error|unverifiable_input)\s*\|",
         text,
-        re.I,
+        re.IGNORECASE,
     ):
         verdicts.append(match.group(1).upper())
 
