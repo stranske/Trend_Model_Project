@@ -148,3 +148,7 @@ def test_demo_zero_return_rf_remains_available_for_fallback(rank_all_managers: b
     assert "RF" not in first["selected_funds"]
     if rank_all_managers:
         assert "Mgr_05" in first["selected_funds"]
+
+    cfg.data["risk_free_column"] = "RF"
+    configured = engine.run(cfg, df=returns)[0]
+    pd.testing.assert_frame_equal(first["score_frame"], configured["score_frame"])
