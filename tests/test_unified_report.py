@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 import pandas as pd
@@ -171,6 +172,40 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     artifacts = generate_unified_report(result, config, run_id="nonarrative", include_pdf=False)
 
     assert '<section id="narrative">' not in artifacts.html
+
+
+def test_demo_report_uses_engine_sharpe_and_volatility() -> None:
+    from pathlib import Path
+
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    result = run_simulation(cfg, load_csv(str(root / "demo" / "demo_returns.csv")))
+    assert any(
+        period["risk_free_out_sample"].abs().gt(0).any()
+        for period in result.details["period_results"]
+    )
+    stats = result.details["out_user_stats"]
+    sharpe = f"{stats.sharpe:.2f}"
+    volatility = f"{stats.vol:.1%}"
+
+    artifacts = generate_unified_report(result, cfg, run_id="demo-risk-free", include_pdf=False)
+    summary = " ".join(
+        bullet
+        for bullet in artifacts.context["exec_summary"]
+        if not bullet.startswith("Equal-weight baseline")
+    )
+    narrative = artifacts.context["narrative"]
+
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", summary) == [sharpe, sharpe]
+    assert f"realised volatility {volatility}" in summary
+    assert f"Sharpe ratio of {sharpe}." in narrative
+    assert f"Annualised volatility was {volatility}" in narrative
+    assert extract_narrative_metrics(result.details)["out_sharpe"] == sharpe
 
 
 def test_single_period_report_narrative_and_quick_summary_use_evaluated_series() -> None:

@@ -84,11 +84,11 @@ def _build_result_with_details() -> tuple[SimpleNamespace, SimpleNamespace]:
         index=["CAGR", "Volatility", "Max Drawdown", "Sharpe", "Observations"],
     )
     details = {
-        "portfolio_equal_weight_combined": portfolio,
+        "portfolio_user_weight_combined": portfolio,
         "risk_diagnostics": {"turnover": turnover, "final_weights": final_weights},
         "window_mode": "expanding",
         "window_size": 12,
-        "out_user_stats": SimpleNamespace(cagr=0.1, sharpe=0.8, max_drawdown=-0.2),
+        "out_user_stats": SimpleNamespace(cagr=0.1, vol=0.12, sharpe=0.8, max_drawdown=-0.2),
         "out_ew_stats": SimpleNamespace(cagr=0.05, sharpe=0.6),
         "selected_funds": ["FundA", "FundB", "FundC"],
         "performance_by_regime": regime_table,
@@ -143,9 +143,15 @@ def test_build_backtest_and_context_generation():
     assert backtest_result.diagnostic is None
     assert backtest.window_mode == "expanding"
     assert "total_return" in backtest.metrics
+    assert backtest.metrics["sharpe_ratio"] == pytest.approx(0.8)
+    assert backtest.metrics["volatility"] == pytest.approx(0.12)
 
     exec_summary = unified._build_exec_summary(result, backtest)
     assert any("out-of-sample" in item for item in exec_summary)
+    assert any(
+        "Equal-weight baseline recorded 5.0% CAGR with Sharpe 0.60" in item for item in exec_summary
+    )
+    assert any("realised volatility 12.0% and Sharpe 0.80" in item for item in exec_summary)
 
     params = unified._build_param_summary(config)
     keys = dict(params)
@@ -285,6 +291,8 @@ def test_build_backtest_handles_fallback_portfolio():
     assert backtest_result.diagnostic is None
     assert backtest.calendar.empty
     assert backtest.turnover.empty is False
+    assert "sharpe_ratio" not in backtest.metrics
+    assert "volatility" not in backtest.metrics
 
 
 def test_build_backtest_returns_diagnostic_for_empty_series():

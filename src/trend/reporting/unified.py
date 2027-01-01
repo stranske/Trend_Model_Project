@@ -214,7 +214,6 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     turnover_series = None
     final_weights = None
     rolling_sharpe = pd.Series(dtype=float)
-    metrics: dict[str, float] = {}
     risk_diag = details.get("risk_diagnostics") if details else None
     if isinstance(risk_diag, Mapping):
         turnover_series = _maybe_series(risk_diag.get("turnover"))
@@ -237,18 +236,18 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     total_return = float((1.0 + filled).prod() - 1.0)
     n_periods = max(len(filled), 1)
     ann_return = float((1.0 + total_return) ** (periods / n_periods) - 1.0)
-    volatility = float(filled.std(ddof=0) * math.sqrt(periods)) if len(filled.dropna()) > 1 else 0.0
-    annualised_mean = float(filled.mean() * periods)
-    sharpe = annualised_mean / (volatility + 1e-12) if volatility else 0.0
     drawdown_min = float(drawdown.min()) if not drawdown.empty else 0.0
     metrics = {
         "total_return": total_return,
         "annual_return": ann_return,
-        "volatility": volatility,
-        "sharpe_ratio": sharpe,
         "max_drawdown": drawdown_min,
         "turnover_mean": (float(turnover_series.mean()) if not turnover_series.empty else 0.0),
     }
+    out_stats = _stats_to_dict(details.get("out_user_stats"))
+    if (volatility := out_stats["vol"]) is not None:
+        metrics["volatility"] = volatility
+    if (sharpe := out_stats["sharpe"]) is not None:
+        metrics["sharpe_ratio"] = sharpe
     window_mode_value = details.get("window_mode") if details else None
     window_mode = _coerce_window_mode(window_mode_value)
     window_size_value = details.get("window_size") if details else None
@@ -703,8 +702,8 @@ def _narrative(backtest: BacktestResult | None, regime_summary: str | None = Non
     narrative = (
         f"From {start_text} through {end_text}, the portfolio compounded to "
         f"{_format_percent(metrics.get('total_return'))} overall "
-        f"({_format_percent(metrics.get('annual_return'))} annualised). Volatility averaged "
-        f"{_format_percent(metrics.get('volatility'))}, driving a Sharpe ratio of "
+        f"({_format_percent(metrics.get('annual_return'))} annualised). Annualised volatility was "
+        f"{_format_percent(metrics.get('volatility'))}, with a Sharpe ratio of "
         f"{_format_ratio(metrics.get('sharpe_ratio'))}. The deepest drawdown reached "
         f"{_format_percent(metrics.get('max_drawdown'))}, and mean turnover per rebalance was "
         f"{_format_percent(turnover)}.{alloc_sentence}"
