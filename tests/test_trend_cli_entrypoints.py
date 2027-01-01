@@ -152,6 +152,56 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
     assert "2024-03-31" in message
 
 
+@pytest.mark.parametrize(
+    ("frequency", "dates", "missing_month", "prior", "following"),
+    [
+        pytest.param(
+            "ME",
+            ["2024-01-31", "2024-03-31", "2024-05-31"],
+            "2024-02",
+            "2024-01-31",
+            "2024-03-31",
+            id="regular-bimonthly-observations",
+        ),
+        pytest.param(
+            "2ME",
+            ["2024-01-31", "2024-03-29", "2024-07-31", "2024-09-30"],
+            "2024-05",
+            "2024-03-29",
+            "2024-07-31",
+            id="gap-after-business-month-end",
+        ),
+    ],
+)
+def test_ensure_dataframe_reports_gap_for_configured_monthly_cadence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    frequency: str,
+    dates: list[str],
+    missing_month: str,
+    prior: str,
+    following: str,
+) -> None:
+    csv_path = tmp_path / "prices.csv"
+    pd.DataFrame({"Date": dates, "Fund": [100.0] * len(dates)}).to_csv(csv_path, index=False)
+    config = _make_config(data={"frequency": frequency})
+
+    def raise_cadence_error(_path: str, **_kwargs: object) -> pd.DataFrame:
+        raise trend_cli.MarketDataValidationError(
+            "Unable to infer a stable cadence from price data"
+        )
+
+    monkeypatch.setattr(trend_cli, "load_csv", raise_cadence_error)
+
+    with pytest.raises(
+        trend_cli.TrendCLIError, match=rf"First gap at period {missing_month}"
+    ) as exc:
+        trend_cli._ensure_dataframe(csv_path, config=config)
+
+    assert f"prior observation {prior}T" in str(exc.value)
+    assert f"next observation {following}T" in str(exc.value)
+
+
 def test_ensure_dataframe_infers_monthly_gap_without_freq_keyword(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
