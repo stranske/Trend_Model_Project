@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -174,16 +175,18 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     assert '<section id="narrative">' not in artifacts.html
 
 
-def test_demo_report_uses_engine_sharpe_and_volatility() -> None:
-    from pathlib import Path
-
+def test_demo_report_uses_engine_sharpe_and_volatility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trend.cli import main
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
     from trend_analysis.reporting.narrative import build_narrative_sections
 
     root = Path(__file__).resolve().parents[1]
-    cfg = load_config(root / "config" / "demo.yml")
+    config_path = root / "config" / "demo.yml"
+    cfg = load_config(config_path)
     result = run_simulation(cfg, load_csv(str(root / "demo" / "demo_returns.csv")))
     assert any(
         period["risk_free_out_sample"].abs().gt(0).any()
@@ -192,18 +195,27 @@ def test_demo_report_uses_engine_sharpe_and_volatility() -> None:
     stats = result.details["out_user_stats"]
     sharpe = f"{stats.sharpe:.2f}"
     volatility = f"{stats.vol:.1%}"
+    baseline_sharpe = f"{result.details['out_ew_stats'].sharpe:.2f}"
 
-    artifacts = generate_unified_report(result, cfg, run_id="demo-risk-free", include_pdf=False)
-    summary = " ".join(
-        bullet
-        for bullet in artifacts.context["exec_summary"]
-        if not bullet.startswith("Equal-weight baseline")
-    )
-    narrative = artifacts.context["narrative"]
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "demo-report.html"
+    assert main(["report", "-c", str(config_path), "--output", str(report_path)]) == 0
+    report_html = report_path.read_text(encoding="utf-8")
+    summary_html = report_html.partition('<section id="executive-summary">')[2].partition(
+        "</section>"
+    )[0]
+    baseline, summary = [], []
+    for bullet in re.findall(r"<li>(.*?)</li>", summary_html):
+        if bullet.startswith("Equal-weight baseline"):
+            baseline.append(bullet)
+        else:
+            summary.append(bullet)
+    narrative = report_html.partition('<section id="narrative">')[2].partition("</section>")[0]
     export_narrative = "\n".join(build_narrative_sections(result.details).values())
 
-    assert re.findall(r"\bSharpe (-?\d+\.\d+)", summary) == [sharpe, sharpe]
-    assert f"realised volatility {volatility}" in summary
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(summary)) == [sharpe, sharpe]
+    assert any(f"realised volatility {volatility}" in bullet for bullet in summary)
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(baseline)) == [baseline_sharpe]
     assert re.findall(r"\bSharpe ratio of (-?\d+\.\d+)", narrative) == [sharpe]
     assert f"Annualised volatility was {volatility}" in narrative
     assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
