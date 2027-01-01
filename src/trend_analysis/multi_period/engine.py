@@ -80,7 +80,7 @@ from ..universe import (
 )
 from ..util.frequency import detect_frequency
 from ..util.missing import apply_missing_policy
-from ..util.risk_free import resolve_risk_free_settings
+from ..util.risk_free import RISK_FREE_FALLBACK_ALIASES, resolve_risk_free_settings
 from ..util.weights import normalize_weights
 from ..weighting import (
     AdaptiveBayesWeighting,
@@ -2005,6 +2005,7 @@ def run(
             "message": None,
         }
 
+    dropped_asset_details: list[dict[str, str]] = []
     if skip_missing_policy:
         # Preserve user-supplied date stamps when no missing policy was
         # configured. This matches historical behavior and keeps price_frames
@@ -2048,11 +2049,15 @@ def run(
             resampled = resampled.dropna(how="all")
         resampled.index.name = "Date"
 
-        filled, _missing_result = apply_missing_policy(
+        filled, missing_result = apply_missing_policy(
             resampled,
             policy=policy_spec,
             limit=missing_limit_cfg,
             enforce_completeness=True,
+        )
+        dropped_asset_details.extend(
+            {"name": name, "reason": "missing_data_policy"}
+            for name in missing_result.get("dropped_assets", ())
         )
         cleaned = filled.dropna(how="all")
 
@@ -2082,6 +2087,13 @@ def run(
         inception_mask_skip_cols: set[str] = set()
         if risk_free_column_cfg:
             inception_mask_skip_cols.add(str(risk_free_column_cfg))
+        elif allow_risk_free_fallback_cfg:
+            # Keep named cash proxies eligible for the per-period fallback.
+            inception_mask_skip_cols.update(
+                str(col)
+                for col in cleaned.columns
+                if str(col).upper() in RISK_FREE_FALLBACK_ALIASES
+            )
         if benchmarks_cfg_mapping_for_mask:
             for bench_col in _canonical_benchmark_columns(
                 benchmarks_cfg_mapping_for_mask,
@@ -2172,10 +2184,11 @@ def run(
         "missing_policy_spec": policy_spec,
         "missing_policy_message": missing_policy_diagnostic.get("message"),
     }
-    if inception_mask_dropped:
-        missing_policy_metadata["dropped_asset_details"] = [
-            {"name": name, "reason": "inception_mask"} for name in inception_mask_dropped
-        ]
+    dropped_asset_details.extend(
+        {"name": name, "reason": "inception_mask"} for name in inception_mask_dropped
+    )
+    if dropped_asset_details:
+        missing_policy_metadata["dropped_asset_details"] = dropped_asset_details
     tc_bps, slippage_bps = _resolve_portfolio_cost_bps(cfg.portfolio)
     resolved_monthly_cost = _resolve_pipeline_monthly_cost(
         getattr(cfg, "run", {}) or {},

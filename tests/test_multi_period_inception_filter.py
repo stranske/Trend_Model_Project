@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import trend_analysis.multi_period.engine as engine
+from trend_analysis.config import load_config
 
 
 class MPCfg:
@@ -120,3 +121,20 @@ def test_preinception_fund_excluded_until_min_history(
     sf2 = results[1]["selection_score_frame"]
     assert "FundA" in sf2.index
     assert "FundB" in sf2.index
+
+
+def test_demo_zero_return_rf_remains_available_for_fallback() -> None:
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    returns["RF"] = 0.0
+
+    results = engine.run(cfg, df=returns)
+
+    assert len(results) == 4
+    first = results[0]
+    assert first["risk_free_column"] == "RF"
+    assert first["risk_free_source"] == "fallback"
+    risk_free_returns = first["risk_free_out_sample"]
+    assert len(risk_free_returns) == 12
+    assert risk_free_returns.eq(0.0).all()
+    assert "RF" not in first["selected_funds"]
