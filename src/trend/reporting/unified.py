@@ -87,15 +87,15 @@ def _stats_to_dict(stats: Any) -> dict[str, float | None]:
     if stats is None:
         return values
     mapping: Mapping[str, Any] | None = None
-    if hasattr(stats, "_asdict"):
+    if isinstance(stats, Mapping):
+        mapping = stats
+    elif hasattr(stats, "_asdict"):
         try:
             mapping = cast(Mapping[str, Any], stats._asdict())
         except Exception:
             mapping = None
     if mapping is None and hasattr(stats, "__dict__"):
         mapping = cast(Mapping[str, Any], vars(stats))
-    if mapping is None and isinstance(stats, Mapping):
-        mapping = stats
     if mapping is not None:
         for field in fields:
             values[field] = _safe_float(mapping.get(field))
