@@ -137,6 +137,21 @@ def _stats_cfg_hash(cfg: "RiskStatsConfig") -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _risk_free_cache_fingerprint(
+    risk_free_override: float | pd.Series | None,
+    stats_cfg: "RiskStatsConfig",
+) -> str:
+    """Return a stable key for the effective risk-free input to metric kernels."""
+
+    rf_value: float | pd.Series = (
+        risk_free_override if risk_free_override is not None else stats_cfg.risk_free
+    )
+    if isinstance(rf_value, pd.Series):
+        digest = hashlib.sha256(pd.util.hash_pandas_object(rf_value, index=True).values.tobytes())
+        return f"series:{digest.hexdigest()}"
+    return f"scalar:{rf_value!r}"
+
+
 @dataclass
 class WindowMetricBundle:
     """Cached metric bundle for a selector window."""
@@ -150,6 +165,7 @@ class WindowMetricBundle:
     in_sample_df: pd.DataFrame
     _metrics: pd.DataFrame
     cov_payload: "CovPayload | None" = None
+    _metric_rf_keys: dict[str, str] = field(default_factory=dict, repr=False)
 
     def metrics_frame(self) -> pd.DataFrame:
         """Return a copy of the cached metrics frame."""
@@ -171,13 +187,20 @@ class WindowMetricBundle:
         cov_cache: "CovCache | None" = None,
         enable_cov_cache: bool = True,
         incremental_cov: bool = False,
+        risk_free_override: float | pd.Series | None = None,
     ) -> pd.Series:
         """Ensure *metric_name* exists in the cached frame and return it."""
 
         canonical = _METRIC_ALIASES.get(metric_name, metric_name)
+        rf_key = _risk_free_cache_fingerprint(risk_free_override, stats_cfg)
         if canonical in self._metrics.columns:
-            _WINDOW_METRIC_CACHE.record_hit()
-            return self._metrics[canonical]
+            stored_rf_key = self._metric_rf_keys.get(
+                canonical,
+                _risk_free_cache_fingerprint(None, stats_cfg),
+            )
+            if stored_rf_key == rf_key:
+                _WINDOW_METRIC_CACHE.record_hit()
+                return self._metrics[canonical]
         if canonical in {"AvgCorr", "__COV_VAR__"}:
             payload = self.cov_payload
             if payload is None:
@@ -194,18 +217,30 @@ class WindowMetricBundle:
             from .metric_cache import get_or_compute_metric_series as _metric_cached
 
             use_metric_cache = getattr(stats_cfg, "enable_metric_cache", False)
+            path_rf_override: float | pd.Series | None = None
+            if risk_free_override is not None and (
+                isinstance(risk_free_override, pd.Series)
+                or risk_free_override != stats_cfg.risk_free
+            ):
+                path_rf_override = risk_free_override
             series = _metric_cached(
                 start=self.start,
                 end=self.end,
                 universe_cols=tuple(self.in_sample_df.columns.astype(str)),
                 metric_name=canonical,
-                cfg_hash=self.stats_cfg_hash,
-                compute=lambda: _path_metric_series(self.in_sample_df, canonical, stats_cfg),
+                cfg_hash=f"{self.stats_cfg_hash}|{rf_key}",
+                compute=lambda: _path_metric_series(
+                    self.in_sample_df,
+                    canonical,
+                    stats_cfg,
+                    risk_free_override=path_rf_override,
+                ),
                 enable=use_metric_cache,
                 cache=None,
             )
         series = series.astype(float)
         self._metrics[canonical] = series
+        self._metric_rf_keys[canonical] = rf_key
         _WINDOW_METRIC_CACHE.record_miss()
         return self._metrics[canonical]
 
@@ -494,11 +529,10 @@ def rank_select_funds(
             return [], diagnostics
         return []
 
-    if risk_free is not None:
-        bundle = None
-        window_key = None
+    risk_free_for_metric: float | pd.Series | None = None
+    if risk_free is not None and (isinstance(risk_free, pd.Series) or risk_free != cfg.risk_free):
+        risk_free_for_metric = risk_free
         store_bundle = False
-        enable_cov_cache = False
     if bundle is not None and bundle.universe != universe:
         raise ValueError("Provided bundle does not match DataFrame columns")
     if bundle is not None and bundle.stats_cfg_hash != cfg_hash:
@@ -541,7 +575,9 @@ def rank_select_funds(
             cov_cache=cov_cache,
             enable_cov_cache=enable_cov_cache,
             incremental_cov=incremental_cov,
-            risk_free_override=risk_free,
+            risk_free_override=(
+                risk_free_for_metric if risk_free_for_metric is not None else risk_free
+            ),
         )
     else:
         if bundle is not None:
@@ -551,13 +587,14 @@ def rank_select_funds(
                 cov_cache=cov_cache,
                 enable_cov_cache=enable_cov_cache,
                 incremental_cov=incremental_cov,
+                risk_free_override=risk_free_for_metric,
             ).copy()
         else:
             scores = _path_metric_series(
                 df,
                 metric_name,
                 cfg,
-                risk_free_override=risk_free,
+                risk_free_override=risk_free_for_metric,
             )
 
     # Normalise metric representation before transforming it.  In particular,
@@ -1082,6 +1119,7 @@ def blended_score(
                 cov_cache=cov_cache,
                 enable_cov_cache=enable_cov_cache,
                 incremental_cov=incremental_cov,
+                risk_free_override=risk_free_override,
             )
         else:
             raw = batch[metric]

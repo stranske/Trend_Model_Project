@@ -1484,6 +1484,8 @@ def test_render_side_by_side_diff_snapshot(model_module: ModuleType) -> None:
         value = re.sub(r"id=\"from\d+_", 'id="fromX_', value)
         value = re.sub(r"id=\"to\d+_", 'id="toX_', value)
         value = re.sub(r"href=\"#difflib_chg_to\d+__", 'href="#difflib_chg_toX__', value)
+        # Python 3.15's difflib also marks the whole changed cell.
+        value = value.replace('<td class="diff_changed" nowrap', "<td nowrap")
         return value
 
     assert normalize_ids(markdown_calls[-1]) == normalize_ids(expected)

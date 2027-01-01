@@ -294,6 +294,7 @@ def test_claude5_family_skips_temperature_and_forced_tool_structured_output() ->
         model = "gpt-4o-mini"
 
     assert chain_mod._rejects_forced_tool_use("claude-sonnet-5-5")
+    assert chain_mod._rejects_forced_tool_use("claude-sonnet-5-6")
     assert not chain_mod._rejects_forced_tool_use("claude-sonnet-5")
     assert not chain_mod._rejects_forced_tool_use("gpt-4o-mini")
     assert chain_mod._llm_model_name(ChatOpenAI()) == "gpt-4o-mini"

@@ -116,6 +116,28 @@ def test_build_summary_frame_groups_by_fold_id() -> None:
     assert summary.loc[0, "metric"] == 2.0
 
 
+def test_build_summary_frame_maps_fold_calibration_observations() -> None:
+    frame = pd.DataFrame(
+        [
+            {"fold_id": 1, "fold_label": "2020-01", "path_id": 1, "strategy": "A", "metric": 1.0},
+            {"fold_id": 2, "fold_label": "2020-02", "path_id": 2, "strategy": "A", "metric": 3.0},
+        ]
+    )
+
+    summary = (
+        build_summary_frame(
+            frame,
+            fold_calibration_observations={1: 36, 2: 48},
+        )
+        .sort_values("fold_id")
+        .reset_index(drop=True)
+    )
+
+    assert "calibration_observations" in summary.columns
+    assert summary.loc[0, "calibration_observations"] == 36
+    assert summary.loc[1, "calibration_observations"] == 48
+
+
 def test_build_summary_frame_empty_includes_fold_id_if_present() -> None:
     frame = pd.DataFrame(columns=list(RESULT_BASE_COLUMNS))
 
@@ -923,7 +945,10 @@ def test_no_result_evaluation_carries_reason_code_and_null_cost_drag(
 
 
 def test_no_result_mixed_paths_exclude_failed_metrics_and_count_failed_evaluations() -> None:
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     evaluations = [
         StrategyEvaluation(
@@ -1004,7 +1029,10 @@ def test_no_result_empty_multi_period_returns_diagnostic_and_skips_score_frame_f
 ) -> None:
     import trend_analysis.multi_period as multi_period
     from trend_analysis.diagnostics import PipelineReasonCode
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     mp_calls: list[bool] = []
 
@@ -1065,7 +1093,10 @@ def test_no_result_runner_ignores_whitespace_only_reason_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from trend.diagnostics import DiagnosticPayload
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     def _blank_reason_simulation(_config: Any, _returns: pd.DataFrame) -> RunResult:
         return RunResult(
@@ -1120,7 +1151,10 @@ def test_no_result_normalizes_nan_and_padded_reason_codes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from trend.diagnostics import DiagnosticPayload
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     evaluations = [
         StrategyEvaluation(
@@ -1211,7 +1245,10 @@ def test_no_result_multi_period_exception_returns_diagnostic_and_skips_score_fra
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import trend_analysis.multi_period as multi_period
-    from trend_analysis.monte_carlo.results import MonteCarloResults, count_failed_evaluations
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloResults,
+        count_failed_evaluations,
+    )
 
     def _boom_multi_period(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise RuntimeError("boom in multi-period")

@@ -19,6 +19,10 @@ except Exception:  # pragma: no cover - openpyxl not installed
 import numpy as np
 import pandas as pd
 
+from ..reporting.effective_window import (
+    effective_window_from_period_results,
+    resolve_effective_window,
+)
 from ..reporting.narrative import (
     DEFAULT_NARRATIVE_TEMPLATES,
     build_narrative_sections,
@@ -506,6 +510,13 @@ def _build_summary_formatter(
     """Return a formatter function for a summary sheet."""
 
     aggregate_rows, in_sample_stats, out_sample_stats = _summary_result_contract(res)
+    window = resolve_effective_window(
+        res,
+        in_start=in_start,
+        in_end=in_end,
+        out_start=out_start,
+        out_end=out_end,
+    )
 
     def fmt_summary(ws: Any, wb: Any) -> None:
         bold = wb.add_format({"bold": True})
@@ -544,8 +555,8 @@ def _build_summary_formatter(
             return [tup[0], tup[1], tup[2], tup[3], tup[4], tup[5]]
 
         ws.write_row(0, 0, ["Vol-Adj Trend Analysis"], bold)
-        ws.write_row(1, 0, [f"In:  {in_start} → {in_end}"], bold)
-        ws.write_row(2, 0, [f"Out: {out_start} → {out_end}"], bold)
+        ws.write_row(1, 0, [f"In:  {window.in_start} → {window.in_end}"], bold)
+        ws.write_row(2, 0, [f"Out: {window.out_start} → {window.out_end}"], bold)
         meta_lines = _metadata_summary_lines(res)
         start_row = 3
         for offset, line in enumerate(meta_lines):
@@ -926,13 +937,22 @@ def format_summary_text(
 
     df = pd.DataFrame(rows, columns=columns)
     df_formatted = df.map(safe)
+    window = resolve_effective_window(
+        res,
+        in_start=in_start,
+        in_end=in_end,
+        out_start=out_start,
+        out_end=out_end,
+    )
     header = [
         "Vol-Adj Trend Analysis",
-        f"In:  {in_start} → {in_end}",
-        f"Out: {out_start} → {out_end}",
+        f"In:  {window.in_start} → {window.in_end}",
+        f"Out: {window.out_start} → {window.out_end}",
     ]
     header.extend(_metadata_summary_lines(res))
-    from trend_analysis.reporting.dropped_assets import format_dropped_assets_banner_lines
+    from trend_analysis.reporting.dropped_assets import (
+        format_dropped_assets_banner_lines,
+    )
 
     header.extend(format_dropped_assets_banner_lines(res))
     risk_diag = cast(Mapping[str, Any] | None, res.get("risk_diagnostics"))
@@ -1042,16 +1062,36 @@ def _should_persist_row_labels(df: pd.DataFrame) -> bool:
     return False
 
 
+def _is_metrics_key(name: object) -> bool:
+    """Return True when a mapping key names a metrics frame."""
+    key = str(name)
+    return key == "metrics" or key.startswith("metrics_")
+
+
 def _dataframe_with_row_labels(df: pd.DataFrame) -> pd.DataFrame:
     """Copy a frame and move its index labels into a dedicated column for flat export."""
     if not _should_persist_row_labels(df):
         return df
     label_col = _row_label_column_name(df)
-    out = df.reset_index()
-    first_col = out.columns[0]
-    if first_col != label_col:
-        out = out.rename(columns={first_col: label_col})
-    return out
+    if isinstance(df.index, pd.MultiIndex):
+        # Flatten to one string label so ``insert`` never emits several columns.
+        labels = np.asarray(["|".join(str(v) for v in tup) for tup in df.index], dtype=object)
+    else:
+        labels = df.index.to_numpy()
+    label_strings = [str(x) for x in labels]
+    if label_col in df.columns:
+        if df[label_col].astype(str).tolist() == label_strings:
+            return df.reset_index(drop=True)
+        base = "row_label" if label_col == "name" else f"{label_col}_index"
+        target_col, suffix = base, 1
+        while target_col in df.columns:
+            suffix += 1
+            target_col = f"{base}_{suffix}"
+    else:
+        target_col = label_col
+    out = df.copy()
+    out.insert(0, target_col, labels)
+    return out.reset_index(drop=True)
 
 
 def metrics_frame_for_export(
@@ -1084,8 +1124,8 @@ def metrics_frame_for_export(
         row = _stats_mapping(details.get(detail_key))
         if not row:
             continue
-        series = pd.Series(row, dtype=object).reindex(frame.columns)
-        frame.loc[label, :] = series
+        aligned = {col: row[col] for col in frame.columns if col in row}
+        frame.loc[label] = pd.Series(aligned).reindex(frame.columns)
     return frame
 
 
@@ -1184,7 +1224,9 @@ def export_to_excel(
                     removed = _maybe_remove_openpyxl_default_sheet(writer.book)
                     if removed:
                         writer.sheets.pop(removed, None)
-                formatted = _dataframe_with_row_labels(_apply_format(df, df_formatter))
+                formatted = _apply_format(df, df_formatter)
+                if _is_metrics_key(sheet):
+                    formatted = _dataframe_with_row_labels(formatted)
                 formatted.to_excel(writer, sheet_name=sheet, index=False)
                 if workbook_adapter is not None:
                     try:
@@ -1218,7 +1260,9 @@ def export_to_csv(
     _ensure_dir(prefix)
     # Looping over the ``data`` dictionary ensures each frame gets its own file.
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         formatted.to_csv(
             prefix.with_name(f"{prefix.stem}_{name}.csv"),
             index=False,
@@ -1237,7 +1281,9 @@ def export_to_json(
     _ensure_dir(prefix)
     # Iterate over the mapping so each DataFrame is written to its own JSON file.
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         formatted.to_json(
             prefix.with_name(f"{prefix.stem}_{name}.json"), orient="records", indent=2
         )
@@ -1253,7 +1299,9 @@ def export_to_txt(
     prefix = Path(output_path)
     _ensure_dir(prefix)
     for name, df in data.items():
-        formatted = _dataframe_with_row_labels(_apply_format(df, formatter))
+        formatted = _apply_format(df, formatter)
+        if _is_metrics_key(name):
+            formatted = _dataframe_with_row_labels(formatted)
         prefix.with_name(f"{prefix.stem}_{name}.txt").write_text(formatted.to_string(index=False))
 
 
@@ -1847,6 +1895,17 @@ def flat_frames_from_results(
     return out
 
 
+def _summary_formatter_window_bounds(
+    results_list: Sequence[Mapping[str, object]],
+) -> tuple[str, str, str, str]:
+    """Return spanning in/out labels for an aggregate multi-period summary sheet."""
+
+    window = effective_window_from_period_results(results_list)
+    if window is None:
+        return "", "", "", ""
+    return window.in_start, window.in_end, window.out_start, window.out_end
+
+
 def export_phase1_workbook(
     results: Iterable[Mapping[str, object]],
     output_path: str,
@@ -1878,39 +1937,26 @@ def export_phase1_workbook(
     if results_list and "summary" in frames:
         summary = combined_summary_result(results_list)
         contrib_df = manager_contrib_table(results_list)
-        first = results_list[0].get("period")
-        last = results_list[-1].get("period")
-        if isinstance(first, (list, tuple)) and isinstance(last, (list, tuple)):
-            # Aggregate manager changes across periods with Period labels
-            changes_rows: list[dict[str, Any]] = []
-            for res in results_list:
-                period = res.get("period")
-                period_label = (
-                    str(period[3]) if isinstance(period, (list, tuple)) and len(period) >= 4 else ""
-                )
-                for ev in cast(list[Mapping[str, Any]] | None, res.get("manager_changes")) or []:
-                    row: dict[str, Any] = {"Period": period_label}
-                    for k in ["action", "manager", "firm", "reason", "detail"]:
-                        val = ev.get(k) if isinstance(ev, Mapping) else None
-                        row[k] = val if val is not None else ""
-                    changes_rows.append(row)
-            summary_ext = dict(summary)
-            if changes_rows:
-                summary_ext["manager_changes"] = changes_rows
-            if not contrib_df.empty:
-                summary_ext["manager_contrib"] = contrib_df
-            make_summary_formatter(
-                summary_ext,
-                str(first[0]),
-                str(first[1]),
-                str(last[2]),
-                str(last[3]),
+        # Aggregate manager changes across periods with Period labels
+        changes_rows: list[dict[str, Any]] = []
+        for res in results_list:
+            period = res.get("period")
+            period_label = (
+                str(period[3]) if isinstance(period, (list, tuple)) and len(period) >= 4 else ""
             )
-        else:
-            summary_ext = dict(summary)
-            if not contrib_df.empty:
-                summary_ext["manager_contrib"] = contrib_df
-            make_summary_formatter(summary_ext, "", "", "", "")
+            for ev in cast(list[Mapping[str, Any]] | None, res.get("manager_changes")) or []:
+                row: dict[str, Any] = {"Period": period_label}
+                for k in ["action", "manager", "firm", "reason", "detail"]:
+                    val = ev.get(k) if isinstance(ev, Mapping) else None
+                    row[k] = val if val is not None else ""
+                changes_rows.append(row)
+        summary_ext = dict(summary)
+        if changes_rows:
+            summary_ext["manager_changes"] = changes_rows
+        if not contrib_df.empty:
+            summary_ext["manager_contrib"] = contrib_df
+        in_s, in_e, out_s, out_e = _summary_formatter_window_bounds(results_list)
+        make_summary_formatter(summary_ext, in_s, in_e, out_s, out_e)
     # Reorder sheets to place summary first if present
     if "summary" in frames:
         ordered: OrderedDict[str, pd.DataFrame] = OrderedDict()
@@ -2049,24 +2095,11 @@ def export_multi_period_metrics(
         if results_list and "summary" in frames:
             summary = combined_summary_result(results_list)
             contrib_df = manager_contrib_table(results_list)
-            first = results_list[0].get("period")
-            last = results_list[-1].get("period")
-            if isinstance(first, (list, tuple)) and isinstance(last, (list, tuple)):
-                summary_ext = dict(summary)
-                if not contrib_df.empty:
-                    summary_ext["manager_contrib"] = contrib_df
-                make_summary_formatter(
-                    summary_ext,
-                    str(first[0]),
-                    str(first[1]),
-                    str(last[2]),
-                    str(last[3]),
-                )
-            else:
-                summary_ext = dict(summary)
-                if not contrib_df.empty:
-                    summary_ext["manager_contrib"] = contrib_df
-                make_summary_formatter(summary_ext, "", "", "", "")
+            summary_ext = dict(summary)
+            if not contrib_df.empty:
+                summary_ext["manager_contrib"] = contrib_df
+            in_s, in_e, out_s, out_e = _summary_formatter_window_bounds(results_list)
+            make_summary_formatter(summary_ext, in_s, in_e, out_s, out_e)
             if include_metrics:
                 excel_data["metrics_summary"] = metrics_from_result(summary)
         # Reorder sheets to place summary first if present

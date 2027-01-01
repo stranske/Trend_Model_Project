@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+
 from trend.config_schema import CoreConfigError
 from trend_analysis.config import Config
 from trend_analysis.multi_period import engine as mp_engine
@@ -882,7 +883,8 @@ def test_threshold_hold_random_mode_seed7_single_fund_cap() -> None:
     res = run_mp(cfg, df)
     assert len(res) == 3
     assert [list(p["fund_weights"].keys()) for p in res] == [["A1"], ["A1"], ["A1"]]
-    assert res[1]["fund_weights"]["A1"] == pytest.approx(0.7)
+    exposure = float(res[1]["risk_diagnostics"]["exposure"])
+    assert res[1]["fund_weights"]["A1"] == pytest.approx(0.7 * exposure)
 
 
 def test_threshold_hold_buy_and_hold_mode_and_data_ceased() -> None:

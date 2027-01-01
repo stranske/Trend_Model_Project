@@ -21,7 +21,10 @@ walk-forward portfolio evaluation with:
   `backtest.shift_by_execution_lag` so reported exposures align with when they
   were actually in market, prunes any rebalance dates that would require
   looking ahead to future bars, and raises if callers request a zero-lag,
-  look-ahead-prone configuration.
+  look-ahead-prone configuration.  When execution is delayed by more than one
+  bar, previously executed weights stay invested on every live bar until the
+  next target's execution bar; holding windows are contiguous on the return
+  timeline so no interior gaps are zero-filled.
 * **Rich performance analytics** – the returned `BacktestResult` exposes the
   equity curve, turnover, per-period turnover series, transaction-cost ledger,
   rolling Sharpe ratios, and

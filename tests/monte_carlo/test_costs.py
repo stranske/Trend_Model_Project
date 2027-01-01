@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from pathlib import Path
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -1362,7 +1362,14 @@ def test_net_nav_preserves_actual_weighted_returns_between_rebalances(monkeypatc
                 costs["net_returns"][debits == 0], expected_gross[debits == 0]
             )
         else:
-            assert not np.allclose(expected_gross, actual.portfolio.reindex(expected_gross.index))
+            # Issue #6442: Monte Carlo actual.portfolio now matches portfolio_user_weight after the
+            # Results selection fix; np.allclose negation targets details["portfolio_equal_weight"]
+            # intentionally (user weight must differ from equal-weight fallback).
+            pd.testing.assert_series_equal(actual.portfolio, expected_gross)
+            assert not np.allclose(
+                expected_gross,
+                actual.details["portfolio_equal_weight"].reindex(expected_gross.index),
+            )
         net = expected_gross - debits
         pd.testing.assert_series_equal(costs["net_returns"], net)
         expected_nav = (1.0 + net).cumprod()

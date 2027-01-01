@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from trend_analysis.monte_carlo.strategy import StrategyVariant
 
 _ALLOWED_MODES = {"two_layer", "mixture"}
-_ALLOWED_FREQUENCIES = {"D", "W", "M", "Q", "Y"}
+_ALLOWED_FREQUENCIES = {"D", "M", "Q"}
 _MISSING = object()
 
 
@@ -104,7 +104,8 @@ class MonteCarloSettings:
     - ``n_paths`` (int): Number of Monte Carlo paths. Must be an integer >= 1.
     - ``horizon_years`` (float): Forecast horizon in years. Must be finite and > 0.
     - ``frequency`` (str): Sampling frequency for generated paths. Allowed values are
-      ``D``, ``W``, ``M``, ``Q``, or ``Y`` (case-insensitive). Stored uppercase after validation.
+      ``D``, ``M``, or ``Q`` (case-insensitive). ``Q`` is simulated at a monthly cadence.
+      Stored uppercase after validation.
 
     Optional fields
     ---------------
@@ -158,8 +159,8 @@ class MonteCarloSettings:
             "doc": (
                 "Purpose: Sampling frequency for generated paths. "
                 "Type: str. "
-                "Constraints: required, allowed values D, W, M, Q, Y (case-insensitive), "
-                "stored uppercase."
+                "Constraints: required, allowed values D, M, Q (case-insensitive; Q simulates "
+                "monthly), stored uppercase."
             )
         },
     )
@@ -196,6 +197,9 @@ class MonteCarloSettings:
             raise ValueError(f"horizon_years must be > 0 (got {self.horizon_years})")
 
         self.frequency = _require_non_empty_str(self.frequency, "frequency").upper()
+        if self.frequency in {"W", "Y"}:
+            allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
+            raise ValueError(f"frequency: unsupported frequency {self.frequency!r}; use {allowed}")
         if self.frequency not in _ALLOWED_FREQUENCIES:
             allowed = ", ".join(sorted(_ALLOWED_FREQUENCIES))
             raise ValueError(f"frequency must be one of: {allowed} (got {self.frequency!r})")

@@ -126,6 +126,95 @@ def test_monte_carlo_scenario_rejects_non_bool_enable_fold_runs() -> None:
         )
 
 
+@pytest.mark.parametrize("frequency", ["W", "Y"])
+@pytest.mark.parametrize(
+    "return_model_kind",
+    ["stationary_bootstrap", "regime_bootstrap"],
+)
+def test_monte_carlo_scenario_rejects_unsupported_bootstrap_frequencies(
+    frequency: str, return_model_kind: str
+) -> None:
+    with pytest.raises(ValueError, match=r"monte_carlo\.frequency"):
+        MonteCarloScenario(
+            name="unsupported_frequency",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "mixture",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": frequency,
+            },
+            return_model={"kind": return_model_kind},
+        )
+
+
+@pytest.mark.parametrize("frequency", ["X", "Weekly"])
+def test_monte_carlo_frequency_typo_lists_only_runnable_codes(frequency: str) -> None:
+    with pytest.raises(ValueError, match=r"monte_carlo\.frequency") as excinfo:
+        MonteCarloScenario(
+            name="typo_frequency",
+            base_config="config/defaults.yml",
+            monte_carlo={
+                "mode": "mixture",
+                "n_paths": 1,
+                "horizon_years": 1.0,
+                "frequency": frequency,
+            },
+            return_model={"kind": "stationary_bootstrap"},
+        )
+    message = str(excinfo.value)
+    assert "D, M, Q" in message
+    assert "W, Y" not in message
+    assert "use W" not in message
+    assert "use Y" not in message
+
+
+@pytest.mark.parametrize(
+    "return_model_kind",
+    ["stationary_bootstrap", "regime_bootstrap"],
+)
+@pytest.mark.parametrize("frequency", ["D", "M"])
+def test_monte_carlo_scenario_accepts_daily_and_monthly_frequencies(
+    frequency: str, return_model_kind: str
+) -> None:
+    from tests.monte_carlo.test_runner import _base_config, _price_history
+    from trend_analysis.monte_carlo.runner import MonteCarloRunner
+
+    scenario = MonteCarloScenario(
+        name="supported_frequency",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": frequency,
+        },
+        return_model={"kind": return_model_kind, "params": {"block_size": 2}},
+    )
+    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=_price_history())
+    runner._build_price_model()
+
+
+def test_quarterly_ten_year_scenario_requests_120_monthly_periods() -> None:
+    from tests.monte_carlo.test_runner import _base_config, _price_history
+    from trend_analysis.monte_carlo.runner import MonteCarloRunner
+
+    scenario = MonteCarloScenario(
+        name="quarterly_ten_year",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 1,
+            "horizon_years": 10,
+            "frequency": "Q",
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 2}},
+    )
+    assert scenario.simulation_frequency() == "M"
+    runner = MonteCarloRunner(scenario, base_config=_base_config(), price_history=_price_history())
+    assert runner._compute_n_periods() == 120
+
+
 def test_monte_carlo_scenario_normalizes_frequency_for_stationary_bootstrap() -> None:
     settings = MonteCarloSettings(
         mode="mixture",
@@ -387,7 +476,7 @@ def test_example_scenario_file_loads_and_validates() -> None:
     assert isinstance(scenario.monte_carlo.horizon_years, float)
     assert scenario.monte_carlo.horizon_years > 0.0
     assert scenario.monte_carlo.frequency == "M"
-    assert scenario.monte_carlo.frequency in {"D", "W", "M", "Q", "Y"}
+    assert scenario.monte_carlo.frequency in {"D", "M", "Q"}
     assert isinstance(scenario.base_config, Path)
     assert scenario.return_model is not None
     assert isinstance(scenario.return_model, Mapping)

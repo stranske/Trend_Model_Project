@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import logging
 import random
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -185,6 +185,81 @@ def _scenario_with_folds(
 
 def _sorted_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.sort_values(["path_id", "strategy"]).reset_index(drop=True)
+
+
+_MISSING_SAMPLE_SEED = object()
+
+
+def _hf_equity_ls_mixture_sampled_scenario(
+    *,
+    sampled_seed: int | None | object = _MISSING_SAMPLE_SEED,
+) -> MonteCarloScenario:
+    from trend_analysis.monte_carlo.registry import load_scenario
+    from trend_analysis.monte_carlo.scenario import MonteCarloSettings
+
+    scenario = load_scenario("hf_equity_ls_10y")
+    settings = scenario.monte_carlo
+    sampled: dict[str, Any] = {
+        "enabled": True,
+        "n_strategies": 2,
+        "sampling": {
+            "portfolio.max_turnover": {
+                "dist": "uniform",
+                "low": 0.08,
+                "high": 0.25,
+            }
+        },
+    }
+    if sampled_seed is not _MISSING_SAMPLE_SEED:
+        sampled["seed"] = sampled_seed
+
+    scenario.monte_carlo = MonteCarloSettings(
+        mode="mixture",
+        n_paths=2,
+        horizon_years=2.0,
+        frequency=settings.frequency,
+        seed=12345,
+        jobs=1,
+    )
+    scenario.strategy_set = {"sampled": sampled}
+    if scenario.return_model is None:
+        scenario.return_model = {
+            "kind": "stationary_bootstrap",
+            "params": {"block_size": 3},
+        }
+    return scenario
+
+
+def _sampled_turnover_overrides(runner: MonteCarloRunner) -> list[Mapping[str, Any]]:
+    strategies = runner.resolve_strategies()
+    return [variant.overrides for variant in strategies if variant.name.startswith("sampled_")]
+
+
+def _mixture_results_frame(
+    scenario: MonteCarloScenario, *, jobs: int, price_history: pd.DataFrame
+) -> pd.DataFrame:
+    runner = MonteCarloRunner(scenario, price_history=price_history)
+    results = runner.run(jobs=jobs)
+    assert not results.errors
+    return _sorted_frame(results.results_frame)
+
+
+def _mixture_metric_slice(frame: pd.DataFrame) -> pd.DataFrame:
+    columns = [
+        col
+        for col in (
+            "path_id",
+            "path_hash",
+            "strategy",
+            "total_cost_drag",
+            "cagr",
+            "sharpe_ratio",
+            "volatility",
+            "annual_return",
+        )
+        if col in frame.columns
+    ]
+    return frame[columns].reset_index(drop=True)
 
 
 class _RecordingMonteCarloModel:
@@ -1364,7 +1439,7 @@ def test_runner_investable_universe_count_logs_warning_on_risk_free_probe_failur
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise ValueError("probe failed on full history")
 
-    monkeypatch.setattr(runner_module, "resolve_risk_free_source", _boom)
+    monkeypatch.setattr(runner_module, "_resolve_risk_free_column", _boom)
 
     caplog.set_level(logging.WARNING, logger="trend_analysis.monte_carlo")
     count = runner._investable_column_count(history)
@@ -1462,6 +1537,225 @@ def test_runner_sampled_top_n_exceeding_universe_raises_configuration_error(
     assert simulation_calls == 0
 
 
+def test_runner_sampled_threshold_inclusion_allows_unused_large_rank_n(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_threshold_unused_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 7,
+            "jobs": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "threshold": 0.5},
+            },
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+
+    def _forbidden_simulation(*_args: Any, **_kwargs: Any) -> RunResult:
+        raise AssertionError("run_simulation must not execute when threshold draw is feasible")
+
+    monkeypatch.setattr(runner_module, "run_simulation", _forbidden_simulation)
+
+    variants = runner.resolve_strategies()
+    assert len(variants) == 1
+    assert variants[0].overrides["portfolio"]["rank"]["n"] == 999
+
+
+def test_runner_sampled_mode_override_validates_effective_inclusion_approach() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    base_raw = {
+        "data": {"risk_free_column": "RF"},
+        "portfolio": {
+            "selection_mode": "rank",
+            "rank": {"inclusion_approach": "top_n", "n": 8},
+        },
+    }
+    threshold_override_scenario = MonteCarloScenario(
+        name="mc_mode_override_threshold",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["threshold"],
+                    },
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw=base_raw,
+    )
+    runner_threshold = MonteCarloRunner(threshold_override_scenario, price_history=demo_history)
+    threshold_variants = runner_threshold.resolve_strategies()
+    assert len(threshold_variants) == 1
+    assert threshold_variants[0].overrides["portfolio"]["rank"]["n"] == 999
+
+    top_n_override_scenario = MonteCarloScenario(
+        name="mc_mode_override_top_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["top_n"],
+                    },
+                    "portfolio.rank.n": {
+                        "dist": "categorical",
+                        "values": [999],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "threshold": 0.5},
+            },
+        },
+    )
+    runner_top_n = MonteCarloRunner(top_n_override_scenario, price_history=demo_history)
+    with pytest.raises(ValueError) as exc_info:
+        runner_top_n.resolve_strategies()
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+
+
+def test_runner_sampled_inclusion_only_override_rejects_inherited_oversized_n() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    scenario = MonteCarloScenario(
+        name="mc_inclusion_only_inherited_n",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "two_layer",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 3,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "max_rejection_attempts": 3,
+                "sampling": {
+                    "portfolio.rank.inclusion_approach": {
+                        "dist": "categorical",
+                        "values": ["top_n"],
+                    },
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {
+                "selection_mode": "rank",
+                "rank": {"inclusion_approach": "threshold", "n": 999, "threshold": 0.5},
+            },
+        },
+    )
+    runner = MonteCarloRunner(scenario, price_history=demo_history)
+    with pytest.raises(ValueError) as exc_info:
+        runner.resolve_strategies()
+    message = str(exc_info.value)
+    assert "999" in message
+    assert "20" in message
+    assert "universe" in message.lower()
+
+
+def test_runner_investable_count_matches_selection_universe_with_low_coverage_fallback() -> None:
+    from trend_analysis.stages.selection import _resolve_risk_free_column
+
+    dates = pd.date_range("2020-01-31", periods=8, freq="ME")
+    history = pd.DataFrame(
+        {
+            "Date": dates,
+            "Mgr_01": np.linspace(100.0, 105.0, len(dates)),
+            "Mgr_02": np.linspace(100.0, 106.0, len(dates)),
+            "Mgr_03": np.linspace(100.0, 104.0, len(dates)),
+            "LOW_COVERAGE_RF": [100.0, 100.01, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan],
+            "SPX": np.linspace(100.0, 108.0, len(dates)),
+        }
+    )
+    base_config = _base_config()
+    base_config["data"].pop("risk_free_column", None)
+    base_config["data"]["allow_risk_free_fallback"] = True
+    base_config["benchmarks"] = {"spx": "SPX"}
+    runner = MonteCarloRunner(_scenario("two_layer"), base_config=base_config)
+
+    investable = runner._investable_column_count(history)
+    _rf_col, fund_cols, _source = _resolve_risk_free_column(
+        history,
+        date_col="Date",
+        indices_list=["SPX"],
+        risk_free_column=None,
+        allow_risk_free_fallback=True,
+    )
+    assert investable == len(fund_cols)
+    assert "LOW_COVERAGE_RF" not in fund_cols
+
+
 def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1493,7 +1787,10 @@ def test_runner_sampled_top_n_mixed_distribution_replays_feasible_value(
             }
         },
         return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
-        raw={"data": {"risk_free_column": "RF"}},
+        raw={
+            "data": {"risk_free_column": "RF"},
+            "portfolio": {"selection_mode": "rank"},
+        },
     )
     runner = MonteCarloRunner(scenario, price_history=demo_history)
 
@@ -1754,6 +2051,112 @@ def test_run_mixture_deterministic() -> None:
     frame1 = _sorted_frame(build_results_frame(evals1))
     frame2 = _sorted_frame(build_results_frame(evals2))
     pd.testing.assert_frame_equal(frame1, frame2)
+
+
+def test_coerce_strategy_set_accepts_null_sampled_seed() -> None:
+    scenario = MonteCarloScenario(
+        name="mc_null_sampled_seed",
+        base_config="config/defaults.yml",
+        monte_carlo={
+            "mode": "mixture",
+            "n_paths": 1,
+            "horizon_years": 1.0,
+            "frequency": "M",
+            "seed": 1,
+        },
+        strategy_set={
+            "sampled": {
+                "enabled": True,
+                "n_strategies": 1,
+                "seed": None,
+                "sampling": {
+                    "portfolio.max_turnover": {
+                        "dist": "uniform",
+                        "low": 0.1,
+                        "high": 0.2,
+                    }
+                },
+            }
+        },
+        return_model={"kind": "stationary_bootstrap", "params": {"block_size": 3}},
+    )
+    assert scenario.strategy_set is not None
+    sampled = scenario.strategy_set["sampled"]
+    assert isinstance(sampled, Mapping)
+    assert sampled["seed"] is None
+
+
+def test_runner_sampled_seed_null_matches_omitted_and_explicit_master() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    omitted = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(),
+        price_history=demo_history,
+    )
+    null_seed = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=None),
+        price_history=demo_history,
+    )
+    explicit = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=12345),
+        price_history=demo_history,
+    )
+
+    assert _sampled_turnover_overrides(omitted) == _sampled_turnover_overrides(null_seed)
+    assert _sampled_turnover_overrides(omitted) == _sampled_turnover_overrides(explicit)
+
+
+def test_runner_sampled_seed_zero_distinct_from_master_seed() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    master = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(),
+        price_history=demo_history,
+    )
+    zero = MonteCarloRunner(
+        _hf_equity_ls_mixture_sampled_scenario(sampled_seed=0),
+        price_history=demo_history,
+    )
+
+    master_variants = _sampled_turnover_overrides(master)
+    zero_variants = _sampled_turnover_overrides(zero)
+    assert master_variants != zero_variants
+
+
+def test_mixture_null_and_omitted_sampled_seed_reproducible_across_jobs() -> None:
+    from trend_analysis.monte_carlo.history import load_price_history
+
+    demo_history = load_price_history(Path("demo/demo_returns.csv"))
+    omitted_scenario = _hf_equity_ls_mixture_sampled_scenario()
+    null_scenario = _hf_equity_ls_mixture_sampled_scenario(sampled_seed=None)
+
+    omitted_runner = MonteCarloRunner(omitted_scenario, price_history=demo_history)
+    null_runner_a = MonteCarloRunner(null_scenario, price_history=demo_history)
+    null_runner_b = MonteCarloRunner(null_scenario, price_history=demo_history)
+    omitted_overrides = _sampled_turnover_overrides(omitted_runner)
+    null_overrides_a = _sampled_turnover_overrides(null_runner_a)
+    null_overrides_b = _sampled_turnover_overrides(null_runner_b)
+    assert null_overrides_a == null_overrides_b
+    assert omitted_overrides == null_overrides_a
+
+    for jobs in (1, 2):
+        omitted_run_a = _mixture_metric_slice(
+            _mixture_results_frame(omitted_scenario, jobs=jobs, price_history=demo_history)
+        )
+        omitted_run_b = _mixture_metric_slice(
+            _mixture_results_frame(omitted_scenario, jobs=jobs, price_history=demo_history)
+        )
+        null_run_a = _mixture_metric_slice(
+            _mixture_results_frame(null_scenario, jobs=jobs, price_history=demo_history)
+        )
+        null_run_b = _mixture_metric_slice(
+            _mixture_results_frame(null_scenario, jobs=jobs, price_history=demo_history)
+        )
+        pd.testing.assert_frame_equal(omitted_run_a, omitted_run_b)
+        pd.testing.assert_frame_equal(null_run_a, null_run_b)
+        pd.testing.assert_frame_equal(omitted_run_a, null_run_a)
 
 
 def test_run_mixture_uses_shared_bulk_generation_when_path_seeds_match_base(
@@ -3004,6 +3407,14 @@ def test_nav_user_weighted_named_regression_fails_when_returns_omitted(
     """Deliberate-break guard: pre-fix passes only net_returns (None) into NAV extraction."""
 
     original = MonteCarloRunner._extract_nav_series
+    original_run_sim = runner_module.run_simulation
+
+    def equal_weight_portfolio_run(*args: Any, **kwargs: Any) -> RunResult:
+        res = original_run_sim(*args, **kwargs)
+        equal_weight = res.details.get("portfolio_equal_weight_combined")
+        if isinstance(equal_weight, pd.Series):
+            res.portfolio = equal_weight
+        return res
 
     def legacy_nav_extract(
         self: MonteCarloRunner,
@@ -3015,6 +3426,7 @@ def test_nav_user_weighted_named_regression_fails_when_returns_omitted(
         # Ignore the explicit user-weighted stream; mirror returns=net_returns only.
         return original(self, run_result, context, returns=None)
 
+    monkeypatch.setattr(runner_module, "run_simulation", equal_weight_portfolio_run)
     monkeypatch.setattr(MonteCarloRunner, "_extract_nav_series", legacy_nav_extract)
     results, sim_runs = _run_weighted_nav_scenario()
     with pytest.raises(AssertionError, match="Series are different"):

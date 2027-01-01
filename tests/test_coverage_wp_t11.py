@@ -17,7 +17,11 @@ import pytest
 import trend.cli as cli
 import trend.cli_support as cli_support
 import trend.commands.report_export as report_export
-from trend.cli_helpers import _apply_trend_spec_preset, _apply_universe_mask, _attach_universe_paths
+from trend.cli_helpers import (
+    _apply_trend_spec_preset,
+    _apply_universe_mask,
+    _attach_universe_paths,
+)
 from trend.cli_support import check_environment, extract_cache_stats, find_prior_run
 from trend.commands.llm_support import _resolve_llm_provider_config
 from trend.commands.report_export import (
@@ -320,14 +324,37 @@ def test_report_pipeline_diagnostic(
     calls: list[tuple[Any, ...]] = []
     monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: calls.append((a, k)))
     diag = DiagnosticPayload(
-        reason_code="SKIP1", message="no data", context={"a": 1, 2: "bad"}  # type: ignore[dict-item]
+        reason_code="PIPELINE_SAMPLE_WINDOW_EMPTY",
+        message="no data",
+        context={"a": 1, 2: "bad"},  # type: ignore[dict-item]
     )
     _report_pipeline_diagnostic(diag, structured_log=True, run_id="run9")
     err = capsys.readouterr()
-    assert err.out == "Pipeline skipped (SKIP1): no data\n" and err.err == ""
+    assert err.out == "Pipeline skipped (PIPELINE_SAMPLE_WINDOW_EMPTY): no data\n" and err.err == ""
     assert len(calls) == 1
     assert calls[0][0] == (True, "run9", "pipeline_diagnostic", "no data")
-    assert calls[0][1] == {"reason_code": "SKIP1", "a": 1}
+    assert calls[0][1] == {
+        "level": "ERROR",
+        "reason_code": "PIPELINE_SAMPLE_WINDOW_EMPTY",
+        "severity": "failure",
+        "a": 1,
+    }
+
+
+def test_report_pipeline_diagnostic_non_hard_reason_logs_info_severity(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(report_export, "maybe_log_step", lambda *a, **k: calls.append((a, k)))
+    diag = DiagnosticPayload(reason_code="VALIDATION_FAILED", message="soft skip")
+    _report_pipeline_diagnostic(diag, structured_log=True, run_id="run-soft")
+    assert capsys.readouterr().out.startswith("Pipeline skipped (VALIDATION_FAILED):")
+    assert len(calls) == 1
+    assert calls[0][1] == {
+        "level": "INFO",
+        "reason_code": "VALIDATION_FAILED",
+        "severity": "info",
+    }
 
 
 def test_resolve_export_artifact_paths_dedup() -> None:

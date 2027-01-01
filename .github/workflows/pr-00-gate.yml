@@ -102,7 +102,7 @@ jobs:
 
       - name: Classify changed paths
         id: classify
-        uses: stranske/Workflows/.github/actions/path-classifier@40e80e510f61e81f5612064b035a77e9b8d28756
+        uses: ./.github/actions/path-classifier
         with:
           force-full: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'verify:full') || github.event_name == 'schedule' }}
 
@@ -128,7 +128,7 @@ jobs:
       }}
     uses: stranske/Workflows/.github/workflows/reusable-10-ci-python.yml@main
     with:
-      python-versions: '["3.13", "3.14"]'
+      python-versions: '["3.13", "3.14", "3.15"]'
       primary-python-version: '3.14'
       coverage-python-version: '3.14'
       coverage-min: "80"
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: "pip"
@@ -202,7 +202,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: "pip"
@@ -235,7 +235,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: "pip"
@@ -265,6 +265,29 @@ jobs:
             tests/test_cli_mc.py::test_mc_viz_routes_selected_charts_and_exports_requested_formats \
             tests/golden/test_demo.py::TestDemoGoldenMaster::test_demo_pipeline_end_to_end
 
+  github-scripts-tests:
+    name: github scripts tests
+    needs: detect
+    if: ${{ needs.detect.outputs.is_docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+
+      # Most of these scripts arrive through the Workflows template sync. Tests here cover how this
+      # repository relies on them; behavior that Workflows already tests stays there, because a
+      # local copy goes stale when the script changes.
+      - name: Run github script tests
+        run: node --test --test-timeout=60000 .github/scripts/__tests__/*.test.js
+
   config-coverage:
     name: Config Coverage Check
     needs: detect
@@ -277,7 +300,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: "pip"
@@ -316,6 +339,7 @@ jobs:
         "xdist-loadgroup-matrix",
         "llm-deps",
         "legacy-surface",
+        "github-scripts-tests",
         "config-coverage",
         "generated-delivery-seal",
       ]
@@ -346,6 +370,7 @@ jobs:
           XDIST_LOADGROUP_RESULT: ${{ needs.xdist-loadgroup-matrix.result || 'skipped' }}
           LLM_DEPS_RESULT: ${{ needs.llm-deps.result || 'skipped' }}
           LEGACY_SURFACE_RESULT: ${{ needs.legacy-surface.result || 'skipped' }}
+          SCRIPT_TESTS_RESULT: ${{ needs.github-scripts-tests.result || 'skipped' }}
           CONFIG_COV_RESULT: ${{ needs.config-coverage.result || 'skipped' }}
         run: |
           set -euo pipefail
@@ -354,6 +379,7 @@ jobs:
           xdist_result="${XDIST_LOADGROUP_RESULT:-skipped}"
           llm_deps_result="${LLM_DEPS_RESULT:-skipped}"
           legacy_surface_result="${LEGACY_SURFACE_RESULT:-skipped}"
+          script_tests_result="${SCRIPT_TESTS_RESULT:-skipped}"
           config_cov_result="${CONFIG_COV_RESULT:-skipped}"
           state="success"
           description="All checks passed"
@@ -440,6 +466,28 @@ jobs:
               *)
                 state="pending"
                 description="Legacy surface contract status unknown"
+                ;;
+            esac
+          fi
+
+          # Check the .github/scripts Node tests.
+          if [ "$state" = "success" ]; then
+            case "$script_tests_result" in
+              success)
+                ;;
+              failure)
+                state="failure"
+                description="github scripts tests failed"
+                ;;
+              cancelled)
+                state="error"
+                description="github scripts tests were cancelled"
+                ;;
+              skipped)
+                ;;
+              *)
+                state="pending"
+                description="github scripts tests status unknown"
                 ;;
             esac
           fi

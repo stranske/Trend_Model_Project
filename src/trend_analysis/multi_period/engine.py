@@ -15,7 +15,9 @@ multi-period run path. When ``cfg.portfolio.policy == 'threshold_hold'`` we:
     existing result schema expected by exporters/tests.
 """
 
-from __future__ import annotations  # mypy: ignore-errors
+# mypy: ignore-errors
+
+from __future__ import annotations
 
 import hashlib
 import inspect
@@ -61,7 +63,7 @@ from ..pipeline_runner import _run_analysis_with_diagnostics
 from ..portfolio import apply_weight_policy
 from ..rebalancing import apply_rebalancing_strategies
 from ..regimes import compute_regimes, normalise_settings
-from ..risk import periods_per_year_from_code
+from ..risk import RiskWindow, periods_per_year_from_code, realised_volatility
 from ..schedules import get_rebalance_dates
 from ..stages.portfolio import _compute_stats
 from ..stages.preprocessing import (
@@ -737,6 +739,87 @@ def _coerce_export_turnover_scalar(result: Mapping[str, Any]) -> None:
         numeric = pd.to_numeric(turnover_payload, errors="coerce").fillna(0.0)
         scalar_turnover = float(numeric.max()) if not numeric.empty else 0.0
     cast(dict[str, Any], result)["turnover"] = scalar_turnover
+
+
+def _risk_exposure_from_payload(res_dict: Mapping[str, Any]) -> float:
+    """Return volatility-target exposure from a pipeline period payload."""
+
+    risk_diag = res_dict.get("risk_diagnostics")
+    if not isinstance(risk_diag, Mapping):
+        return 1.0
+    raw = risk_diag.get("exposure", 1.0)
+    if isinstance(raw, (int, float, np.floating)):
+        candidate = float(raw)
+        if np.isfinite(candidate):
+            return float(np.clip(candidate, 0.0, 1.0))
+    return 1.0
+
+
+def _patch_signal_warmup_intended_weight_fallback(
+    res_dict: dict[str, Any], effective_w: pd.Series, *, eps: float
+) -> None:
+    """Align warmup diagnostics when published weights use the MP fallback."""
+
+    warmup = res_dict.get("signal_warmup")
+    if not isinstance(warmup, Mapping):
+        return
+    invested = float(effective_w.abs().sum())
+    if invested <= eps:
+        return
+    patched = dict(warmup)
+    patched["all_cash"] = False
+    outcome = (
+        "Published weights use the intended holdings scaled for the volatility "
+        "target because trend signals were not applied."
+    )
+    message = str(patched.get("message", ""))
+    cash_outcome = "The portfolio is held entirely in cash."
+    if cash_outcome in message:
+        patched["message"] = message.replace(cash_outcome, outcome, 1)
+    else:
+        patched["message"] = f"{message.strip()} {outcome}".strip()
+    res_dict["signal_warmup"] = patched
+
+
+def _risk_window_spec(
+    risk_window: Mapping[str, Any] | None,
+    *,
+    fallback_length: int = 12,
+) -> RiskWindow:
+    window_cfg = dict(risk_window or {})
+    try:
+        window_length = int(window_cfg.get("length", fallback_length))
+    except (TypeError, ValueError):
+        window_length = fallback_length
+    if window_length <= 0:
+        window_length = max(fallback_length, 1)
+    decay_mode = str(window_cfg.get("decay", "simple"))
+    lambda_value = window_cfg.get("lambda", window_cfg.get("ewma_lambda", 0.94))
+    try:
+        ewma_lambda = float(lambda_value)
+    except (TypeError, ValueError):
+        ewma_lambda = 0.94
+    return RiskWindow(length=window_length, decay=decay_mode, ewma_lambda=ewma_lambda)
+
+
+def _refresh_portfolio_volatility_diagnostic(
+    res_dict: dict[str, Any],
+    user_returns: pd.Series,
+    *,
+    risk_window: Mapping[str, Any] | None,
+    periods_per_year: int,
+) -> None:
+    """Recompute portfolio volatility from the published user-return series."""
+
+    risk_diag = res_dict.get("risk_diagnostics")
+    if not isinstance(risk_diag, dict) or user_returns.empty:
+        return
+    window_spec = _risk_window_spec(risk_window, fallback_length=max(len(user_returns), 1))
+    risk_diag["portfolio_volatility"] = realised_volatility(
+        user_returns.to_frame("portfolio"),
+        window_spec,
+        periods_per_year=float(periods_per_year),
+    )["portfolio"]
 
 
 def _assemble_period_result(
@@ -1641,6 +1724,7 @@ def _build_rebalance_frame(
     ensure_zscore_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
     apply_policy_to_weights_fn: Callable[[pd.DataFrame, pd.Series | None], pd.Series],
     winsorise_settings: Mapping[str, Any] | None = None,
+    fallback_exposure: float = 1.0,
 ) -> pd.DataFrame | None:
     try:
         rebalance_freq = str(cfg.portfolio.get("rebalance_freq", "") or "").strip()
@@ -1648,6 +1732,10 @@ def _build_rebalance_frame(
         rebalance_freq = ""
     if not rebalance_freq or out_df.empty:
         return None
+
+    exposure = (
+        float(np.clip(fallback_exposure, 0.0, 1.0)) if np.isfinite(fallback_exposure) else 1.0
+    )
 
     try:
         schedule = get_rebalance_dates(out_df.index, rebalance_freq)
@@ -1681,6 +1769,8 @@ def _build_rebalance_frame(
                         )
                     if weighting_scheme == "custom":
                         w_series = effective_w.reindex(realised_holdings).fillna(0.0)
+                        if 0.0 < exposure < 1.0:
+                            w_series = w_series / exposure
                     elif use_risk_weighting and risk_weight_engine is not None:
                         prepared = _prepare_returns_frame(rolling_window)
                         cov = prepared.cov()
@@ -1717,6 +1807,9 @@ def _build_rebalance_frame(
                     total = float(bounded.sum())
                     if total > 1e-12 and abs(total - 1.0) <= 1e-8:
                         bounded = bounded / total
+                    if exposure != 1.0:
+                        bounded = bounded * exposure
+                        bounded = bounded[bounded.abs() > 1e-12]
                     w_row = bounded
                     prev_reb_w = w_row
                 except Exception:  # pragma: no cover - best-effort only
@@ -4372,8 +4465,11 @@ def _run_threshold_hold_multi_periods(
 
         # Some pipeline fallbacks can yield a populated-but-zero weight mapping.
         # Treat that as unusable and fall back to the intended weights.
-        if used_pipeline_weights and effective_w.abs().sum() <= eps:
-            effective_w = final_w.copy()
+        used_intended_weight_fallback = used_pipeline_weights and effective_w.empty
+        fallback_exposure = 1.0
+        if used_intended_weight_fallback:
+            fallback_exposure = _risk_exposure_from_payload(res_dict)
+            effective_w = final_w.copy() * fallback_exposure
             effective_w = effective_w[effective_w.abs() > eps]
             if drop_cols:
                 effective_w = effective_w.drop(labels=list(drop_cols), errors="ignore")
@@ -4383,6 +4479,7 @@ def _run_threshold_hold_multi_periods(
                     labels=[c for c in effective_w.index if str(c) not in manual_set],
                     errors="ignore",
                 )
+            _patch_signal_warmup_intended_weight_fallback(res_dict, effective_w, eps=eps)
 
         # Enforce max_funds contract on realised holdings.
         # This guards against any upstream components returning extra positions.
@@ -4390,7 +4487,8 @@ def _run_threshold_hold_multi_periods(
             keep = effective_w.abs().sort_values(ascending=False).head(max_funds).index
             effective_w = effective_w.reindex(keep)
 
-        if not effective_w.empty:
+        # The fallback weights are already decimal and must retain their exposure.
+        if not used_intended_weight_fallback and not effective_w.empty:
             total = float(effective_w.sum())
             if total > eps:
                 # Pipeline weights are often expressed in percent (sum≈100).
@@ -4525,14 +4623,30 @@ def _run_threshold_hold_multi_periods(
             ensure_zscore_fn=_ensure_zscore,
             apply_policy_to_weights_fn=_apply_policy_to_weights,
             winsorise_settings=winsorise_settings,
+            fallback_exposure=fallback_exposure,
         )
         if rebalance_frame is not None:
             res_dict["rebalance_weights"] = rebalance_frame
 
-        if rebalance_frame is not None and not rebalance_frame.empty:
+        weights_for_returns = rebalance_frame
+        if weights_for_returns is None or weights_for_returns.empty:
+            out_probe = res_dict.get("out_sample_scaled")
+            if (
+                isinstance(out_probe, pd.DataFrame)
+                and not out_probe.empty
+                and not effective_w.empty
+            ):
+                static_row = effective_w.reindex(out_probe.columns, fill_value=0.0)
+                weights_for_returns = pd.DataFrame(
+                    [static_row.to_dict()],
+                    index=pd.DatetimeIndex([out_probe.index[0]]),
+                )
+                weights_for_returns.index.name = "rebalance_date"
+
+        if weights_for_returns is not None and not weights_for_returns.empty:
             out_scaled = res_dict.get("out_sample_scaled")
             if isinstance(out_scaled, pd.DataFrame) and not out_scaled.empty:
-                weights_by_date = rebalance_frame.reindex(out_scaled.index).ffill().fillna(0.0)
+                weights_by_date = weights_for_returns.reindex(out_scaled.index).ffill().fillna(0.0)
                 weights_by_date = weights_by_date.reindex(
                     columns=out_scaled.columns, fill_value=0.0
                 )
@@ -4552,26 +4666,32 @@ def _run_threshold_hold_multi_periods(
                     rf_out.reindex(out_scaled.index).fillna(0.0) * cash_weight_series
                 )
                 res_dict["portfolio_user_weight"] = rebalance_returns
-                res_dict["weights_user_weight"] = rebalance_frame
+                res_dict["weights_user_weight"] = weights_for_returns
 
                 res_dict["out_user_stats"] = _compute_stats(
                     pd.DataFrame({"user": rebalance_returns}),
                     rf_out,
                     periods_per_year=periods_per_year,
                 )["user"]
+                _refresh_portfolio_volatility_diagnostic(
+                    res_dict,
+                    rebalance_returns,
+                    risk_window=cfg.vol_adjust.get("window"),
+                    periods_per_year=periods_per_year,
+                )
 
                 out_raw = out_df.reindex(columns=out_scaled.columns)
                 if isinstance(out_raw, pd.DataFrame) and not out_raw.empty:
-                    weights_raw = rebalance_frame.reindex(out_raw.index).ffill().fillna(0.0)
+                    weights_raw = weights_for_returns.reindex(out_raw.index).ffill().fillna(0.0)
                     weights_raw = weights_raw.reindex(columns=out_raw.columns, fill_value=0.0)
                     rebalance_raw = (out_raw * weights_raw).sum(axis=1)
-                    rebalance_raw = rebalance_raw + (
-                        rf_out.reindex(out_raw.index).fillna(0.0) * cash_weight_series
-                    )
+                    rf_raw = rf_out.reindex(out_raw.index).fillna(0.0)
+                    cash_raw = cash_weight_series.reindex(out_raw.index).ffill().fillna(0.0)
+                    rebalance_raw = rebalance_raw + (rf_raw * cash_raw)
                     res_dict["portfolio_user_weight_raw"] = rebalance_raw
                     res_dict["out_user_stats_raw"] = _compute_stats(
                         pd.DataFrame({"user": rebalance_raw}),
-                        rf_out,
+                        rf_raw,
                         periods_per_year=periods_per_year,
                     )["user"]
 

@@ -126,6 +126,7 @@ def test_validate_effective_mc_scenario_delegates_to_validate_mc_scenario(
 
 def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None:
     import yaml
+
     from trend.mc import commands as mc_commands
 
     scenario = MonteCarloScenario(
@@ -151,6 +152,124 @@ def test_validate_effective_mc_scenario_reports_invalid_session_rank_n() -> None
 
     assert result["ok"] is False
     assert any("top_n must be a positive integer" in error for error in result["errors"])
+
+
+def test_validate_effective_mc_scenario_allows_runner_generated_cash_column() -> None:
+    from trend.mc import commands as mc_commands
+    from trend_analysis.config.ui_mapping import build_config_from_ui_state
+    from trend_analysis.monte_carlo.registry import load_scenario
+
+    scenario = MonteCarloScenario(
+        name="cash_override_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=MonteCarloSettings(
+            mode="two_layer",
+            n_paths=1,
+            horizon_years=2,
+            frequency="M",
+            seed=1,
+            jobs=1,
+        ),
+        raw={
+            "data": {"risk_free_column": "CASH", "allow_risk_free_fallback": False},
+            "metrics": {"rf_override_enabled": True, "rf_rate_annual": 0.03},
+        },
+    )
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    returns = pd.DataFrame(
+        {"FundA": [0.01] * len(dates), "FundB": [0.005] * len(dates)},
+        index=dates,
+    )
+    price_history = (1.0 + returns).cumprod() * 100.0
+
+    # Standalone scenario (base_config=None): preset CASH + rf_override_enabled is valid.
+    standalone_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        price_history=price_history,
+    )
+    assert standalone_result["ok"] is True
+    assert standalone_result["errors"] == []
+
+    # Standalone scenario (base_config=None) without rf_override_enabled must fail preflight.
+    standalone_disabled = MonteCarloScenario(
+        name="cash_override_disabled_check",
+        base_config=Path("config/defaults.yml"),
+        monte_carlo=scenario.monte_carlo,
+        raw={
+            "data": {"risk_free_column": "CASH", "allow_risk_free_fallback": False},
+            "metrics": {"rf_override_enabled": False},
+        },
+    )
+    standalone_disabled_result = mc_commands.validate_effective_mc_scenario(
+        standalone_disabled,
+        price_history=price_history,
+    )
+    assert standalone_disabled_result["ok"] is False
+    assert any("CASH" in err for err in standalone_disabled_result["errors"])
+
+    # Standalone preset requiring RF must fail preflight when history only has TBill.
+    tbill_history = price_history.assign(TBill=(1.0 + pd.Series(0.001, index=dates)).cumprod())
+    hf_scenario = load_scenario("hf_equity_ls_10y")
+    standalone_missing_rf = mc_commands.validate_effective_mc_scenario(
+        hf_scenario,
+        price_history=tbill_history,
+    )
+    assert standalone_missing_rf["ok"] is False
+    assert any(
+        "Configured risk-free column 'RF' was not found in the dataset" in err and "TBill" in err
+        for err in standalone_missing_rf["errors"]
+    )
+
+    # Caller-supplied session config with CASH + rf_override_enabled=True is valid.
+    session_config = build_config_from_ui_state(
+        returns=returns,
+        model_state={
+            "metric_weights": {"sharpe": 1.0},
+            "selection_count": 2,
+            "multi_period_frequency": "M",
+            "lookback_periods": 6,
+            "evaluation_periods": 3,
+            "max_weight": 0.5,
+            "risk_free_column": "CASH",
+            "rf_override_enabled": True,
+            "rf_rate_annual": 0.03,
+        },
+        benchmark=None,
+        frequency="M",
+        csv_path=None,
+    )
+    enabled_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        base_config=session_config,
+        price_history=price_history,
+    )
+    assert enabled_result["ok"] is True
+    assert enabled_result["errors"] == []
+    assert (
+        mc_commands.validate_mc_risk_free_history(
+            scenario,
+            base_config=session_config,
+            price_history=price_history,
+        )
+        == []
+    )
+
+    # Without rf_override_enabled, CASH is not injected and must still be rejected.
+    disabled_config = session_config.model_copy(
+        update={
+            "metrics": {
+                **dict(session_config.metrics),
+                "rf_override_enabled": False,
+            }
+        }
+    )
+    disabled_result = mc_commands.validate_effective_mc_scenario(
+        scenario,
+        base_config=disabled_config,
+        price_history=price_history,
+    )
+    assert disabled_result["ok"] is False
+    assert any("CASH" in err for err in disabled_result["errors"])
 
 
 def test_streamlit_mc_validation_uses_canonical_preflight() -> None:
@@ -758,6 +877,57 @@ def test_mc_cost_preflight_rejects_before_execution(
     assert rc == 1
     stderr = capsys.readouterr().err
     assert "costs:" in stderr and field in stderr
+    assert set(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("frequency", ["W", "Y"])
+@pytest.mark.parametrize(
+    "return_model_kind",
+    ["stationary_bootstrap", "regime_bootstrap"],
+)
+@pytest.mark.parametrize("command", [("validate",), ("run", "--dry-run")])
+def test_mc_frequency_preflight_rejects_weekly_and_annual_before_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    frequency: str,
+    return_model_kind: str,
+    command: tuple[str, ...],
+) -> None:
+    scenario_path = tmp_path / f"invalid-frequency-{frequency}-{return_model_kind}.yml"
+    scenario_path.write_text(
+        f"""
+scenario:
+  name: mc_frequency_preflight
+  description: Unsupported cadence
+
+base_config: config/defaults.yml
+
+monte_carlo:
+  mode: two_layer
+  n_paths: 1
+  horizon_years: 1.0
+  frequency: {frequency}
+  seed: 7
+
+return_model:
+  kind: {return_model_kind}
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    before = set(tmp_path.rglob("*"))
+
+    def _unexpected(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("execution/output must not occur after failed frequency preflight")
+
+    monkeypatch.setattr(runner_module.MonteCarloRunner, "run", _unexpected)
+    monkeypatch.setattr("trend.mc.commands.export_results", _unexpected)
+    rc = cli.main(
+        ["mc", *command, *(["--scenario"] if command[0] == "run" else []), str(scenario_path)]
+    )
+    assert rc == 1
+    stderr = capsys.readouterr().err
+    assert "monte_carlo.frequency" in stderr
     assert set(tmp_path.rglob("*")) == before
 
 
@@ -1804,23 +1974,16 @@ def test_audit_documented_cost_fragment_reaches_cli_preflight(
 
     import yaml
 
-    from tests.monte_carlo.test_monte_carlo_docs_schema import DOC_PATH, _yaml_blocks
+    from tests.monte_carlo.test_monte_carlo_docs_schema import (
+        DOC_PATH,
+        _path_export_example_payload,
+    )
 
-    fragments = []
-    for index, block in enumerate(_yaml_blocks(DOC_PATH.read_text()), start=1):
-        try:
-            fragments.append(yaml.safe_load(block))
-        except yaml.YAMLError as exc:
-            pytest.fail(f"{DOC_PATH}: YAML block {index} failed to parse: {exc}")
-    costs = [
-        block["costs"]
-        for block in fragments
-        if isinstance(block, dict)
-        and isinstance(block.get("costs"), dict)
-        and block["costs"].get("kind") == "regime_stochastic"
-    ]
-    assert len(costs) == 1, f"{DOC_PATH}: expected one costs fragment, found {len(costs)}"
-    payload = copy.deepcopy(costs[0])
+    documented = _path_export_example_payload(DOC_PATH.read_text(encoding="utf-8"))
+    costs = documented.get("costs")
+    assert isinstance(costs, dict), f"{DOC_PATH}: path-export example missing costs"
+    assert costs.get("kind") == "regime_stochastic"
+    payload = copy.deepcopy(costs)
     assert isinstance(payload.get("calm"), dict), f"{DOC_PATH}: costs.calm must be a mapping"
     assert "trade_cost_bps" in payload["calm"], f"{DOC_PATH}: missing calm.trade_cost_bps"
     if invalid:

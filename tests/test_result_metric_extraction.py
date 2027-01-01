@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from trend_analysis.llm.result_metrics import (
     MetricEntry,
@@ -216,3 +217,42 @@ def test_format_metric_catalog_defaults_missing_source() -> None:
 
     assert "risk_diagnostics.turnover" in catalog
     assert "[from unknown]" in catalog
+
+
+def test_opening_turnover_is_not_diluted_by_padded_months() -> None:
+    dates = pd.date_range("2024-01-31", periods=12, freq="ME")
+    padded = pd.Series([0.8] + [0.0] * 11, index=dates, name="turnover")
+    dated = pd.Series([0.8], index=pd.DatetimeIndex([dates[0]]), name="turnover")
+
+    top_level_result = {
+        "turnover": padded,
+        "risk_diagnostics": {"turnover": dated},
+    }
+    details_result = {
+        "details": {
+            "turnover": padded,
+            "risk_diagnostics": {"turnover": dated},
+        }
+    }
+    mixed_result = {
+        "turnover": padded,
+        "details": {"risk_diagnostics": {"turnover": dated}},
+    }
+
+    for result in (top_level_result, details_result, mixed_result):
+        entries = {entry.path: entry for entry in extract_metric_catalog(result)}
+        assert entries["turnover.latest"].value == pytest.approx(0.8)
+        assert entries["turnover.mean"].value == pytest.approx(0.8)
+        assert entries["turnover.latest"].source == "turnover_series"
+        assert entries["turnover.mean"].source == "turnover_series"
+
+
+def test_turnover_series_without_diagnostics_is_summarised_as_before() -> None:
+    result = {"turnover": pd.Series([0.05, 0.1, 0.2])}
+
+    entries = {entry.path: entry for entry in extract_metric_catalog(result)}
+
+    assert entries["turnover.latest"].value == pytest.approx(0.2)
+    assert entries["turnover.mean"].value == pytest.approx((0.05 + 0.1 + 0.2) / 3)
+    assert entries["turnover.latest"].source == "turnover_series"
+    assert entries["turnover.mean"].source == "turnover_series"

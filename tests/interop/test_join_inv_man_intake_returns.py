@@ -110,6 +110,15 @@ def test_interop_joins_declares_r1_returns_path() -> None:
                 "test_trailing_one_year_matches_the_reports_stated_figure"
             ),
         },
+        {
+            "id": "R3R",
+            "stage": "real_documents",
+            "upstream": "stranske/Inv-Man-Intake",
+            "test": (
+                "tests/interop/test_join_inv_man_intake_real_documents.py::"
+                "test_trailing_three_years_match_the_reports_stated_figure"
+            ),
+        },
     ]
 
 

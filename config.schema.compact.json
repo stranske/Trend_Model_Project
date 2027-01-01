@@ -940,7 +940,7 @@
             },
             "groups": {
               "default": null,
-              "description": "Config option for portfolio.constraints.groups.",
+              "description": "Asset-to-group mapping for group-level exposure caps.",
               "nl_editable": true,
               "properties": {
                 "FundA": {

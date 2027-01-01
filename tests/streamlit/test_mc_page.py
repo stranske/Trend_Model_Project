@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import importlib
 import sys
 import zipfile
@@ -8,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -184,14 +186,17 @@ def test_mc_page_declares_scenario_provenance(monkeypatch: pytest.MonkeyPatch) -
     )
     monkeypatch.setattr(page, "list_scenarios", lambda **_kwargs: [scenario_entry])
     monkeypatch.setattr(page, "load_scenario", lambda _name: _make_scenario("macro"))
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({}, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: ({}, None))
 
     page.render()
 
     assert any("standalone registry scenario" in message for message in stub.info_messages)
     assert stub.page_links == [("pages/1_Data.py", "Open the Data page")]
 
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: ({"base_config": object()}, None))
+    stub.session_state["model_state"] = {}
+    monkeypatch.setattr(
+        page, "_session_runner_kwargs", lambda **_kwargs: ({"base_config": object()}, None)
+    )
     page.render()
 
     assert any(
@@ -355,7 +360,7 @@ def test_completed_run_exports_keep_their_original_provenance(
     monkeypatch.setattr(page, "list_scenarios", lambda **_kwargs: [scenario_entry])
     monkeypatch.setattr(page, "load_scenario", lambda _name: _make_scenario("macro"))
     session_inputs: dict[str, object] = {}
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: (session_inputs, None))
 
     class FakeRunner:
         def __init__(self, _scenario: MonteCarloScenario, **_kwargs: object) -> None:
@@ -464,7 +469,7 @@ def test_validate_uses_same_override_scenario_as_run(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
 
     session_inputs: dict[str, object] = {"base_config": {"session": True}, "price_history": "ph"}
-    monkeypatch.setattr(page, "_session_runner_kwargs", lambda: (session_inputs, None))
+    monkeypatch.setattr(page, "_session_runner_kwargs", lambda **_kwargs: (session_inputs, None))
 
     validation_capture: dict[str, object] = {}
     run_capture: dict[str, object] = {}
@@ -531,6 +536,1023 @@ def test_validate_invalid_costs_before_run(monkeypatch: pytest.MonkeyPatch) -> N
     assert validation["ok"] is False
     assert any("costs:" in error for error in validation["errors"])
     assert stub.warning_messages[-1] == "Validation completed with issues."
+
+
+def _demo_session_state(
+    *,
+    rename_rf_to: str | None = None,
+    selected_risk_free: str | None = "RF",
+) -> dict[str, Any]:
+    root = Path(__file__).resolve().parents[2]
+    returns = pd.read_csv(root / "demo" / "demo_returns.csv", parse_dates=["Date"]).set_index(
+        "Date"
+    )
+    if rename_rf_to:
+        returns = returns.rename(columns={"RF": rename_rf_to})
+    fund_cols = [c for c in returns.columns if c not in {"SPX", selected_risk_free}]
+    return {
+        "returns_df": returns,
+        "schema_meta": {"frequency": "M"},
+        "upload_status": "success",
+        "model_state": {
+            "metric_weights": {"sharpe": 1.0},
+            "selection_count": 10,
+            "multi_period_frequency": "M",
+            "lookback_periods": 12,
+            "evaluation_periods": 3,
+            "max_weight": 0.2,
+        },
+        "analysis_fund_columns": fund_cols,
+        "selected_benchmark": "SPX",
+        "selected_risk_free": selected_risk_free,
+    }
+
+
+def _cap_paths_to_one(page: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_override = page._build_override_scenario
+
+    def _single_path_override(
+        scenario: MonteCarloScenario,
+        *,
+        n_paths: int,
+        horizon_years: int,
+        seed: int | None,
+        jobs: int,
+    ) -> MonteCarloScenario:
+        _ = n_paths
+        return original_override(
+            scenario,
+            n_paths=1,
+            horizon_years=horizon_years,
+            seed=seed,
+            jobs=jobs,
+        )
+
+    monkeypatch.setattr(page, "_build_override_scenario", _single_path_override)
+
+
+def test_tbill_selected_risk_free_reconciles_with_preset_and_runs_real_runner(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.monte_carlo import runner as runner_module
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    observed_rf_configs: list[str | None] = []
+    observed_rf_series: list[tuple[pd.Series, pd.Series]] = []
+    real_run_simulation = runner_module.run_simulation
+
+    def _spy_run_simulation(config: Any, returns: pd.DataFrame) -> Any:
+        observed_rf_configs.append(config.data.get("risk_free_column"))
+        result = real_run_simulation(config, returns)
+        rf_oos = result.details.get("risk_free_out_sample")
+        if isinstance(rf_oos, pd.Series) and not rf_oos.empty:
+            expected = returns.set_index("Date")["TBill"].reindex(rf_oos.index)
+            observed_rf_series.append((rf_oos, expected))
+        return result
+
+    monkeypatch.setattr(runner_module, "run_simulation", _spy_run_simulation)
+
+    stub.session_state.update(_demo_session_state(rename_rf_to="TBill", selected_risk_free="TBill"))
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == "session"
+    assert resolution["effective_column"] == "TBill"
+    assert resolution["preset_column"] == "RF"
+    assert resolution["overrode_preset"] is True
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+
+    results = stub.session_state[page.MC_RESULTS_KEY]
+    assert results is not None
+    # Guard against validation succeeding followed by a missing-RF path error.
+    assert results.errors == []
+    frame = results.results_frame
+    assert frame["path_id"].nunique() == 100
+    assert frame["metric_source"].eq("scenario_cost_net").all()
+    assert np.isfinite(frame["cagr"]).all()
+    assert stub.success_messages[-1] == "Simulation completed."
+    assert stub.error_messages == []
+    assert observed_rf_configs and set(observed_rf_configs) == {"TBill"}
+    assert observed_rf_series
+    for actual_rf, expected_rf in observed_rf_series:
+        pd.testing.assert_series_equal(actual_rf, expected_rf, check_names=False)
+
+
+@pytest.mark.parametrize(("selected_rf", "expected_winner"), [("RF", "session"), (None, "preset")])
+def test_tbill_original_rf_control_validates_and_yields_finite_cagr(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    selected_rf: str | None,
+    expected_winner: str,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    _cap_paths_to_one(page, monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    state = _demo_session_state(selected_risk_free=selected_rf)
+    state["analysis_fund_columns"] = [c for c in state["analysis_fund_columns"] if c != "RF"]
+    stub.session_state.update(state)
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == expected_winner
+    assert resolution["effective_column"] == "RF"
+    assert resolution["overrode_preset"] is False
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+
+    results = stub.session_state[page.MC_RESULTS_KEY]
+    assert results is not None
+    assert results.errors == []
+    assert not results.results_frame.empty
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    assert stub.success_messages[-1] == "Simulation completed."
+
+
+@pytest.mark.parametrize(
+    ("selected_rf", "expected_missing", "expected_winner"),
+    [
+        (None, "RF", "preset"),
+        ("MissingRF", "MissingRF", "session"),
+        ("CASH", "CASH", "session"),
+    ],
+)
+def test_tbill_missing_effective_rf_blocks_run_before_simulation(
+    monkeypatch: pytest.MonkeyPatch,
+    selected_rf: str | None,
+    expected_missing: str,
+    expected_winner: str,
+) -> None:
+    page, stub = _load_page(monkeypatch)
+    stub.session_state.update(
+        _demo_session_state(rename_rf_to="TBill", selected_risk_free=selected_rf)
+    )
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, True]
+
+    button = Mock(wraps=page.st.button)
+    runner_calls: list[Any] = []
+
+    class _RecordingRunner:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            runner_calls.append((_args, _kwargs))
+
+        def run(self, **_kwargs: Any) -> None:
+            runner_calls.append("run")
+
+    monkeypatch.setattr(page.st, "button", button)
+    monkeypatch.setattr(page, "MonteCarloRunner", _RecordingRunner)
+
+    page.render()
+
+    button.assert_any_call("Run simulation", type="primary", disabled=True)
+    assert runner_calls == []
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == expected_winner
+    assert resolution["effective_column"] == expected_missing
+    assert resolution["missing_from_history"] is True
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is False
+    assert any(expected_missing in err for err in validation["errors"])
+    if expected_winner == "preset":
+        assert any("hf_equity_ls_10y" in err for err in validation["errors"])
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert "Simulation completed." not in stub.success_messages
+    assert any(expected_missing in msg for msg in stub.error_messages)
+
+
+def test_tbill_run_checks_curated_risk_free_override_without_validate_click(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.strategy import StrategyVariant
+
+    page, stub = _load_page(monkeypatch)
+    scenario = page.load_scenario("hf_equity_ls_10y")
+    scenario.strategy_set = {
+        "curated": [
+            StrategyVariant(
+                name="RequiresPresetRF",
+                overrides={"data": {"risk_free_column": "RF"}},
+                curated=True,
+            )
+        ]
+    }
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    launch_runner = Mock()
+    monkeypatch.setattr(page, "MonteCarloRunner", launch_runner)
+
+    stub.session_state.update(_demo_session_state(rename_rf_to="TBill", selected_risk_free="TBill"))
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+
+    page.render()
+
+    launch_runner.assert_not_called()
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is False
+    (issue,) = validation["errors"]
+    assert "strategy_set.curated[RequiresPresetRF].data.risk_free_column" in issue
+    assert "Configured risk-free column 'RF' was not found in the dataset" in issue
+    assert stub.session_state[page.MC_LAST_ERROR_KEY] == issue
+    assert f"Simulation blocked by validation: {issue}" in stub.error_messages
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+
+
+def test_tbill_cash_override_allows_runner_generated_cash_column(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    _cap_paths_to_one(page, monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    state = _demo_session_state(rename_rf_to="TBill", selected_risk_free="CASH")
+    state["model_state"]["rf_override_enabled"] = True
+    state["model_state"]["rf_rate_annual"] = 0.03
+    stub.session_state.update(state)
+    stub.selectbox_map["Scenario"] = "hf_equity_ls_10y"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == "session"
+    assert resolution["effective_column"] == "CASH"
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+
+    results = stub.session_state[page.MC_RESULTS_KEY]
+    assert results is not None
+    assert results.errors == []
+    assert not results.results_frame.empty
+    assert np.isfinite(results.results_frame["cagr"]).all()
+    assert stub.error_messages == []
+    assert stub.success_messages[-1] == "Simulation completed."
+
+
+def test_tbill_preset_cash_override_reconciles_and_allows_generated_cash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, stub = _load_page(monkeypatch)
+    base_scenario = page.load_scenario("hf_equity_ls_10y")
+    cash_raw = copy.deepcopy(base_scenario.raw)
+    cash_raw["data"] = {"risk_free_column": "CASH", "allow_risk_free_fallback": False}
+    cash_raw["metrics"] = {"rf_override_enabled": True, "rf_rate_annual": 0.03}
+    cash_scenario = copy.copy(base_scenario)
+    cash_scenario.raw = cash_raw
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name=cash_scenario.name,
+                path=Path("config/scenarios/monte_carlo/hf_equity_ls_10y.yml"),
+                description="Cash override preset",
+                tags=("equity",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: cash_scenario)
+
+    stub.session_state.update(_demo_session_state(rename_rf_to="TBill", selected_risk_free=None))
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, True]
+
+    page.render()
+
+    resolution = stub.session_state[page.MC_RISK_FREE_RESOLUTION_KEY]
+    assert resolution["winner"] == "preset"
+    assert resolution["effective_column"] == "CASH"
+    assert resolution["missing_from_history"] is False
+
+    validation = stub.session_state[page.MC_LAST_VALIDATION_KEY]
+    assert validation["ok"] is True
+    assert validation["errors"] == []
+    assert stub.error_messages == []
+    assert "Validation completed successfully." in stub.success_messages
+
+
+@pytest.mark.parametrize("has_failed_row", [False, True], ids=["empty", "diagnostic-only"])
+def test_tbill_zero_usable_rows_with_path_errors_shows_error_not_fold_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    has_failed_row: bool,
+) -> None:
+    from trend_analysis.monte_carlo.results import (
+        MonteCarloPathError,
+        MonteCarloResults,
+    )
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+
+    missing_rf_error = "Configured risk-free column 'RF' was not found in the dataset"
+    results_frame = pd.DataFrame()
+    if has_failed_row:
+        results_frame = pd.DataFrame(
+            {
+                "strategy": ["Rank_12_Equal_TightTurnover"],
+                "path_id": [1],
+                "reason_code": ["empty_out_of_sample"],
+            }
+        )
+    unusable_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[],
+        errors=[
+            MonteCarloPathError(
+                fold_id=None,
+                path_id=0,
+                strategy_name="Rank_12_Equal_TightTurnover",
+                error_type="ValueError",
+                message=missing_rf_error,
+            )
+        ],
+        results_frame=results_frame,
+        summary_frame=pd.DataFrame(),
+    )
+
+    class FailingPathRunner:
+        def __init__(self, _scenario: MonteCarloScenario, **_kwargs: object) -> None:
+            return None
+
+        def run(self, **_kwargs: object) -> MonteCarloResults:
+            return unusable_results
+
+    monkeypatch.setattr(page, "MonteCarloRunner", FailingPathRunner)
+    stub.button_responses = [True, False]
+
+    page.render()
+
+    assert "Simulation completed." not in stub.success_messages
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert any(missing_rf_error in msg for msg in stub.error_messages)
+    assert not any("selected fold" in msg for msg in stub.warning_messages)
+
+    stub.error_messages.clear()
+    stub.warning_messages.clear()
+    page._render_results(unusable_results, fold_selection="Fold 0")
+    assert any(missing_rf_error in msg for msg in stub.error_messages)
+    assert not any("selected fold" in msg for msg in stub.warning_messages)
+
+
+def _no_funds_cli_setup(
+    tmp_path: Path,
+    *,
+    include_usable: bool = False,
+) -> tuple[MonteCarloScenario, pd.DataFrame]:
+    from trend_analysis.monte_carlo.registry import load_scenario_from_path
+
+    dates = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.DataFrame(
+        {
+            "AssetA": [100.0 * (1.01**i) for i in range(len(dates))],
+            "AssetB": [100.0 * (1.005**i) for i in range(len(dates))],
+        },
+        index=dates,
+    )
+    strategies = ""
+    if include_usable:
+        strategies += """
+    - name: UsableStrategy
+      overrides:
+        portfolio:
+          selection_mode: all"""
+    strategies += """
+    - name: NoFundsStrategy
+      overrides:
+        portfolio:
+          selection_mode: manual
+          manual_list:
+            - NONEXISTENT_FUND"""
+    scenario_name = "mc_partial_success" if include_usable else "mc_all_fail"
+    scenario_path = tmp_path / f"{scenario_name}.yml"
+    scenario_path.write_text(
+        f"""
+scenario:
+  name: {scenario_name}
+  description: Test scenario
+
+base_config: config/defaults.yml
+
+monte_carlo:
+  mode: two_layer
+  n_paths: 2
+  horizon_years: 1.0
+  frequency: M
+  seed: 7
+
+data:
+  allow_risk_free_fallback: true
+strategy_set:
+  curated:{strategies}
+""".strip() + "\n",
+        encoding="utf-8",
+    )
+    return load_scenario_from_path(scenario_path), prices
+
+
+def _cap_paths_and_horizon(
+    page: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    n_paths: int = 2,
+    horizon_years: int = 1,
+    seed: int = 7,
+    jobs: int = 1,
+) -> None:
+    original_override = page._build_override_scenario
+
+    def _override(
+        scenario: MonteCarloScenario,
+        *,
+        n_paths: int = n_paths,
+        horizon_years: int = horizon_years,
+        seed: int | None = seed,
+        jobs: int = jobs,
+    ) -> MonteCarloScenario:
+        _ = (n_paths, horizon_years, seed, jobs)
+        return original_override(
+            scenario,
+            n_paths=2,
+            horizon_years=1,
+            seed=7,
+            jobs=1,
+        )
+
+    monkeypatch.setattr(page, "_build_override_scenario", _override)
+
+
+def test_diagnostic_only_no_funds_run_button_fails_and_clears_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    scenario, prices = _no_funds_cli_setup(tmp_path, include_usable=False)
+    _cap_paths_and_horizon(page, monkeypatch)
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name=scenario.name,
+                path=tmp_path / "mc_all_fail.yml",
+                description="All evaluations fail with no funds selected",
+                tags=("test",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    monkeypatch.setattr(
+        page,
+        "_session_runner_kwargs",
+        lambda **_kwargs: ({"price_history": prices}, None),
+    )
+
+    real_runner_cls = page.MonteCarloRunner
+    captured: dict[str, Any] = {}
+
+    class SpyRunner:
+        def __init__(self, effective: MonteCarloScenario, **kwargs: Any) -> None:
+            self._inner = real_runner_cls(effective, **kwargs)
+
+        def run(self, **kwargs: Any) -> Any:
+            result = self._inner.run(**kwargs)
+            captured["results"] = result
+            return result
+
+    monkeypatch.setattr(page, "MonteCarloRunner", SpyRunner)
+
+    # Pre-populate stored results so we confirm a failed run clears them.
+    stub.session_state[page.MC_RESULTS_KEY] = _sample_results()
+    stub.session_state[page.MC_RESULTS_PROVENANCE_KEY] = "stale provenance"
+    stub.session_state["_mc_download_snapshot"] = ("stale",)
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+
+    page.render()
+
+    raw_results = captured["results"]
+    assert list(raw_results.errors) == []
+    assert len(raw_results.results_frame) == 2
+    assert (raw_results.results_frame["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "_mc_download_snapshot" not in stub.session_state
+    assert "PIPELINE_NO_FUNDS_SELECTED" in str(stub.session_state.get(page.MC_LAST_ERROR_KEY))
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) == [
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED"
+    ]
+    assert "Simulation completed." not in stub.success_messages
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
+    )
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+    # Rerender without clicking Run: still reports diagnostic error and details with no outputs.
+    stub.error_messages.clear()
+    stub.success_messages.clear()
+    stub.write_calls.clear()
+    stub.plotly_calls.clear()
+    stub.dataframes.clear()
+    stub.downloads.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "Simulation completed." not in stub.success_messages
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
+    )
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+
+def test_diagnostic_only_stored_results_without_path_errors_shows_error_not_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.results import MonteCarloResults
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+
+    results_frame = pd.DataFrame(
+        {
+            "strategy": ["NoFundsStrategy", "NoFundsStrategy", "EmptyWindowStrategy"],
+            "path_id": [0, 1, 0],
+            "reason_code": [
+                "PIPELINE_NO_FUNDS_SELECTED",
+                "PIPELINE_NO_FUNDS_SELECTED",
+                "EMPTY_OUT_OF_SAMPLE",
+            ],
+            "sharpe": [float("nan"), float("nan"), float("nan")],
+        }
+    )
+    unusable_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[],
+        errors=[],
+        results_frame=results_frame,
+        summary_frame=pd.DataFrame(),
+    )
+
+    stub.session_state[page.MC_RESULTS_KEY] = unusable_results
+    stub.session_state[page.MC_RESULTS_PROVENANCE_KEY] = "stored provenance"
+    stub.session_state["_mc_download_snapshot"] = ("stale",)
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "_mc_download_snapshot" not in stub.session_state
+    assert "PIPELINE_NO_FUNDS_SELECTED" in str(stub.session_state.get(page.MC_LAST_ERROR_KEY))
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) == [
+        "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE",
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED",
+    ]
+    assert "Simulation completed." not in stub.success_messages
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg
+        and "NoFundsStrategy" in msg
+        and "EMPTY_OUT_OF_SAMPLE" in msg
+        and "EmptyWindowStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
+    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
+    assert not any("selected fold" in msg for msg in stub.warning_messages)
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+    # Rerender after stored failed results were cleared: diagnostic error persists cleanly.
+    stub.error_messages.clear()
+    stub.warning_messages.clear()
+    stub.write_calls.clear()
+    stub.plotly_calls.clear()
+    stub.dataframes.clear()
+    stub.downloads.clear()
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg
+        and "NoFundsStrategy" in msg
+        and "EMPTY_OUT_OF_SAMPLE" in msg
+        and "EmptyWindowStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+    stub.error_messages.clear()
+    stub.warning_messages.clear()
+    stub.write_calls.clear()
+    stub.plotly_calls.clear()
+    stub.dataframes.clear()
+    stub.downloads.clear()
+
+    page._render_results(unusable_results, fold_selection="Fold 0")
+
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg
+        for msg in stub.error_messages
+    )
+    assert any(
+        "PIPELINE_NO_FUNDS_SELECTED" in msg and "NoFundsStrategy" in msg for msg in stub.write_calls
+    )
+    assert "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert "EmptyWindowStrategy: EMPTY_OUT_OF_SAMPLE" in stub.write_calls
+    assert not any("selected fold" in msg for msg in stub.warning_messages)
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+
+def test_empty_stored_results_without_path_errors_fails_and_clears_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trend_analysis.monte_carlo.results import MonteCarloResults
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+
+    empty_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[],
+        errors=[],
+        results_frame=pd.DataFrame(),
+        summary_frame=pd.DataFrame(),
+    )
+
+    stub.session_state[page.MC_RESULTS_KEY] = empty_results
+    stub.session_state[page.MC_RESULTS_PROVENANCE_KEY] = "stored provenance"
+    stub.session_state["_mc_download_snapshot"] = ("stale",)
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+    assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+    assert "_mc_download_snapshot" not in stub.session_state
+    assert "Simulation produced no usable results." in stub.error_messages
+    assert not any("No results available" in msg for msg in stub.warning_messages)
+    assert not stub.plotly_calls
+    assert not stub.dataframes
+    assert not stub.downloads
+
+
+def test_stale_error_not_replayed_when_scenario_or_data_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from trend_analysis.monte_carlo.results import MonteCarloResults
+
+    page, stub = _load_page(monkeypatch)
+    scenario_a = _make_scenario("scenario_a")
+    scenario_b = _make_scenario("scenario_b")
+    scenarios = {"scenario_a": scenario_a, "scenario_b": scenario_b}
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="scenario_a",
+                path=tmp_path / "scenario_a.yml",
+                description="Scenario A",
+                tags=("test",),
+            ),
+            ScenarioRegistryEntry(
+                name="scenario_b",
+                path=tmp_path / "scenario_b.yml",
+                description="Scenario B",
+                tags=("test",),
+            ),
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: scenarios[name])
+
+    dates = pd.date_range("2020-01-31", periods=12, freq="ME")
+    prices_a = pd.DataFrame(
+        {"AssetA": [100.0 + i for i in range(len(dates))], "RF": [100.0] * len(dates)},
+        index=dates,
+    )
+    prices_b = pd.DataFrame(
+        {"AssetA": [200.0 + i for i in range(len(dates))], "RF": [100.0] * len(dates)},
+        index=dates,
+    )
+    active_prices = {"df": prices_a}
+    monkeypatch.setattr(
+        page,
+        "_session_runner_kwargs",
+        lambda **_kwargs: ({"price_history": active_prices["df"]}, None),
+    )
+    monkeypatch.setattr(page, "_risk_free_run_blocking_errors", lambda *_args, **_kwargs: [])
+
+    # 1. Diagnostic-only failure on scenario A does not replay after changing data or scenario.
+    diagnostic_results = MonteCarloResults(
+        mode="two_layer",
+        evaluations=[],
+        errors=[],
+        results_frame=pd.DataFrame(
+            {
+                "strategy": ["NoFundsStrategy"],
+                "path_id": [0],
+                "reason_code": ["PIPELINE_NO_FUNDS_SELECTED"],
+            }
+        ),
+        summary_frame=pd.DataFrame(),
+    )
+
+    class DiagnosticRunner:
+        def __init__(self, _scenario: MonteCarloScenario, **_kwargs: Any) -> None:
+            return None
+
+        def run(self, **_kwargs: Any) -> MonteCarloResults:
+            return diagnostic_results
+
+    monkeypatch.setattr(page, "MonteCarloRunner", DiagnosticRunner)
+    stub.selectbox_map["Scenario"] = "scenario_a"
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+    page.render()
+    assert any("PIPELINE_NO_FUNDS_SELECTED" in msg for msg in stub.error_messages)
+
+    # Change session data without clicking Run -> stale error must clear and not replay.
+    active_prices["df"] = prices_b
+    stub.error_messages.clear()
+    stub.write_calls.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+    page.render()
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+
+    # 2. Raised exception replays with "Simulation failed." on same scenario, clears on scenario B.
+    class ExplodingRunner:
+        def __init__(self, _scenario: MonteCarloScenario, **_kwargs: Any) -> None:
+            return None
+
+        def run(self, **_kwargs: Any) -> MonteCarloResults:
+            raise RuntimeError("boom during run")
+
+    monkeypatch.setattr(page, "MonteCarloRunner", ExplodingRunner)
+    stub.selectbox_map["Scenario"] = "scenario_a"
+    stub.error_messages.clear()
+    stub.write_calls.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+    page.render()
+    assert "Simulation failed." in stub.error_messages
+    assert "boom during run" in stub.write_calls
+
+    stub.error_messages.clear()
+    stub.write_calls.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+    page.render()
+    assert stub.error_messages == ["Simulation failed."]
+    assert "boom during run" in stub.write_calls
+
+    stub.selectbox_map["Scenario"] = "scenario_b"
+    stub.error_messages.clear()
+    stub.write_calls.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+    page.render()
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+
+    # 3. Blocked preflight replays with its prefix on same scenario and clears on scenario B.
+    monkeypatch.setattr(
+        page,
+        "_risk_free_run_blocking_errors",
+        lambda scenario, *_args, **_kwargs: (
+            ["Configured risk-free column 'RF' missing"] if scenario.name == "scenario_a" else []
+        ),
+    )
+    stub.selectbox_map["Scenario"] = "scenario_a"
+    stub.error_messages.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+    page.render()
+    assert stub.error_messages == [
+        "Simulation blocked by validation: Configured risk-free column 'RF' missing"
+    ]
+
+    stub.error_messages.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+    page.render()
+    assert stub.error_messages == [
+        "Simulation blocked by validation: Configured risk-free column 'RF' missing"
+    ]
+
+    stub.selectbox_map["Scenario"] = "scenario_b"
+    stub.error_messages.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+    page.render()
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+
+
+def test_mixed_run_with_failed_and_usable_strategies_shows_usable_results(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from trend_analysis.perf.rolling_cache import get_cache
+
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(get_cache(), "cache_dir", tmp_path)
+    scenario, prices = _no_funds_cli_setup(tmp_path, include_usable=True)
+    _cap_paths_and_horizon(page, monkeypatch)
+
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name=scenario.name,
+                path=tmp_path / "mc_partial_success.yml",
+                description="Mixed usable and failing strategies",
+                tags=("test",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda _name: scenario)
+    monkeypatch.setattr(
+        page,
+        "_session_runner_kwargs",
+        lambda **_kwargs: ({"price_history": prices}, None),
+    )
+
+    stub.session_state[page.MC_LAST_ERROR_KEY] = "stale diagnostic error"
+    stub.session_state[page.MC_LAST_ERROR_DETAILS_KEY] = [
+        "NoFundsStrategy: PIPELINE_NO_FUNDS_SELECTED"
+    ]
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [True, False]
+
+    page.render()
+
+    assert "Simulation completed." in stub.success_messages
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+    assert stub.session_state.get(page.MC_LAST_ERROR_DETAILS_KEY) is None
+    results = stub.session_state.get(page.MC_RESULTS_KEY)
+    assert results is not None
+    assert isinstance(stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY), str)
+    assert list(results.errors) == []
+    results_frame = results.results_frame
+    assert page._usable_results_row_count(results_frame) == 2
+    usable_frame = results_frame.loc[results_frame["strategy"] == "UsableStrategy"]
+    failed_frame = results_frame.loc[results_frame["strategy"] == "NoFundsStrategy"]
+    assert len(usable_frame) == 2
+    assert usable_frame["reason_code"].isna().all()
+    assert len(failed_frame) == 2
+    assert (failed_frame["reason_code"] == "PIPELINE_NO_FUNDS_SELECTED").all()
+    assert stub.dataframes
+    summary_table = stub.dataframes[0]
+    usable_rows = summary_table.loc[summary_table["Strategy"] == "UsableStrategy"]
+    assert len(usable_rows) == 1
+    assert np.isfinite(usable_rows["Terminal Wealth"].iloc[0])
+    assert stub.plotly_calls
+    assert stub.downloads
+
+    # Rerender without clicking Run: stored mixed results remain visible with no error.
+    stub.error_messages.clear()
+    stub.success_messages.clear()
+    stub.dataframes.clear()
+    stub.plotly_calls.clear()
+    stub.downloads.clear()
+    stub.slider_returns = [100, 5, 1]
+    stub.button_responses = [False, False]
+
+    page.render()
+
+    assert stub.error_messages == []
+    assert stub.session_state.get(page.MC_RESULTS_KEY) is results
+    assert isinstance(stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY), str)
+    assert stub.dataframes
+    rerender_summary = stub.dataframes[0]
+    rerender_usable = rerender_summary.loc[rerender_summary["Strategy"] == "UsableStrategy"]
+    assert len(rerender_usable) == 1
+    assert np.isfinite(rerender_usable["Terminal Wealth"].iloc[0])
+    assert stub.plotly_calls
+    assert stub.downloads
 
 
 def test_cancel_button_sets_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,7 +1960,9 @@ def test_export_parquet_bytes_returns_none_on_engine_failure(
 def test_empty_filtered_results_short_circuits(monkeypatch: pytest.MonkeyPatch) -> None:
     page, stub = _load_page(monkeypatch)
 
-    empty_results = DummyResults(results_frame=pd.DataFrame())
+    empty_results = DummyResults(
+        results_frame=pd.DataFrame({"fold_id": [1], "strategy": ["A"], "sharpe": [1.0]})
+    )
 
     page._render_results(empty_results, fold_selection="Fold 2")
 
@@ -987,6 +2011,38 @@ def test_analysis_frame_respects_explicit_fund_selection(
 
     fund_cols = [c for c in frame.columns if c.startswith("Mgr_")]
     assert fund_cols == ["Mgr_01", "Mgr_02"]
+
+
+def test_analysis_frame_retains_preset_risk_free_when_excluded_from_fund_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preset RF must stay in the analysis frame as auxiliary, not an investable fund."""
+    page, stub = _load_page(monkeypatch)
+    returns = _universe_returns()
+    investable = [c for c in returns.columns if c not in {"SPX", "RF"}]
+    stub.session_state.clear()
+    stub.session_state["returns_df"] = returns
+    stub.session_state["model_state"] = {"metric_weights": {"sharpe": 1.0}}
+    stub.session_state["analysis_fund_columns"] = investable
+    stub.session_state["selected_risk_free"] = None
+    stub.session_state["selected_benchmark"] = "SPX"
+
+    frame = page._analysis_frame_from_session(
+        returns,
+        {},
+        "SPX",
+        preset_risk_free="RF",
+    )
+
+    assert "RF" in frame.columns
+    assert "RF" not in investable
+    assert set(investable).issubset(frame.columns)
+    assert "SPX" in frame.columns
+
+    runner_kwargs, err = page._session_runner_kwargs(preset_risk_free="RF")
+    assert err is None
+    history = runner_kwargs["price_history"]
+    assert "RF" in history.columns
 
 
 def _unequal_fold_results_frame() -> pd.DataFrame:

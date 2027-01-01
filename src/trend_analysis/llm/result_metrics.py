@@ -392,11 +392,18 @@ def _extract_turnover_series_entries(result: Mapping[str, Any]) -> list[MetricEn
     details = result.get("details")
     if turnover_obj is None and isinstance(details, Mapping):
         turnover_obj = details.get("turnover")
+    diag_turnover = _turnover_from_diagnostics(result.get(_RISK_DIAGNOSTICS_SECTION))
+    diag_series = _non_empty_series(diag_turnover)
+    if diag_series is None and isinstance(details, Mapping):
+        details_diag_turnover = _turnover_from_diagnostics(details.get(_RISK_DIAGNOSTICS_SECTION))
+        diag_series = _non_empty_series(details_diag_turnover)
+        if diag_turnover is None:
+            diag_turnover = details_diag_turnover
     if turnover_obj is None:
-        turnover_obj = _turnover_from_diagnostics(result.get(_RISK_DIAGNOSTICS_SECTION))
-        if turnover_obj is None and isinstance(details, Mapping):
-            turnover_obj = _turnover_from_diagnostics(details.get(_RISK_DIAGNOSTICS_SECTION))
+        turnover_obj = diag_turnover
     series = _coerce_series(turnover_obj)
+    if series is not None and diag_series is not None:
+        series = diag_series
     if series is None or series.empty:
         entry = _make_entry("turnover.value", turnover_obj, _TURNOVER_SCALAR_SOURCE)
         return [entry] if entry is not None else []
@@ -409,6 +416,16 @@ def _extract_turnover_series_entries(result: Mapping[str, Any]) -> list[MetricEn
         MetricEntry(path="turnover.latest", value=latest, source=_TURNOVER_SUMMARY_SOURCE),
         MetricEntry(path="turnover.mean", value=mean, source=_TURNOVER_SUMMARY_SOURCE),
     ]
+
+
+def _non_empty_series(value: Any) -> pd.Series | None:
+    series = _coerce_series(value)
+    if series is None:
+        return None
+    series = series.dropna()
+    if series.empty:
+        return None
+    return series
 
 
 def _turnover_from_diagnostics(diagnostics: Any) -> Any:

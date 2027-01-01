@@ -261,7 +261,13 @@ def _rejects_forced_tool_use(model: str) -> bool:
         model.lower()
         .strip()
         .startswith(
-            ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-mythos-5-1")
+            (
+                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
+                "claude-opus-5-5",
+                "claude-fable-5-1",
+                "claude-mythos-5-1",
+            )
         )
     )
 

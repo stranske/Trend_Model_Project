@@ -243,7 +243,13 @@ def test_periods_per_year_maps_monthly_and_quarterly() -> None:
     assert periods_per_year("M") == 12
     assert periods_per_year("Q") == 4
     with pytest.raises(ValueError):
-        periods_per_year("A")
+        periods_per_year("D")
+
+
+def test_periods_per_year_annual_is_one() -> None:
+    assert periods_per_year("A") == 1
+    with pytest.raises(ValueError):
+        periods_per_year("W")
 
 
 def test_entity_ref_filter(tmp_path: Path) -> None:
@@ -321,8 +327,204 @@ def test_unfiltered_two_entity_quarterly_facts_sort_by_date(tmp_path: Path) -> N
         assert actual == expected_by_date
 
 
+def test_mixed_currency_or_fee_basis_in_fund_monthly_returns(tmp_path: Path) -> None:
+    """Mixed currency or fee basis within a single fund's monthly returns must be rejected."""
+    base_payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+    # Case 1: change one fixture month from net USD to gross EUR.
+    both_mixed = json.loads(json.dumps(base_payload))
+    both_mixed["facts"][0]["return_basis"] = "gross"
+    both_mixed["facts"][0]["currency"] = "EUR"
+    both_path = tmp_path / "mixed_basis_and_currency.json"
+    both_path.write_text(json.dumps(both_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns_with_frequency(both_path)
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns(both_path)
+
+    # Case 2: change only fee basis (net -> gross) on one month.
+    basis_mixed = json.loads(json.dumps(base_payload))
+    basis_mixed["facts"][0]["return_basis"] = "gross"
+    basis_path = tmp_path / "mixed_basis.json"
+    basis_path.write_text(json.dumps(basis_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match="return_basis"):
+        load_fact_set_returns_with_frequency(basis_path)
+
+    # Case 3: change only currency (USD -> EUR) on one month.
+    currency_mixed = json.loads(json.dumps(base_payload))
+    currency_mixed["facts"][0]["currency"] = "EUR"
+    currency_path = tmp_path / "mixed_currency.json"
+    currency_path.write_text(json.dumps(currency_mixed), encoding="utf-8")
+    with pytest.raises(ValueError, match="currency"):
+        load_fact_set_returns_with_frequency(currency_path)
+
+    # Case 4: missing or invalid return_basis / currency on one month.
+    missing_basis = json.loads(json.dumps(base_payload))
+    del missing_basis["facts"][0]["return_basis"]
+    missing_basis_path = tmp_path / "missing_basis.json"
+    missing_basis_path.write_text(json.dumps(missing_basis), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(missing_basis_path)
+    assert "facts[0]" in str(exc_info.value)
+    assert "missing required return_basis" in str(exc_info.value)
+
+    missing_currency = json.loads(json.dumps(base_payload))
+    del missing_currency["facts"][0]["currency"]
+    missing_currency_path = tmp_path / "missing_currency.json"
+    missing_currency_path.write_text(json.dumps(missing_currency), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(missing_currency_path)
+    assert "facts[0]" in str(exc_info.value)
+    assert "missing required currency" in str(exc_info.value)
+
+    # Case 5: invalid casing/values on return_basis or currency are rejected.
+    invalid_basis = json.loads(json.dumps(base_payload))
+    invalid_basis["facts"][0]["return_basis"] = "NET"
+    invalid_basis_path = tmp_path / "invalid_basis.json"
+    invalid_basis_path.write_text(json.dumps(invalid_basis), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(invalid_basis_path)
+    err_basis = str(exc_info.value)
+    assert "facts[0]" in err_basis
+    assert "'NET'" in err_basis
+    assert "missing" not in err_basis
+    assert "inconsistent" not in err_basis
+
+    invalid_currency = json.loads(json.dumps(base_payload))
+    invalid_currency["facts"][0]["currency"] = "usd"
+    invalid_currency_path = tmp_path / "invalid_currency.json"
+    invalid_currency_path.write_text(json.dumps(invalid_currency), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(invalid_currency_path)
+    err_currency = str(exc_info.value)
+    assert "facts[0]" in err_currency
+    assert "'usd'" in err_currency
+    assert "missing" not in err_currency
+    assert "inconsistent" not in err_currency
+
+    all_invalid_basis = json.loads(json.dumps(base_payload))
+    for fact in all_invalid_basis["facts"]:
+        fact["return_basis"] = "NET"
+    all_invalid_basis_path = tmp_path / "all_invalid_basis.json"
+    all_invalid_basis_path.write_text(json.dumps(all_invalid_basis), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(all_invalid_basis_path)
+    err_all_basis = str(exc_info.value)
+    assert "facts[0]" in err_all_basis
+    assert "'NET'" in err_all_basis
+    assert "found: []" not in err_all_basis
+    assert "inconsistent" not in err_all_basis
+
+    all_invalid_currency = json.loads(json.dumps(base_payload))
+    for fact in all_invalid_currency["facts"]:
+        fact["currency"] = "usd"
+    all_invalid_currency_path = tmp_path / "all_invalid_currency.json"
+    all_invalid_currency_path.write_text(json.dumps(all_invalid_currency), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        load_fact_set_returns_with_frequency(all_invalid_currency_path)
+    err_all_currency = str(exc_info.value)
+    assert "facts[0]" in err_all_currency
+    assert "'usd'" in err_all_currency
+    assert "found: []" not in err_all_currency
+    assert "inconsistent" not in err_all_currency
+
+    # Case 6: non-string / unhashable return_basis or currency values are rejected with ValueError.
+    for field, bad_value in (
+        ("return_basis", None),
+        ("return_basis", 123),
+        ("return_basis", ["net"]),
+        ("currency", None),
+        ("currency", 840),
+        ("currency", ["USD"]),
+    ):
+        non_string = json.loads(json.dumps(base_payload))
+        non_string["facts"][0][field] = bad_value
+        non_string_path = tmp_path / f"non_string_{field}_{type(bad_value).__name__}.json"
+        non_string_path.write_text(json.dumps(non_string), encoding="utf-8")
+        with pytest.raises(ValueError) as exc_info:
+            load_fact_set_returns_with_frequency(non_string_path)
+        err = str(exc_info.value)
+        assert "facts[0]" in err
+        assert repr(bad_value) in err
+        assert "inconsistent" not in err
+        if bad_value is not None:
+            assert "missing required" not in err
+
+    # Case 7: entity_ref filtering still rejects mixed metadata on the requested entity,
+    # while ignoring an unrelated entity whose metadata is mixed.
+    filtered_path = tmp_path / "filtered_mixed_entity.json"
+    _write_fact_set(
+        filtered_path,
+        [
+            _return_fact(
+                variable_id="var:" + "1" * 64,
+                entity_ref="fund:clean",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.01,
+            ),
+            _return_fact(
+                variable_id="var:" + "2" * 64,
+                entity_ref="fund:mixed",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.02,
+            ),
+            _return_fact(
+                variable_id="var:" + "3" * 64,
+                entity_ref="fund:mixed",
+                period_end="2024-02-29",
+                return_basis="gross",
+                currency="EUR",
+                value=0.03,
+            ),
+        ],
+    )
+    clean_frame, clean_frequency = load_fact_set_returns_with_frequency(
+        filtered_path, entity_ref="fund:clean"
+    )
+    assert clean_frequency == "M"
+    assert list(clean_frame.columns) == ["Date", "fund:clean"]
+    assert clean_frame["fund:clean"].tolist() == [0.01]
+    with pytest.raises(ValueError, match=r"return_basis|currency"):
+        load_fact_set_returns_with_frequency(filtered_path, entity_ref="fund:mixed")
+
+
+def test_distinct_entities_may_have_distinct_currency_and_fee_basis(tmp_path: Path) -> None:
+    path = tmp_path / "distinct_entities.json"
+    _write_fact_set(
+        path,
+        [
+            _return_fact(
+                variable_id="var:" + "1" * 64,
+                entity_ref="fund:usd_net",
+                period_end="2024-01-31",
+                return_basis="net",
+                currency="USD",
+                value=0.01,
+            ),
+            _return_fact(
+                variable_id="var:" + "2" * 64,
+                entity_ref="fund:eur_gross",
+                period_end="2024-01-31",
+                return_basis="gross",
+                currency="EUR",
+                value=0.02,
+            ),
+        ],
+    )
+    frame, frequency = load_fact_set_returns_with_frequency(path)
+    assert frequency == "M"
+    assert list(frame.columns) == ["Date", "fund:eur_gross", "fund:usd_net"]
+    assert frame["fund:usd_net"].iloc[0] == 0.01
+    assert frame["fund:eur_gross"].iloc[0] == 0.02
+
+
 def test_io_package_exports_fact_set_returns_helpers() -> None:
-    from trend_analysis.io import load_fact_set_returns as load_returns, periods_per_year as ppy
+    from trend_analysis.io import load_fact_set_returns as load_returns
+    from trend_analysis.io import periods_per_year as ppy
 
     frame = load_returns(FIXTURE)
     assert len(frame) == 24

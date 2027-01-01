@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pandas.testing as pdt
@@ -62,6 +64,38 @@ def test_compute_constrained_weights_scales_and_constrains() -> None:
     assert diagnostics.turnover_value >= 0
     assert not diagnostics.asset_volatility.empty
     assert diagnostics.scale_factors.loc["A"] >= 0
+
+
+def test_compute_constrained_weights_group_cap_turnover_conflict_fails_closed() -> None:
+    """80% group weight, 55% cap, 10% turnover cannot converge; must fail closed."""
+    repo_root = Path(__file__).resolve().parents[1]
+    returns = pd.read_csv(
+        repo_root / "demo" / "demo_returns.csv",
+        parse_dates=["Date"],
+        index_col="Date",
+    )
+    fund_cols = ["Mgr_01", "Mgr_02", "Mgr_03", "Mgr_04"]
+    returns = returns[fund_cols]
+    groups = {"Mgr_01": "Trend", "Mgr_02": "Trend", "Mgr_03": "Macro", "Mgr_04": "Macro"}
+    group_caps = {"Trend": 0.55, "Macro": 0.60}
+    base = {"Mgr_01": 0.4, "Mgr_02": 0.4, "Mgr_03": 0.1, "Mgr_04": 0.1}
+    previous = dict(base)
+
+    with pytest.raises(ConstraintViolation, match="max_turnover"):
+        compute_constrained_weights(
+            base,
+            returns,
+            window=RiskWindow(length=6, decay="simple"),
+            target_vol=0.15,
+            periods_per_year=12,
+            floor_vol=0.01,
+            long_only=True,
+            max_weight=0.5,
+            previous_weights=previous,
+            max_turnover=0.10,
+            group_caps=group_caps,
+            groups=groups,
+        )
 
 
 def test_compute_constrained_weights_respects_turnover_cap() -> None:

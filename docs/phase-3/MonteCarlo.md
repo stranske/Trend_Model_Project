@@ -334,6 +334,11 @@ sampled:
 - Limit rejection attempts to avoid infinite loops
 - Log rejected configs for debugging
 
+**Sampled variant seed:** When `strategy_set.sampled.seed` is omitted or explicitly
+`null`, the runner inherits `monte_carlo.seed` for drawing sampled variants. An explicit
+integer (including `0`) overrides the scenario seed. When the scenario itself has no
+`monte_carlo.seed`, omitted or null sampled seeds stay unseeded.
+
 ---
 
 ## Cost and Turnover Modeling
@@ -502,7 +507,12 @@ folds:
   mode: explicit_dates  # Or: rolling, count_spaced
   fold_starts: ["2010-01", "2012-01", "2014-01", "2016-01", "2018-01"]
   calibration_lookback_years: 10
+  # Optional: minimum calibration observations before the first implicit fold start.
+  # Defaults to 36 for monthly history; never below twice the bootstrap mean block length.
+  min_calibration_observations: 36
 ```
+
+`min_calibration_observations` applies to **implicit** fold modes (`rolling`, `count_spaced`): the first fold start is placed only after at least that many distinct in-sample dates precede the forecast period. When omitted on a monthly index, the default is `36` month-ends. The effective minimum is never below `2` or below twice the stationary-bootstrap mean block length passed into fold generation (from the scenario’s bootstrap settings). **Explicit** `fold_starts` are not shifted, but the runner logs a warning when a fold’s calibration window contains fewer observations than the effective minimum.
 
 **Each fold changes:**
 - Calibration window end date (where return model is fit)
@@ -595,7 +605,7 @@ monte_carlo:
   mode: two_layer              # two_layer | mixture
   n_paths: 2000
   horizon_years: 10
-  frequency: M                  # M | D
+  frequency: M                  # M | D | Q (Q simulates monthly)
   seed: 12345
   jobs: 8                       # Parallel workers
 
@@ -701,21 +711,123 @@ outputs/monte_carlo/hf_equity_ls_10y/2026-01-03_143052/
 
 **summary.csv / pooled_summary.csv:**
 - Per-strategy (and per-fold for `summary.csv`) mean metrics plus path count columns: `paths` (total evaluated rows), `paths_usable` (rows with null `reason_code`), and `paths_failed` (rows with a non-null `reason_code`).
+- For fold runs, `summary.csv` also includes `calibration_observations`: the count of distinct history dates in that fold’s calibration window (`calibration_start` through `calibration_end`, inclusive).
 
 **manifest.json:**
-- `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0`, `trend mc run` prints a warning to `stderr` while keeping exit code `0`.
+- `results` records `rows`, `summary_rows`, `errors` (exceptions), and `failed_evaluations` (count of no-result evaluations with a non-null `reason_code`). When `failed_evaluations > 0` and at least one usable evaluation remains (partial failure), `trend mc run` prints a warning to `stderr` and exits `0`; when no evaluation produces a usable result (total failure), it prints an error to `stderr` and exits `1`.
 
 **summary_quantiles.csv:**
 ```csv
-strategy,metric,q01,q05,q10,q25,q50,q75,q90,q95,q99
-Rank_12_Equal,sharpe,0.12,0.28,0.35,0.48,0.62,0.78,0.91,1.02,1.18
-Rank_12_Equal,max_dd,-0.52,-0.41,-0.35,-0.28,-0.21,-0.15,-0.11,-0.09,-0.06
-...
+strategy,fold_id,metric,q01,q05,q10,q25,q50,q75,q90,q95,q99
+Rank_12_Equal_TightTurnover,,sharpe,0.373742,0.407808,0.450392,0.578143,0.791062,1.00398,1.131731,1.174315,1.208381
+Rank_12_Equal_TightTurnover,,max_drawdown,0.043005,0.043576,0.04429,0.046433,0.050003,0.053574,0.055716,0.05643,0.057002
 ```
 
-**per_strategy_stats.parquet:**
-- Columns: `strategy`, `path_id`, `fold_id`, `sharpe`, `cagr`, `vol`, `max_dd`, `time_underwater`, `terminal_wealth`, `total_turnover`, `total_costs`
-- One row per (`strategy`, `path_id`, `fold_id`)
+Row values come from the seeded `hf_equity_ls_10y` path-export example below
+(`n_paths: 2`, `seed: 12345`, `demo/demo_returns.csv`). `max_drawdown` is a
+positive fraction (0.05 means a 5% peak-to-trough decline).
+
+**path_summary.csv / per_strategy_stats.csv / per_strategy_path.csv:**
+- `export_aggregation_results` writes the same per-path frame to all three
+  filenames (`path_summary`, backward-compatible `per_strategy_stats`, and
+  `per_strategy_path`).
+- Identifier columns: `strategy`, `path`, `fold_id` (not `path_id`).
+- Metric columns mirror `results.csv` path metrics for the run (for example
+  `cagr`, `information_ratio`, `max_drawdown`, `sharpe`, `sortino`,
+  `terminal_wealth`, `time_underwater`, `vol`), plus `total_cost_drag` when
+  scenario costs are enabled in the scenario YAML.
+- Seeded example header (with scenario costs enabled):
+  `strategy,path,fold_id,cagr,information_ratio,max_drawdown,sharpe,sortino,terminal_wealth,time_underwater,total_cost_drag,vol`
+- Per-rebalance turnover diagnostics (`turnover`, cap regime/bindings, cost
+  regime) live in optional `diagnostics.csv`, not in these path-summary aliases.
+- One row per (`strategy`, `path`, `fold_id`). When folds are disabled,
+  `fold_id` is empty in CSV exports and null in Parquet.
+
+**Joining path-summary aliases back to `results.csv`:**
+- Match `strategy` to `strategy`.
+- Match alias `path` to `results.path_id` (the exporter copies `path_id` into
+  `path` when building aggregation frames).
+- Match `fold_id` on both sides; absent-fold runs use empty/null on both frames.
+- Each raw `results` row should appear exactly once in the alias files; reconcile
+  `total_cost_drag` (and other metrics) on the join when scenario costs are
+  enabled.
+
+### Seeded path-export example
+
+Runnable scenario fragment (aligned with
+`config/scenarios/monte_carlo/hf_equity_ls_10y.yml`, with `n_paths: 2` for a
+compact demo). The `costs` block matches the canonical **Stochastic Transaction
+Costs** example above and `hf_equity_ls_10y.yml`. Load it, run against
+`demo/demo_returns.csv`, and compare exported `path_summary.csv`,
+`per_strategy_stats.csv`, and `per_strategy_path.csv` headers to the prose above.
+
+<!-- path-export-example -->
+
+```yaml
+scenario:
+  name: hf_equity_ls_10y
+  description: "Equity L/S hedge fund sleeve 10-year forecast"
+  version: "1.0"
+
+base_config: config/defaults.yml
+
+data:
+  risk_free_column: RF
+
+monte_carlo:
+  mode: two_layer
+  n_paths: 2
+  horizon_years: 10
+  frequency: M
+  seed: 12345
+  jobs: 1
+
+costs:
+  kind: regime_stochastic
+  default_regime: calm
+  calm:
+    trade_cost_bps:
+      kind: lognormal
+      mean: 6
+      sigma: 0.25
+  stress:
+    trade_cost_bps:
+      kind: lognormal
+      mean: 18
+      sigma: 0.35
+    slippage_multiplier: 1.5
+
+strategy_set:
+  curated:
+    - name: Rank_12_Equal_TightTurnover
+      overrides:
+        portfolio:
+          selection_mode: rank
+          rank:
+            n: 12
+            score_by: sharpe_ratio
+          weighting:
+            name: equal
+            params: {}
+
+outputs:
+  directory: outputs/monte_carlo/{scenario_name}/{timestamp}
+  formats: [csv]
+  quantiles: [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]
+  breach:
+    max_drawdown:
+      threshold: 0.05
+      direction: upper
+```
+
+`outputs.breach` is read from the top-level `outputs` mapping (see
+`MonteCarloRunner._maybe_export`). For `direction: upper`, drawdown breach
+probability is `P(max_drawdown >= threshold)` over finite usable path metrics
+per strategy and `fold_id`, excluding failed evaluations (`reason_code` set).
+
+On this demo run, path `0` has `max_drawdown ≈ 0.057` and path `1` has
+`max_drawdown ≈ 0.043`, so the `0.05` upper-tail breach probability is `0.5`
+(one of two paths).
 
 ### Metrics Computed
 
@@ -724,11 +836,11 @@ Rank_12_Equal,max_dd,-0.52,-0.41,-0.35,-0.28,-0.21,-0.15,-0.11,-0.09,-0.06
 | Sharpe | Annualized risk-adjusted return |
 | CAGR | Compound annual growth rate |
 | Volatility | Annualized standard deviation |
-| Max Drawdown | Largest peak-to-trough decline |
+| Max Drawdown | Largest peak-to-trough decline (positive fraction) |
 | Time Underwater | Periods below previous high-water mark |
 | Terminal Wealth | Final portfolio value (starting at 1.0) |
 | Expected Shortfall | Average of worst X% outcomes |
-| Drawdown Breach Prob | P(max_dd < threshold) |
+| Drawdown Breach Prob | `P(max_drawdown >= threshold)` when `direction: upper`; default `direction: lower` uses `<=` |
 
 ---
 

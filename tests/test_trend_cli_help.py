@@ -64,6 +64,8 @@ def test_trend_cli_core_help(
 def test_cli_quickstart_documents_each_command_on_its_implemented_surface() -> None:
     quickstart = Path("docs/CLI.md").read_text(encoding="utf-8")
 
-    assert "trend report -c config/trend.toml" in quickstart
-    assert "trend run -c config/trend.toml -o" not in quickstart
+    assert "trend report -c config/demo.yml" in quickstart
+    assert "trend run -c config/demo.yml -o" not in quickstart
+    assert "trend run -c config/trend.toml" not in quickstart
+    assert "trend report -c config/trend.toml" not in quickstart
     assert "trend mc list" in quickstart

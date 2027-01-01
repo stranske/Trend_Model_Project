@@ -10,7 +10,9 @@ from trend_analysis.export import (
     execution_metrics_frame,
     export_data,
     export_execution_metrics,
+    export_to_csv,
     export_to_excel,
+    export_to_json,
     manager_contrib_table,
     metrics_frame_for_export,
     register_formatter_excel,
@@ -88,6 +90,122 @@ def test_metrics_export_includes_row_identifier(tmp_path):
         "equal_weight",
         "user_weight",
     ]
+
+
+def test_metrics_frame_for_export_preserves_float_dtypes():
+    metrics = pd.DataFrame(
+        {"cagr": [0.1], "sharpe": [1.0]},
+        index=pd.Index(["FundA"], name="fund"),
+    )
+    ew = _Stats(0.11, 0.2, 1.0, 1.0, -0.1, 0.5)
+    frame = metrics_frame_for_export(metrics, {"out_ew_stats": ew})
+    assert "equal_weight" in frame.index
+    for col in frame.columns:
+        assert pd.api.types.is_float_dtype(frame[col]), col
+    assert frame.loc["equal_weight", "cagr"] == pytest.approx(0.11)
+
+
+def test_metrics_export_handles_label_column_collisions(tmp_path):
+    same = pd.DataFrame(
+        {"fund": ["A", "B"], "cagr": [0.1, 0.2]},
+        index=pd.Index(["A", "B"], name="fund"),
+    )
+    different = pd.DataFrame(
+        {"fund": ["X", "Y"], "cagr": [0.1, 0.2]},
+        index=pd.Index(["A", "B"], name="fund"),
+    )
+    unnamed = pd.DataFrame(
+        {"name": ["X", "Y"], "cagr": [0.1, 0.2]},
+        index=pd.Index(["A", "B"]),
+    )
+    export_data(
+        {"metrics": same, "metrics_diff": different, "metrics_unnamed": unnamed},
+        str(tmp_path / "coll"),
+        formats=["csv", "json", "txt"],
+    )
+
+    same_csv = pd.read_csv(tmp_path / "coll_metrics.csv")
+    assert list(same_csv.columns) == ["fund", "cagr"]
+    assert list(same_csv["fund"]) == ["A", "B"]
+
+    diff_csv = pd.read_csv(tmp_path / "coll_metrics_diff.csv")
+    assert list(diff_csv.columns) == ["fund_index", "fund", "cagr"]
+    assert list(diff_csv["fund_index"]) == ["A", "B"]
+    assert list(diff_csv["fund"]) == ["X", "Y"]
+
+    unnamed_csv = pd.read_csv(tmp_path / "coll_metrics_unnamed.csv")
+    assert list(unnamed_csv.columns) == ["row_label", "name", "cagr"]
+    assert list(unnamed_csv["row_label"]) == ["A", "B"]
+
+    diff_json = json.loads((tmp_path / "coll_metrics_diff.json").read_text(encoding="utf-8"))
+    assert [row["fund_index"] for row in diff_json] == ["A", "B"]
+    assert [row["fund"] for row in diff_json] == ["X", "Y"]
+    unnamed_json = json.loads((tmp_path / "coll_metrics_unnamed.json").read_text(encoding="utf-8"))
+    assert [row["row_label"] for row in unnamed_json] == ["A", "B"]
+
+    multi_same = pd.DataFrame(
+        {"name": ["A|x", "B|y"], "cagr": [0.1, 0.2]},
+        index=pd.MultiIndex.from_tuples([("A", "x"), ("B", "y")], names=["fund", "leg"]),
+    )
+    export_data({"metrics": multi_same}, str(tmp_path / "multi"), formats=["csv", "json"])
+    multi_csv = pd.read_csv(tmp_path / "multi_metrics.csv")
+    assert list(multi_csv.columns) == ["name", "cagr"]
+    assert list(multi_csv["name"]) == ["A|x", "B|y"]
+    multi_json = json.loads((tmp_path / "multi_metrics.json").read_text(encoding="utf-8"))
+    assert [row["name"] for row in multi_json] == ["A|x", "B|y"]
+    assert "row_label" not in multi_csv.columns
+
+
+def test_non_metrics_frames_do_not_gain_row_label_column(tmp_path):
+    returns = pd.DataFrame({"r": [0.1, 0.2]}, index=pd.Index(["d1", "d2"], name="date"))
+    export_data({"returns": returns}, str(tmp_path / "ret"), formats=["csv", "json", "txt", "xlsx"])
+
+    assert list(pd.read_csv(tmp_path / "ret_returns.csv").columns) == ["r"]
+    records = json.loads((tmp_path / "ret_returns.json").read_text(encoding="utf-8"))
+    assert list(records[0]) == ["r"]
+    assert "date" not in (tmp_path / "ret_returns.txt").read_text(encoding="utf-8")
+    assert list(pd.read_excel(tmp_path / "ret.xlsx", sheet_name="returns").columns) == ["r"]
+
+
+def test_row_label_insertion_limited_to_metrics_keys(tmp_path):
+    """Row-label columns are added only for ``metrics`` and ``metrics_*`` export keys."""
+    fund_metrics = pd.DataFrame({"cagr": [0.1]}, index=pd.Index(["FundA"], name="fund"))
+    returns = pd.DataFrame({"r": [0.2]}, index=pd.Index(["d1"], name="date"))
+    export_data(
+        {"metrics": fund_metrics, "metrics_phase": fund_metrics.copy(), "returns": returns},
+        str(tmp_path / "scoped"),
+        formats=["csv", "json"],
+    )
+
+    for key in ("metrics", "metrics_phase"):
+        csv_df = pd.read_csv(tmp_path / f"scoped_{key}.csv")
+        assert list(csv_df.columns) == ["fund", "cagr"]
+        records = json.loads((tmp_path / f"scoped_{key}.json").read_text(encoding="utf-8"))
+        assert list(records[0]) == ["fund", "cagr"]
+
+    returns_csv = pd.read_csv(tmp_path / "scoped_returns.csv")
+    assert list(returns_csv.columns) == ["r"]
+    returns_json = json.loads((tmp_path / "scoped_returns.json").read_text(encoding="utf-8"))
+    assert list(returns_json[0]) == ["r"]
+
+
+def test_non_metrics_export_survives_index_column_name_collision(tmp_path):
+    """Non-metrics keys must not run row-label insertion (index name == column name)."""
+    frame = pd.DataFrame({"r": [1.0]}, index=pd.Index(["d"], name="r"))
+    export_to_json({"returns": frame}, str(tmp_path / "x_exp"))
+    records = json.loads((tmp_path / "x_exp_returns.json").read_text(encoding="utf-8"))
+    assert records == [{"r": 1.0}]
+    export_to_csv({"returns": frame}, str(tmp_path / "x_csv"))
+    csv_df = pd.read_csv(tmp_path / "x_csv_returns.csv")
+    assert list(csv_df.columns) == ["r"]
+    assert csv_df["r"].iloc[0] == pytest.approx(1.0)
+    export_module.export_to_txt({"returns": frame}, str(tmp_path / "x_txt"))
+    txt = (tmp_path / "x_txt_returns.txt").read_text(encoding="utf-8")
+    assert "d" not in txt.splitlines()[0]
+    export_to_excel({"returns": frame}, str(tmp_path / "x_xlsx") + ".xlsx")
+    xlsx_df = pd.read_excel(tmp_path / "x_xlsx.xlsx", sheet_name="returns")
+    assert list(xlsx_df.columns) == ["r"]
+    assert xlsx_df["r"].iloc[0] == pytest.approx(1.0)
 
 
 def test_export_data(tmp_path):

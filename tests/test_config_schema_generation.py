@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -84,6 +85,53 @@ def test_checked_in_schemas_match_generator() -> None:
     assert json.loads(Path("config.schema.compact.json").read_text(encoding="utf-8")) == (
         _compact_schema(generated)
     )
+
+
+def test_checked_in_config_schema_declares_groups_mapping() -> None:
+    """Checked-in schema (#6365): deliberate removal of `groups` must fail acceptance tests."""
+    schema = json.loads(Path("config.schema.json").read_text(encoding="utf-8"))
+    constraints_props = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]
+    assert "groups" in constraints_props
+    assert constraints_props["groups"].get("additionalProperties") == {"type": "string"}
+
+
+def test_portfolio_constraints_groups_is_string_mapping_in_schema() -> None:
+    """Issue #6365: groups must be mapping(str,str) under portfolio.constraints."""
+    schema = generate_schema()
+    groups = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]["groups"]
+    group_types = groups["type"] if isinstance(groups["type"], list) else [groups["type"]]
+    assert "object" in group_types
+    assert groups["additionalProperties"] == {"type": "string"}
+
+    payload = {
+        "portfolio": {
+            "cost_model": _COST_MODEL,
+            "constraints": {
+                "group_caps": {"Alpha": 0.6},
+                "groups": {"FundA": "Alpha", "FundB": "Alpha"},
+            },
+        }
+    }
+    assert validate_config_data(payload, schema) == []
+
+
+def test_groups_payload_rejected_when_schema_omits_groups_property() -> None:
+    """Deliberate-break contract (#6365): schema must declare portfolio.constraints.groups."""
+    schema = copy.deepcopy(generate_schema())
+    constraints_props = schema["properties"]["portfolio"]["properties"]["constraints"]["properties"]
+    constraints_props.pop("groups")
+    payload = {
+        "portfolio": {
+            "cost_model": _COST_MODEL,
+            "constraints": {
+                "group_caps": {"Trend": 0.55},
+                "groups": {"FundA": "Trend", "FundB": "Trend"},
+            },
+        }
+    }
+    errors = validate_config_data(payload, schema)
+    assert errors
+    assert any("groups" in err.lower() for err in errors)
 
 
 def test_schema_matches_volatility_window_runtime_bounds() -> None:

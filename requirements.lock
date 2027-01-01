@@ -57,7 +57,7 @@ comm==0.2.3
     # via ipywidgets
 contourpy==1.4.0
     # via matplotlib
-coverage==7.18.0
+coverage==7.18.1
     # via
     #   trend-model (pyproject.toml)
     #   pytest-cov
@@ -80,7 +80,7 @@ execnet==2.1.2
     # via pytest-xdist
 executing==2.3.0
     # via stack-data
-fastapi==0.168.4
+fastapi==0.169.1
     # via trend-model (pyproject.toml)
 fastjsonschema==2.22.3
     # via nbformat
@@ -256,7 +256,7 @@ nbformat==5.11.1
     # via trend-model (pyproject.toml)
 nodeenv==1.12.0
     # via pre-commit
-numpy==2.5.0
+numpy==2.5.5
     # via
     #   trend-model (pyproject.toml)
     #   contourpy
@@ -292,11 +292,11 @@ packaging==26.4
     #   pytest-rerunfailures
     #   streamlit
     #   virtualenv
-pandas==3.0.3
+pandas==3.1.2
     # via
     #   trend-model (pyproject.toml)
     #   streamlit
-pandera==0.32.0
+pandera==0.37.1
     # via trend-model (pyproject.toml)
 parso==0.8.8
     # via jedi
@@ -339,7 +339,7 @@ ptyprocess==0.7.0
     # via pexpect
 pure-eval==0.2.4
     # via stack-data
-pyarrow==25.0.1
+pyarrow==26.0.1
     # via
     #   trend-model (pyproject.toml)
     #   streamlit
@@ -402,7 +402,7 @@ python-dateutil==4.0.0
     #   pandas
 python-discovery==1.9.16
     # via virtualenv
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via
     #   pydantic-settings
     #   uvicorn
@@ -424,7 +424,7 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.12.23
+regex==2026.12.25
     # via tiktoken
 requests==2.34.2
     # via
@@ -443,7 +443,7 @@ rpds-py==2026.12.2
     #   referencing
 ruff==0.17.8
     # via trend-model (pyproject.toml)
-scipy==1.18.0
+scipy==1.18.1
     # via trend-model (pyproject.toml)
 sniffio==1.3.1
     # via
@@ -462,7 +462,7 @@ starlette==1.11.2
     # via
     #   fastapi
     #   streamlit
-streamlit==1.68.0
+streamlit==1.69.0
     # via
     #   trend-model (pyproject.toml)
     #   streamlit-sortables
@@ -487,7 +487,7 @@ traitlets==5.16.1
     #   nbformat
 typeguard==4.7.0
     # via pandera
-types-pyyaml==6.0.12.20261220
+types-pyyaml==6.0.12.20261226
     # via trend-model (pyproject.toml)
 types-requests==2.33.0.20261030
     # via trend-model (pyproject.toml)
