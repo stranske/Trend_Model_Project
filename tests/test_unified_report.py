@@ -1,3 +1,4 @@
+import math
 import re
 from collections import UserDict
 from pathlib import Path
@@ -234,6 +235,11 @@ def test_report_uses_engine_sharpe_and_volatility(
     assert backtest.metrics["sharpe_ratio"] == stats.sharpe
     assert backtest.metrics["volatility"] == stats.vol
     sharpe = f"{stats.sharpe:.2f}"
+    # Keep the fixture sensitive to the old report calculation after rounding.
+    monthly_returns = backtest.returns.fillna(0.0)
+    unadjusted_volatility = monthly_returns.std(ddof=0) * math.sqrt(12)
+    unadjusted_sharpe = monthly_returns.mean() * 12 / (unadjusted_volatility + 1e-12)
+    assert f"{unadjusted_sharpe:.2f}" != sharpe
     volatility = f"{stats.vol:.1%}"
     baseline_sharpe = f"{result.details['out_ew_stats'].sharpe:.2f}"
 
