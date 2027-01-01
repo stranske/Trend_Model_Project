@@ -180,7 +180,7 @@ def test_demo_report_uses_engine_sharpe_and_volatility() -> None:
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
-    from trend_analysis.reporting.narrative import extract_narrative_metrics
+    from trend_analysis.reporting.narrative import build_narrative_sections
 
     root = Path(__file__).resolve().parents[1]
     cfg = load_config(root / "config" / "demo.yml")
@@ -200,12 +200,13 @@ def test_demo_report_uses_engine_sharpe_and_volatility() -> None:
         if not bullet.startswith("Equal-weight baseline")
     )
     narrative = artifacts.context["narrative"]
+    export_narrative = "\n".join(build_narrative_sections(result.details).values())
 
     assert re.findall(r"\bSharpe (-?\d+\.\d+)", summary) == [sharpe, sharpe]
     assert f"realised volatility {volatility}" in summary
-    assert f"Sharpe ratio of {sharpe}." in narrative
+    assert re.findall(r"\bSharpe ratio of (-?\d+\.\d+)", narrative) == [sharpe]
     assert f"Annualised volatility was {volatility}" in narrative
-    assert extract_narrative_metrics(result.details)["out_sharpe"] == sharpe
+    assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
 
 
 def test_single_period_report_narrative_and_quick_summary_use_evaluated_series() -> None:
