@@ -369,6 +369,36 @@ def test_reconstructed_equal_weight_portfolio_matches_baseline_stats():
     )
 
 
+def test_reconstructed_portfolio_omits_stats_when_weights_fall_back_to_equal():
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    returns = pd.DataFrame({"A": [0.10, 0.01, 0.04], "B": [0.02, -0.03, 0.02]})
+    risk_free = pd.Series([0.01, 0.02, 0.01])
+    details = {
+        "out_sample_scaled": returns,
+        "fund_weights": {"A": 0.0, "B": 0.0},
+        "cash_weight": 0.5,
+        "risk_free_out_sample": risk_free,
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.09, "sharpe": 0.3},
+    }
+    result = SimpleNamespace(details=details)
+    backtest = unified._build_backtest(result).value
+
+    assert backtest is not None
+    pd.testing.assert_series_equal(backtest.returns, returns.mean(axis=1) + 0.5 * risk_free)
+    assert "volatility" not in backtest.metrics
+    assert "sharpe_ratio" not in backtest.metrics
+    assert (
+        "with realised volatility — and Sharpe —"
+        in unified._build_exec_summary(result, backtest)[-1]
+    )
+    assert "with a Sharpe ratio of —" in unified._narrative(backtest)
+    narrative = extract_narrative_metrics(details)
+    assert narrative["out_volatility"] == "N/A"
+    assert narrative["out_sharpe"] == "N/A"
+
+
 def test_build_backtest_returns_diagnostic_for_empty_series():
     details = {"portfolio": []}
     result = SimpleNamespace(details=details, portfolio=None)

@@ -130,9 +130,10 @@ def _weighted_portfolio(
     *,
     cash_weight: float | None = None,
     risk_free: pd.Series | None = None,
-) -> pd.Series | None:
+) -> tuple[pd.Series | None, bool]:
+    """Return reconstructed returns and whether they used the supplied weights."""
     if out_df is None or out_df.empty:
-        return None
+        return None, False
     if weights is not None:
         target_total = None
         if isinstance(cash_weight, numbers.Real):
@@ -153,21 +154,22 @@ def _weighted_portfolio(
             if isinstance(cash_weight, numbers.Real) and isinstance(risk_free, pd.Series):
                 cash_series = risk_free.reindex(out_df.index).fillna(0.0)
                 portfolio = portfolio + cash_series * float(cash_weight)
-            return portfolio
+            return portfolio, True
     if not len(out_df.columns):
-        return None
+        return None, False
     equal_weight = pd.Series(1.0 / float(len(out_df.columns)), index=out_df.columns)
     portfolio = out_df.mul(equal_weight, axis=1).sum(axis=1)
     if isinstance(cash_weight, numbers.Real) and isinstance(risk_free, pd.Series):
         cash_series = risk_free.reindex(out_df.index).fillna(0.0)
         portfolio = portfolio + cash_series * float(cash_weight)
-    return portfolio
+    return portfolio, False
 
 
 def weighted_sum(df: pd.DataFrame | None, weights: Mapping[str, float] | None) -> pd.Series | None:
     """Return a weighted row-wise portfolio series with equal-weight fallback."""
 
-    return _weighted_portfolio(df, weights)
+    series, _ = _weighted_portfolio(df, weights)
+    return series
 
 
 @overload
@@ -259,7 +261,7 @@ def _select_portfolio_series(
     if not isinstance(weights, Mapping):
         weights = None
 
-    series = _weighted_portfolio(
+    series, used_supplied_weights = _weighted_portfolio(
         out_df,
         weights,
         cash_weight=float(cash_weight) if isinstance(cash_weight, numbers.Real) else None,
@@ -269,4 +271,4 @@ def _select_portfolio_series(
             else None
         ),
     )
-    return series, stats_key if series is not None and not walk_forward else None
+    return series, stats_key if used_supplied_weights and not walk_forward else None
