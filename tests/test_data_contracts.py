@@ -71,6 +71,25 @@ def test_validate_prices_detects_mixed_frequency() -> None:
         validate_prices(frame, freq="D")
 
 
+@pytest.mark.parametrize("observed_freq", ["2ME", "2BME"])
+def test_validate_prices_rejects_regular_gaps_in_monthly_data(observed_freq: str) -> None:
+    idx = pd.date_range("2024-01-31", periods=3, freq=observed_freq, tz=timezone.utc)
+
+    with pytest.raises(ValueError, match=r"First gap at period 2024-02") as exc:
+        validate_prices(_price_frame(idx), freq="ME")
+
+    assert f"prior observation {idx[0].isoformat()}" in str(exc.value)
+    assert f"next observation {idx[1].isoformat()}" in str(exc.value)
+
+
+@pytest.mark.parametrize("observed_freq", ["2ME", "2BME"])
+def test_validate_prices_accepts_matching_two_month_cadence(observed_freq: str) -> None:
+    idx = pd.date_range("2024-01-31", periods=3, freq=observed_freq, tz=timezone.utc)
+    frame = _price_frame(idx)
+
+    assert validate_prices(frame, freq="2ME") is frame
+
+
 def test_mixed_frequency_error_names_gap_month() -> None:
     def monthly_frame(dates: list[str]) -> pd.DataFrame:
         idx = pd.DatetimeIndex([pd.Timestamp(value, tz=timezone.utc) for value in dates])
@@ -254,16 +273,20 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     assert coerced.index[0] == pd.Timestamp("2024-01-01 05:00:00+0000", tz=timezone.utc)
 
 
-def test_validate_prices_2me_gap_detection() -> None:
-    idx = pd.DatetimeIndex(
-        [
-            pd.Timestamp(value, tz=timezone.utc)
-            for value in ["2024-01-31", "2024-03-31", "2024-07-31"]
-        ]
-    )
-    frame = _price_frame(idx)
-    with pytest.raises(ValueError, match=r"First gap at period 2024-05") as exc:
-        validate_prices(frame, freq="2ME")
-    message = str(exc.value)
-    assert "2024-03-31" in message
-    assert "2024-07-31" in message
+@pytest.mark.parametrize(
+    ("dates", "missing_month"),
+    [
+        (["2024-01-31", "2024-03-31", "2024-07-31"], "2024-05"),
+        (["2024-01-31", "2024-03-29", "2024-07-31", "2024-09-30"], "2024-05"),
+        (["2024-09-30", "2024-11-29", "2025-03-31", "2025-05-30"], "2025-01"),
+    ],
+    ids=["aligned", "business-month-end", "year-rollover"],
+)
+def test_validate_prices_2me_gap_detection(dates: list[str], missing_month: str) -> None:
+    idx = pd.DatetimeIndex(dates, tz=timezone.utc)
+
+    with pytest.raises(ValueError, match=rf"First gap at period {missing_month}") as exc:
+        validate_prices(_price_frame(idx), freq="2ME")
+
+    assert f"prior observation {idx[1].isoformat()}" in str(exc.value)
+    assert f"next observation {idx[2].isoformat()}" in str(exc.value)

@@ -160,17 +160,14 @@ def _first_cadence_gap(
 
     monthly_rules = _EQUIVALENT_FREQUENCIES.get("monthly", set())
     rule_code = getattr(offset, "rule_code", None)
+    month_step = getattr(offset, "n", 1)
 
     for prior, nxt in zip(ordered[:-1], ordered[1:], strict=True):
-        if rule_code in monthly_rules and getattr(offset, "n", 1) == 1:
+        if rule_code in monthly_rules and month_step > 0:
+            # Business month-end dates can fall before the calendar month-end anchor.
             month_dist = (nxt.year - prior.year) * 12 + (nxt.month - prior.month)
-            if month_dist > 1:
-                year = prior.year
-                month = prior.month + 1
-                if month > 12:
-                    month = 1
-                    year += 1
-                first_missing = pd.Timestamp(year=year, month=month, day=1, tz=prior.tz)
+            if month_dist > month_step:
+                first_missing = prior.normalize().replace(day=1) + pd.DateOffset(months=month_step)
                 return first_missing, prior, nxt
             continue
 
@@ -218,14 +215,17 @@ def _check_frequency(idx: pd.DatetimeIndex, freq: str | None) -> None:
     except ValueError as exc:  # pragma: no cover - defensive guard for invalid freq
         raise ValueError(f"Unknown inferred frequency '{inferred}'.") from exc
 
-    # Check if frequencies are equivalent (e.g., ME and BME for monthly data)
+    # Equivalent calendar rules still need the same number of periods per step.
     if _frequencies_are_equivalent(expected_offset.rule_code, inferred_offset.rule_code):
-        return
+        if expected_offset.n == inferred_offset.n:
+            return
+        if inferred_offset.n > expected_offset.n:
+            raise ValueError(mixed_frequency_error_message(idx, expected_offset))
 
     if expected_offset != inferred_offset:
         raise ValueError(
             "Detected mixed timestamp spacing; expected frequency "
-            f"{expected_offset.rule_code}, observed {inferred_offset.rule_code}."
+            f"{expected_offset.freqstr}, observed {inferred_offset.freqstr}."
         )
 
 
