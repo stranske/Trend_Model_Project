@@ -181,6 +181,7 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_risk_free: bool
 ) -> None:
     from trend.cli import main
+    from trend.reporting.unified import _build_backtest
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
@@ -192,8 +193,10 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
         import yaml
 
         config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        returns = pd.read_csv(returns_path).rename(columns={"RF": "CashProxy"})
-        returns["CashProxy"] = 0.005
+        returns = pd.read_csv(returns_path, parse_dates=["Date"]).rename(
+            columns={"RF": "CashProxy"}
+        )
+        returns["CashProxy"] = (returns["Date"].dt.month + 4) / 1_000
         returns_path = tmp_path / "returns.csv"
         returns.to_csv(returns_path, index=False)
         config_data["data"].update(
@@ -203,16 +206,23 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
         config_path.write_text(yaml.safe_dump(config_data), encoding="utf-8")
 
     cfg = load_config(config_path)
-    result = run_simulation(cfg, load_csv(str(returns_path)))
+    input_returns = load_csv(str(returns_path))
+    result = run_simulation(cfg, input_returns)
     risk_free = pd.concat(
         [period["risk_free_out_sample"] for period in result.details["period_results"]]
     )
     assert len(risk_free) == 48
     if explicit_risk_free:
-        assert risk_free.eq(0.005).all()
+        input_cash = input_returns.set_index("Date")["CashProxy"].tz_localize(None)
+        assert risk_free.to_numpy() == pytest.approx(input_cash.loc[risk_free.index].to_numpy())
+        assert risk_free.gt(0).all() and risk_free.nunique() == 12
     else:
         assert risk_free.abs().gt(0).any()
     stats = result.details["out_user_stats"]
+    backtest = _build_backtest(result).value
+    assert backtest is not None
+    assert backtest.metrics["sharpe_ratio"] == stats.sharpe
+    assert backtest.metrics["volatility"] == stats.vol
     sharpe = f"{stats.sharpe:.2f}"
     volatility = f"{stats.vol:.1%}"
     baseline_sharpe = f"{result.details['out_ew_stats'].sharpe:.2f}"
