@@ -176,9 +176,20 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     assert '<section id="narrative">' not in artifacts.html
 
 
-@pytest.mark.parametrize("explicit_risk_free", [False, True], ids=["demo", "configured-cash"])
-def test_demo_report_uses_engine_sharpe_and_volatility(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_risk_free: bool
+@pytest.mark.parametrize(
+    ("config_name", "explicit_risk_free", "expected_months"),
+    [
+        pytest.param("demo.yml", False, 48, id="demo"),
+        pytest.param("demo.yml", True, 48, id="walk-forward-configured-cash"),
+        pytest.param("single_period.yml", True, 24, id="single-period-configured-cash"),
+    ],
+)
+def test_report_uses_engine_sharpe_and_volatility(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config_name: str,
+    explicit_risk_free: bool,
+    expected_months: int,
 ) -> None:
     from trend.cli import main
     from trend.reporting.unified import _build_backtest
@@ -187,7 +198,7 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
     from trend_analysis.data import load_csv
 
     root = Path(__file__).resolve().parents[1]
-    config_path = root / "config" / "demo.yml"
+    config_path = root / "config" / config_name
     returns_path = root / "demo" / "demo_returns.csv"
     if explicit_risk_free:
         import yaml
@@ -208,10 +219,9 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
     cfg = load_config(config_path)
     input_returns = load_csv(str(returns_path))
     result = run_simulation(cfg, input_returns)
-    risk_free = pd.concat(
-        [period["risk_free_out_sample"] for period in result.details["period_results"]]
-    )
-    assert len(risk_free) == 48
+    periods = result.details.get("period_results") or [result.details]
+    risk_free = pd.concat([period["risk_free_out_sample"] for period in periods])
+    assert len(risk_free) == expected_months
     if explicit_risk_free:
         input_cash = input_returns.set_index("Date")["CashProxy"].tz_localize(None)
         assert risk_free.to_numpy() == pytest.approx(input_cash.loc[risk_free.index].to_numpy())
