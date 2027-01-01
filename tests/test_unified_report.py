@@ -182,7 +182,6 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
     from trend_analysis.api import run_simulation
     from trend_analysis.config import load_config
     from trend_analysis.data import load_csv
-    from trend_analysis.reporting.narrative import build_narrative_sections
 
     root = Path(__file__).resolve().parents[1]
     config_path = root / "config" / "demo.yml"
@@ -199,7 +198,23 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
 
     monkeypatch.chdir(tmp_path)
     report_path = tmp_path / "demo-report.html"
-    assert main(["report", "-c", str(config_path), "--output", str(report_path)]) == 0
+    exports = tmp_path / "exports"
+    assert (
+        main(
+            [
+                "report",
+                "-c",
+                str(config_path),
+                "--output",
+                str(report_path),
+                "--out",
+                str(exports),
+                "--formats",
+                "csv",
+            ]
+        )
+        == 0
+    )
     report_html = report_path.read_text(encoding="utf-8")
     summary_html = report_html.partition('<section id="executive-summary">')[2].partition(
         "</section>"
@@ -211,7 +226,7 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
         else:
             summary.append(bullet)
     narrative = report_html.partition('<section id="narrative">')[2].partition("</section>")[0]
-    export_narrative = "\n".join(build_narrative_sections(result.details).values())
+    export_narrative = "\n".join(pd.read_csv(exports / "analysis_narrative.csv")["Narrative"])
 
     assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(summary)) == [sharpe, sharpe]
     assert any(f"realised volatility {volatility}" in bullet for bullet in summary)
