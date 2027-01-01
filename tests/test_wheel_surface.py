@@ -5,6 +5,7 @@ from __future__ import annotations
 import configparser
 import shutil
 import subprocess
+import tempfile
 import venv
 import zipfile
 from pathlib import Path
@@ -33,15 +34,8 @@ EXPECTED_CONSOLE_SCRIPTS = {
 }
 
 
-def _build_wheel(destination: Path) -> Path:
-    # ``pip wheel`` materializes ``*.egg-info`` while preparing metadata. Build
-    # from tracked files plus non-ignored candidate additions so this contract
-    # remains safe when the full suite creates ignored build artifacts. Let pip
-    # install the declared build backend and use the venv's pip regardless of PYTHONPATH.
-    build_root = destination / "source"
-    environment = destination / "wheel-build-env"
-    venv.EnvBuilder(with_pip=True).create(environment)
-    python = environment / "bin" / "python"
+def _copy_wheel_sources(project_root: Path, build_root: Path) -> None:
+    # Include candidate additions and exclude ignored artifacts created by other tests.
     candidate_files = subprocess.run(
         [
             "git",
@@ -55,7 +49,7 @@ def _build_wheel(destination: Path) -> Path:
             ":(exclude)build/**",
             ":(exclude)dist/**",
         ],
-        cwd=REPO_ROOT,
+        cwd=project_root,
         check=True,
         capture_output=True,
     ).stdout.split(b"\0")
@@ -66,54 +60,63 @@ def _build_wheel(destination: Path) -> Path:
         # ``git ls-files`` includes staged or worktree deletions until commit
         # and may report an untracked nested checkout as one directory entry.
         # Build the wheel from regular files in the actual candidate tree.
-        source_path = REPO_ROOT / relative_path
+        source_path = project_root / relative_path
         if not source_path.is_file():
             continue
         target_path = build_root / relative_path
         target_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_path, target_path)
 
-    subprocess.run(
-        [
-            python,
-            "-I",
-            "-m",
-            "pip",
-            "wheel",
-            ".",
-            "--no-deps",
-            "--wheel-dir",
-            str(destination),
-        ],
-        cwd=build_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+
+def _build_wheel(destination: Path) -> Path:
+    environment = destination / "wheel-build-env"
+    venv.EnvBuilder(with_pip=True).create(environment)
+    python = environment / "bin" / "python"
+    # The build writes egg-info into its source tree. Remove the copy after
+    # building so pytest's retained temp paths do not keep an entire checkout.
+    with tempfile.TemporaryDirectory(prefix="wheel-src-", dir=destination) as source_dir:
+        build_root = Path(source_dir)
+        _copy_wheel_sources(REPO_ROOT, build_root)
+        subprocess.run(
+            [
+                python,
+                "-I",
+                "-m",
+                "pip",
+                "wheel",
+                ".",
+                "--no-deps",
+                "--wheel-dir",
+                str(destination),
+            ],
+            cwd=build_root,
+            check=True,
+        )
     wheels = list(destination.glob("*.whl"))
     assert len(wheels) == 1, f"Expected one wheel, found: {wheels}"
     return wheels[0]
 
 
-def test_wheel_builder_skips_non_file_candidates(tmp_path: Path, monkeypatch) -> None:
+def test_wheel_builder_skips_non_file_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Missing paths and nested-checkout directories must not break the source copy."""
+    project_root = tmp_path / "checkout"
+    project_root.mkdir()
+    (project_root / "pyproject.toml").touch()
+    (project_root / "nested-checkout").mkdir()
+    build_root = tmp_path / "build"
 
-    original_run = subprocess.run
+    def list_candidates(command, *, cwd, **kwargs):
+        assert command[:3] == ["git", "ls-files", "--cached"]
+        assert cwd == project_root
+        return subprocess.CompletedProcess(
+            command, 0, stdout=b"pyproject.toml\0missing-tracked-file.py\0nested-checkout\0"
+        )
 
-    def run_with_missing_path(command, *args, **kwargs):
-        result = original_run(command, *args, **kwargs)
-        if command[:3] == ["git", "ls-files", "--cached"]:
-            return subprocess.CompletedProcess(
-                command,
-                result.returncode,
-                stdout=result.stdout + b"tests/missing-tracked-file.py\0tests\0",
-                stderr=result.stderr,
-            )
-        return result
-
-    monkeypatch.setattr(subprocess, "run", run_with_missing_path)
-
-    assert _build_wheel(tmp_path).exists()
+    monkeypatch.setattr(subprocess, "run", list_candidates)
+    _copy_wheel_sources(project_root, build_root)
+    assert list(build_root.iterdir()) == [build_root / "pyproject.toml"]
 
 
 def test_wheel_contains_only_supported_entry_points_and_no_retired_surfaces(
