@@ -176,8 +176,9 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     assert '<section id="narrative">' not in artifacts.html
 
 
+@pytest.mark.parametrize("explicit_risk_free", [False, True], ids=["demo", "configured-cash"])
 def test_demo_report_uses_engine_sharpe_and_volatility(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_risk_free: bool
 ) -> None:
     from trend.cli import main
     from trend_analysis.api import run_simulation
@@ -186,12 +187,31 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
 
     root = Path(__file__).resolve().parents[1]
     config_path = root / "config" / "demo.yml"
+    returns_path = root / "demo" / "demo_returns.csv"
+    if explicit_risk_free:
+        import yaml
+
+        config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        returns = pd.read_csv(returns_path).rename(columns={"RF": "CashProxy"})
+        returns["CashProxy"] = 0.005
+        returns_path = tmp_path / "returns.csv"
+        returns.to_csv(returns_path, index=False)
+        config_data["data"].update(
+            csv_path=str(returns_path), risk_free_column="CashProxy", allow_risk_free_fallback=False
+        )
+        config_path = tmp_path / "cash.yml"
+        config_path.write_text(yaml.safe_dump(config_data), encoding="utf-8")
+
     cfg = load_config(config_path)
-    result = run_simulation(cfg, load_csv(str(root / "demo" / "demo_returns.csv")))
-    assert any(
-        period["risk_free_out_sample"].abs().gt(0).any()
-        for period in result.details["period_results"]
+    result = run_simulation(cfg, load_csv(str(returns_path)))
+    risk_free = pd.concat(
+        [period["risk_free_out_sample"] for period in result.details["period_results"]]
     )
+    assert len(risk_free) == 48
+    if explicit_risk_free:
+        assert risk_free.eq(0.005).all()
+    else:
+        assert risk_free.abs().gt(0).any()
     stats = result.details["out_user_stats"]
     sharpe = f"{stats.sharpe:.2f}"
     volatility = f"{stats.vol:.1%}"
