@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import venv
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -202,13 +203,22 @@ def test_installed_monte_carlo_list_uses_packaged_registry(
         [
             installed_bin / "python",
             "-c",
-            (
-                "import json; import yaml; "
-                "from trend_analysis.monte_carlo.registry import list_scenarios; "
-                "print(json.dumps([(item.name, item.path.is_file() and "
-                "isinstance(yaml.safe_load(item.path.read_text(encoding='utf-8')), dict)) "
-                "for item in list_scenarios()]))"
-            ),
+            dedent("""
+                import json
+
+                import yaml
+
+                from trend_analysis.monte_carlo.registry import list_scenarios
+
+                scenarios = {}
+                for item in list_scenarios():
+                    path = item.path.resolve()
+                    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError(f"Scenario {item.name} must contain a mapping: {path}")
+                    scenarios[item.name] = str(path)
+                print(json.dumps(scenarios))
+                """),
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -216,6 +226,8 @@ def test_installed_monte_carlo_list_uses_packaged_registry(
         env=env,
     )
     assert registry.returncode == 0, registry.stderr
-    scenarios = dict(json.loads(registry.stdout))
+    scenarios = json.loads(registry.stdout)
     assert set(scenarios) == expected_names
-    assert all(scenarios.values())
+    install_root = installed_bin.parent.resolve()
+    for name, path in scenarios.items():
+        assert Path(path).is_relative_to(install_root), f"Scenario {name} loaded from {path}"
