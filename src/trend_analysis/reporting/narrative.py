@@ -5,12 +5,19 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping, cast
+from typing import Any, Mapping, Sequence, cast
 from typing import OrderedDict as OrderedDictType
 
 import pandas as pd
 
+from trend_analysis.reporting.effective_window import effective_window_from_period_results
 from trend_analysis.reporting.portfolio_series import select_primary_portfolio_with_stats
+from trend_analysis.risk import PERIODS_PER_YEAR
+from trend_analysis.util.frequency import FREQUENCY_LABELS
+
+_FREQUENCY_LABELS_BY_PERIODS_PER_YEAR = {
+    PERIODS_PER_YEAR[code]: label for code, label in FREQUENCY_LABELS.items()
+}
 
 
 @dataclass(frozen=True)
@@ -362,10 +369,23 @@ def _extract_frequency_label(res: Mapping[str, Any]) -> str:
         label = freq.get("target_label") or freq.get("label")
         if label:
             return str(label)
+    period_results = res.get("period_results")
+    if isinstance(period_results, Sequence):
+        for period in period_results:
+            if isinstance(period, Mapping):
+                periods_per_year = period.get("periods_per_year")
+                if isinstance(periods_per_year, (int, float)):
+                    period_label = _FREQUENCY_LABELS_BY_PERIODS_PER_YEAR.get(periods_per_year)
+                    if period_label:
+                        return period_label
     return "unspecified"
 
 
 def _extract_lookbacks(res: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    window = effective_window_from_period_results(res.get("period_results"))
+    if window is not None and window.out_start and window.out_end:
+        return window.out_start, window.out_end
+
     metadata = res.get("metadata")
     if isinstance(metadata, Mapping):
         lookbacks = metadata.get("lookbacks")
@@ -451,7 +471,8 @@ def extract_narrative_metrics(res: Mapping[str, Any]) -> dict[str, str]:
         turnover_val = risk_diag.get("turnover_value")
         turnover_avg = _to_float(turnover_val)
     if turnover_avg is None:
-        turnover_avg = _to_float(res.get("turnover"))
+        turnover = res.get("turnover")
+        turnover_avg = _to_float(turnover.mean() if isinstance(turnover, pd.Series) else turnover)
 
     transaction_cost_avg = _to_float(res.get("transaction_cost"))
 
