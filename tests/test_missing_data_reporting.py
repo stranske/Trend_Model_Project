@@ -242,6 +242,30 @@ def test_multi_period_run_surfaces_dropped_assets_on_details() -> None:
     assert "GhostMgr" in (policy_warnings[0].get("dropped_assets") or [])
 
 
+def test_multi_period_demo_reports_manager_dropped_by_configured_policy() -> None:
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv", parse_dates=["Date"])
+    returns.loc[returns["Date"].dt.year == 2019, "Mgr_07"] = float("nan")
+
+    result = api.run_simulation(cfg, returns)
+
+    assert result.period_count == 4
+    assert result.period_results is not None
+    assert all("Mgr_07" not in period["score_frame"].index for period in result.period_results)
+    assert result.details.get("data_quality") == {
+        "dropped": [
+            {
+                "name": "Mgr_07",
+                "reason": "missing_data_policy",
+                "reason_label": "missing data policy",
+            }
+        ],
+        "dropped_count": 1,
+    }
+    policy_warnings = [w for w in (result.warnings or []) if w["code"] == "missing_data_policy"]
+    assert [w["dropped_assets"] for w in policy_warnings] == [["Mgr_07"]]
+
+
 def test_export_to_excel_preserves_data_quality_sheet(tmp_path: pathlib.Path) -> None:
     details = _summary_details(drops=[{"name": "DroppedFund", "reason": "blank_column"}])
     payload: dict[str, pd.DataFrame] = {

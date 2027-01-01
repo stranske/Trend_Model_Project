@@ -17,6 +17,7 @@ from ..core.rank_selection import (
 from ..data import identify_risk_free_fund
 from ..diagnostics import PipelineReasonCode, PipelineResult, pipeline_failure
 from ..timefreq import MONTHLY_DATE_FREQ
+from ..util.risk_free import RISK_FREE_FALLBACK_ALIASES
 from .preprocessing import _PreprocessStage, _WindowStage
 
 logger = logging.getLogger("trend_analysis.pipeline")
@@ -195,19 +196,9 @@ def _resolve_risk_free_column(
         # cause the fallback heuristic to return NaN. Prefer obvious RF-like
         # columns or fall back deterministically.
         if total_rows < 2:
-            rf_like = (
-                "RF",
-                "RISK_FREE",
-                "RISK-FREE",
-                "CASH",
-                "TBILL",
-                "TBILLS",
-                "T-BILL",
-                "T-BILLS",
-            )
             by_upper = {str(c).upper(): str(c) for c in ret_cols}
             pick = None
-            for key in rf_like:
+            for key in RISK_FREE_FALLBACK_ALIASES:
                 if key in by_upper:
                     pick = by_upper[key]
                     break

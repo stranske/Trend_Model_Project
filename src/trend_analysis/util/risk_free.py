@@ -5,6 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+RISK_FREE_FALLBACK_ALIASES = (
+    "RF",
+    "RISK_FREE",
+    "RISK-FREE",
+    "CASH",
+    "TBILL",
+    "TBILLS",
+    "T-BILL",
+    "T-BILLS",
+)
+
 
 def resolve_risk_free_settings(
     data_settings: Mapping[str, Any] | None,
@@ -33,4 +44,4 @@ def resolve_risk_free_settings(
     return risk_free_column, False
 
 
-__all__ = ["resolve_risk_free_settings"]
+__all__ = ["RISK_FREE_FALLBACK_ALIASES", "resolve_risk_free_settings"]

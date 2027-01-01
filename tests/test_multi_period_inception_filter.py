@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import trend_analysis.multi_period.engine as engine
+from trend_analysis.config import load_config
 
 
 class MPCfg:
@@ -120,3 +121,34 @@ def test_preinception_fund_excluded_until_min_history(
     sf2 = results[1]["selection_score_frame"]
     assert "FundA" in sf2.index
     assert "FundB" in sf2.index
+
+
+@pytest.mark.parametrize("rank_all_managers", [False, True], ids=["demo", "all-managers"])
+def test_demo_zero_return_rf_remains_available_for_fallback(rank_all_managers: bool) -> None:
+    cfg = load_config("config/demo.yml")
+    returns = pd.read_csv("demo/demo_returns.csv")
+    returns["RF"] = 0.0
+    if rank_all_managers:
+        manager_count = len(returns.filter(regex=r"^Mgr_").columns)
+        cfg.portfolio["rank"]["n"] = manager_count
+        cfg.portfolio["selector"]["params"]["top_n"] = manager_count
+
+    results = engine.run(cfg, df=returns)
+
+    assert len(results) == 4
+    first = results[0]
+    assert first["risk_free_column"] == "RF"
+    assert first["risk_free_source"] == "fallback"
+    risk_free_in_sample = first["risk_free_in_sample"]
+    assert len(risk_free_in_sample) == 36
+    assert risk_free_in_sample.eq(0.0).all()
+    risk_free_out_sample = first["risk_free_out_sample"]
+    assert len(risk_free_out_sample) == 12
+    assert risk_free_out_sample.eq(0.0).all()
+    assert "RF" not in first["selected_funds"]
+    if rank_all_managers:
+        assert "Mgr_05" in first["selected_funds"]
+
+    cfg.data["risk_free_column"] = "RF"
+    configured = engine.run(cfg, df=returns)[0]
+    pd.testing.assert_frame_equal(first["score_frame"], configured["score_frame"])
