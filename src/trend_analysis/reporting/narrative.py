@@ -296,17 +296,8 @@ def _coerce_stats(stats_obj: Any) -> Mapping[str, Any]:
             "information_ratio": values[4],
             "max_drawdown": values[5],
         }
-    for attr in ("cagr", "vol", "sharpe", "sortino", "information_ratio", "max_drawdown"):
-        if not hasattr(stats_obj, attr):
-            return {}
-    return {
-        "cagr": getattr(stats_obj, "cagr"),
-        "vol": getattr(stats_obj, "vol"),
-        "sharpe": getattr(stats_obj, "sharpe"),
-        "sortino": getattr(stats_obj, "sortino"),
-        "information_ratio": getattr(stats_obj, "information_ratio"),
-        "max_drawdown": getattr(stats_obj, "max_drawdown"),
-    }
+    fields = ("cagr", "vol", "sharpe", "sortino", "information_ratio", "max_drawdown")
+    return {field: getattr(stats_obj, field, None) for field in fields}
 
 
 def _to_float(value: Any) -> float | None:

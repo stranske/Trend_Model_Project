@@ -237,9 +237,9 @@ def test_demo_report_uses_engine_sharpe_and_volatility(
     assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
 
 
-@pytest.mark.parametrize("stats_as_mapping", [False, True], ids=["engine", "mapping"])
+@pytest.mark.parametrize("stats_format", ["engine", "mapping", "partial_attributes"])
 def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
-    stats_as_mapping: bool,
+    stats_format: str,
 ) -> None:
     from trend.reporting.quick_summary import _extract_returns
     from trend.reporting.unified import _build_backtest
@@ -259,8 +259,12 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
     assert result.details["risk_free_out_sample"].abs().gt(0).any()
     stats = result.details["out_user_stats"]
     expected_sharpe = f"{stats.sharpe:.2f}"
-    if stats_as_mapping:
+    if stats_format == "mapping":
         result.details["out_user_stats"] = UserDict(vars(stats))
+    elif stats_format == "partial_attributes":
+        result.details["out_user_stats"] = SimpleNamespace(
+            cagr=stats.cagr, vol=stats.vol, sharpe=stats.sharpe
+        )
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
