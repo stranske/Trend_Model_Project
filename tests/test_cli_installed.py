@@ -65,7 +65,13 @@ def installed_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Share one isolated installation between this module's CLI contracts."""
     environment = tmp_path_factory.mktemp("installed-cli", numbered=False) / "installed-package"
     venv.EnvBuilder(with_pip=True, system_site_packages=True).create(environment)
-    python = environment / "bin" / "python"
+    pip = [environment / "bin" / "python", "-I", "-m", "pip"]
+    # Exercise the pip subprocesses with a module that would shadow the venv's pip.
+    checkout_modules = tmp_path_factory.mktemp("installed-cli-imports")
+    (checkout_modules / "pip.py").write_text(
+        "raise RuntimeError('pip was imported from PYTHONPATH')\n", encoding="utf-8"
+    )
+    pip_env = {**os.environ, "PYTHONPATH": str(checkout_modules)}
     project_root = Path(__file__).resolve().parents[1]
     # Non-editable install must not build in the shared checkout: setuptools
     # writes build/ and egg-info there and races other xdist workers reading
@@ -79,15 +85,14 @@ def installed_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
         _copy_install_sources(project_root, source_copy)
         subprocess.run(
             [
-                python,
-                "-m",
-                "pip",
+                *pip,
                 "wheel",
                 "--no-deps",
                 str(source_copy),
                 "-w",
                 str(wheel_dir),
             ],
+            env=pip_env,
             check=True,
             text=True,
         )
@@ -96,14 +101,13 @@ def installed_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # would otherwise skip writing console scripts into this venv's bin/.
     subprocess.run(
         [
-            python,
-            "-m",
-            "pip",
+            *pip,
             "install",
             "--force-reinstall",
             "--no-deps",
             str(wheel_path),
         ],
+        env=pip_env,
         check=True,
         text=True,
     )
