@@ -76,12 +76,14 @@ def test_validate_prices_detects_mixed_frequency() -> None:
     [
         ("ME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("ME", ["2024-01-31", "2024-03-29", "2024-05-31"], "2024-02"),
+        ("BME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("2ME", ["2024-01-31", "2024-05-31", "2024-09-30"], "2024-03"),
         ("2ME", ["2024-03-29", "2024-07-31", "2024-11-29"], "2024-05"),
     ],
     ids=[
         "calendar-month-end",
         "business-month-end",
+        "business-month-end-expected",
         "two-month-cadence",
         "two-month-cadence-business-month-end",
     ],
@@ -302,10 +304,17 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     [
         ("2ME", ["2024-01-31", "2024-03-31", "2024-07-31"], "2024-05"),
         ("2ME", ["2024-01-31", "2024-03-29", "2024-07-31", "2024-09-30"], "2024-05"),
+        ("2ME", ["2025-11-30", "2026-01-30", "2026-05-29", "2026-07-31"], "2026-03"),
         ("2ME", ["2024-09-30", "2024-11-29", "2025-03-31", "2025-05-30"], "2025-01"),
         ("3ME", ["2024-05-31", "2024-08-30", "2025-02-28", "2025-05-31"], "2024-11"),
     ],
-    ids=["aligned", "business-month-end", "year-rollover", "three-month-cadence"],
+    ids=[
+        "aligned",
+        "business-month-end",
+        "both-gap-neighbours-off-anchor",
+        "year-rollover",
+        "three-month-cadence",
+    ],
 )
 def test_validate_prices_multi_month_gap_detection(
     expected_freq: str, dates: list[str], missing_month: str
