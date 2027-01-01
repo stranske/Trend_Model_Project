@@ -77,8 +77,14 @@ def test_validate_prices_detects_mixed_frequency() -> None:
         ("ME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("ME", ["2024-01-31", "2024-03-29", "2024-05-31"], "2024-02"),
         ("2ME", ["2024-01-31", "2024-05-31", "2024-09-30"], "2024-03"),
+        ("2ME", ["2024-03-29", "2024-07-31", "2024-11-29"], "2024-05"),
     ],
-    ids=["calendar-month-end", "business-month-end", "two-month-cadence"],
+    ids=[
+        "calendar-month-end",
+        "business-month-end",
+        "two-month-cadence",
+        "two-month-cadence-business-month-end",
+    ],
 )
 def test_validate_prices_rejects_regular_gaps_in_monthly_data(
     expected_freq: str, dates: list[str], missing_month: str
