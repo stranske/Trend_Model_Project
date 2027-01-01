@@ -220,7 +220,17 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
         turnover_series = _maybe_series(risk_diag.get("turnover"))
         final_weights = _maybe_series(risk_diag.get("final_weights"))
     if turnover_series is None:
+        turnover_series = _maybe_series(details.get("turnover"))
+    if turnover_series is None:
         turnover_series = pd.Series(dtype=float)
+    else:
+        turnover_series = turnover_series.dropna()
+    if final_weights is None:
+        period_results = details.get("period_results") or getattr(result, "period_results", None)
+        if isinstance(period_results, Sequence) and period_results:
+            latest_period = period_results[-1]
+            if isinstance(latest_period, Mapping):
+                final_weights = _maybe_series(latest_period.get("fund_weights"))
     if final_weights is None:
         weights_df = pd.DataFrame(dtype=float)
     else:
@@ -247,7 +257,7 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
         "volatility": volatility,
         "sharpe_ratio": sharpe,
         "max_drawdown": drawdown_min,
-        "turnover_mean": (float(turnover_series.mean()) if not turnover_series.empty else 0.0),
+        "turnover_mean": float(turnover_series.mean()) if not turnover_series.empty else math.nan,
     }
     window_mode_value = details.get("window_mode") if details else None
     window_mode = _coerce_window_mode(window_mode_value)
@@ -699,7 +709,7 @@ def _narrative(backtest: BacktestResult | None, regime_summary: str | None = Non
         alloc_sentence = f" Key allocations: {alloc_text}."
     else:
         alloc_sentence = ""
-    turnover = metrics.get("turnover_mean", 0.0)
+    turnover = metrics.get("turnover_mean")
     narrative = (
         f"From {start_text} through {end_text}, the portfolio compounded to "
         f"{_format_percent(metrics.get('total_return'))} overall "

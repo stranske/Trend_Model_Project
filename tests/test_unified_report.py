@@ -279,6 +279,35 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
     assert len(attr_backtest.value.returns) == 48
 
 
+def test_demo_multi_period_report_includes_turnover_weights_and_narrative() -> None:
+    from pathlib import Path
+
+    from trend.reporting.unified import _build_backtest
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
+    from trend_analysis.reporting.narrative import build_narrative_sections
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "config" / "demo.yml")
+    result = run_simulation(cfg, load_csv(str(root / "demo" / "demo_returns.csv")))
+
+    artifacts = generate_unified_report(result, cfg, run_id="demo-turnover", include_pdf=False)
+    assert "mean turnover per rebalance was 55.0%" in artifacts.html
+    assert 'alt="Turnover chart"' in artifacts.html
+    assert 'alt="Exposure chart"' in artifacts.html
+
+    backtest = _build_backtest(result).value
+    assert backtest is not None
+    assert backtest.turnover.tolist() == pytest.approx([1.0, 0.8, 0.0, 0.4])
+    latest_weights = result.details["period_results"][-1]["fund_weights"]
+    assert backtest.weights.iloc[-1].to_dict() == pytest.approx(latest_weights)
+
+    narrative = build_narrative_sections(result.details)
+    assert "Turnover averaged 55.00%" in narrative["risk_highlights"]
+    assert "Monthly returns between 2021-01 and 2024-12" in narrative["methodology_note"]
+
+
 def test_demo_multi_period_windows_match_period_results_across_html_text_and_workbook(
     tmp_path,
 ) -> None:

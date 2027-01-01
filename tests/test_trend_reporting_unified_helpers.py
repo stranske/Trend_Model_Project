@@ -596,6 +596,34 @@ def test_chart_helpers_handle_empty_inputs():
     assert unified._exposure_chart(dummy_backtest) is None
 
 
+@pytest.mark.parametrize(
+    ("turnover", "formatted"),
+    [
+        pytest.param(None, "—", id="absent"),
+        pytest.param(pd.Series(dtype=float), "—", id="empty"),
+        pytest.param(pd.Series([pd.NA], dtype="Float64"), "—", id="all-missing"),
+        pytest.param(pd.Series([0.0]), "0.0%", id="measured-zero"),
+    ],
+)
+def test_report_distinguishes_missing_turnover_from_zero(
+    turnover: pd.Series | None, formatted: str
+) -> None:
+    result, config = _build_result_with_details()
+    del result.details["risk_diagnostics"]
+    if turnover is not None:
+        result.details["turnover"] = turnover
+
+    backtest = unified._build_backtest(result).value
+    assert backtest is not None
+    assert unified._format_percent(backtest.metrics["turnover_mean"]) == formatted
+
+    artifacts = unified.generate_unified_report(
+        result, config, run_id="turnover", include_pdf=False
+    )
+    assert f"mean turnover per rebalance was {formatted}." in artifacts.html
+    assert ("No turnover history available." in artifacts.html) == (formatted == "—")
+
+
 def test_metrics_and_regime_tables_empty_paths():
     html_empty, text_empty = unified._metrics_table_html(pd.DataFrame())
     assert "No metrics" in html_empty
