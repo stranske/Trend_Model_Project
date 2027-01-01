@@ -34,19 +34,12 @@ EXPECTED_CONSOLE_SCRIPTS = {
 def _build_wheel(destination: Path) -> Path:
     # ``pip wheel`` materializes ``*.egg-info`` while preparing metadata. Build
     # from tracked files plus non-ignored candidate additions so this contract
-    # remains safe when the full suite creates ignored build artifacts. The
-    # Gate interpreter need not itself expose the PEP 517 backend, so build in a
-    # small isolated environment with the project's pinned build tools.
+    # remains safe when the full suite creates ignored build artifacts. Let pip
+    # install the build backend declared by the copied project in isolation.
     build_root = destination / "source"
     environment = destination / "wheel-build-env"
     venv.EnvBuilder(with_pip=True).create(environment)
     python = environment / "bin" / "python"
-    subprocess.run(
-        [python, "-m", "pip", "install", "setuptools==83.0.0", "wheel==0.47.0"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
     candidate_files = subprocess.run(
         [
             "git",
@@ -85,7 +78,6 @@ def _build_wheel(destination: Path) -> Path:
             "pip",
             "wheel",
             ".",
-            "--no-build-isolation",
             "--no-deps",
             "--wheel-dir",
             str(destination),

@@ -71,12 +71,7 @@ def installed_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # writes build/ and egg-info there and races other xdist workers reading
     # checkout CSVs (EmptyDataError). Copy sources, build a wheel from the copy,
     # then install that wheel so packaged preset_data comes from the package.
-    # Match pyproject.toml build-system pins; CI venvs may not expose setuptools.
-    subprocess.run(
-        [python, "-m", "pip", "install", "setuptools==83.0.0", "wheel==0.47.0"],
-        check=True,
-        text=True,
-    )
+    # Pip installs the copied project's declared build backend in isolation.
     wheel_dir = tmp_path_factory.mktemp("installed-cli-wheels", numbered=False)
     # Remove the source copy even if the build fails; pytest retains tmp paths.
     with tempfile.TemporaryDirectory(prefix="installed-cli-src-") as source_dir:
@@ -88,7 +83,6 @@ def installed_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 "-m",
                 "pip",
                 "wheel",
-                "--no-build-isolation",
                 "--no-deps",
                 str(source_copy),
                 "-w",
