@@ -84,7 +84,10 @@ def _coerce_series(value: Any) -> pd.Series | None:
         except (TypeError, ValueError):
             return None
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        series = pd.Series(list(value), dtype=float)
+        try:
+            series = pd.Series(list(value), dtype=float)
+        except (TypeError, ValueError):
+            return None
     else:
         series_like = getattr(value, "series", None)
         if isinstance(series_like, pd.Series) and not _series_is_empty(series_like):
@@ -127,9 +130,10 @@ def _weighted_portfolio(
     *,
     cash_weight: float | None = None,
     risk_free: pd.Series | None = None,
-) -> pd.Series | None:
+) -> tuple[pd.Series | None, bool]:
+    """Return reconstructed returns and whether they used the supplied weights."""
     if out_df is None or out_df.empty:
-        return None
+        return None, False
     if weights is not None:
         target_total = None
         if isinstance(cash_weight, numbers.Real):
@@ -150,21 +154,22 @@ def _weighted_portfolio(
             if isinstance(cash_weight, numbers.Real) and isinstance(risk_free, pd.Series):
                 cash_series = risk_free.reindex(out_df.index).fillna(0.0)
                 portfolio = portfolio + cash_series * float(cash_weight)
-            return portfolio
+            return portfolio, True
     if not len(out_df.columns):
-        return None
+        return None, False
     equal_weight = pd.Series(1.0 / float(len(out_df.columns)), index=out_df.columns)
     portfolio = out_df.mul(equal_weight, axis=1).sum(axis=1)
     if isinstance(cash_weight, numbers.Real) and isinstance(risk_free, pd.Series):
         cash_series = risk_free.reindex(out_df.index).fillna(0.0)
         portfolio = portfolio + cash_series * float(cash_weight)
-    return portfolio
+    return portfolio, False
 
 
 def weighted_sum(df: pd.DataFrame | None, weights: Mapping[str, float] | None) -> pd.Series | None:
     """Return a weighted row-wise portfolio series with equal-weight fallback."""
 
-    return _weighted_portfolio(df, weights)
+    series, _ = _weighted_portfolio(df, weights)
+    return series
 
 
 @overload
@@ -191,36 +196,79 @@ def select_primary_portfolio_series(
     walk-forward runs prefer the stitched combined out-of-sample series across
     periods.
     """
+    series, _ = _select_portfolio_series(res, prefer_raw=prefer_raw)
+    return series
+
+
+def select_primary_portfolio_with_stats(
+    res: Mapping[str, Any], *, fallback_portfolio: Any = None
+) -> tuple[pd.Series | None, Any]:
+    """Select returns and engine statistics for the same portfolio and sample."""
+    series, stats_key = _select_portfolio_series(res)
+    if series is not None:
+        return series, res.get(stats_key) if stats_key is not None else None
+
+    # A generic return series carries no weighting or sample information.
+    series = _coerce_series(fallback_portfolio)
+    if series is None:
+        series = _coerce_series(res.get("portfolio"))
+    return series, None
+
+
+def _select_portfolio_series(
+    res: Mapping[str, Any], *, prefer_raw: bool = False
+) -> tuple[Any, str | None]:
+    walk_forward = _is_walk_forward_payload(res)
     keys = (
         _WALK_FORWARD_PORTFOLIO_SERIES_KEYS
-        if _is_walk_forward_payload(res)
+        if walk_forward
         else _SINGLE_PERIOD_PORTFOLIO_SERIES_KEYS
     )
+    stats_key: str | None
     for key in keys:
         raw_value = res.get(key)
         series = _coerce_series(raw_value)
         if series is not None:
-            return raw_value if prefer_raw else series
+            stats_key = (
+                "out_user_stats" if key.startswith("portfolio_user_weight") else "out_ew_stats"
+            )
+            combined = key.endswith("_combined")
+            if combined != walk_forward:
+                # A single-period combined series can contain training returns, and an
+                # unstitched walk-forward fallback can cover only part of the evaluation.
+                period_results = res.get("period_results")
+                if combined and isinstance(period_results, Sequence) and len(period_results) == 1:
+                    period = period_results[0]
+                    evaluated = (
+                        _coerce_series(period.get(key.removesuffix("_combined")))
+                        if isinstance(period, Mapping)
+                        else None
+                    )
+                    if evaluated is None or not series.sort_index().equals(evaluated.sort_index()):
+                        stats_key = None
+                else:
+                    stats_key = None
+            return (raw_value if prefer_raw else series), stats_key
 
     out_df = res.get("out_sample_scaled")
     out_df = out_df if isinstance(out_df, pd.DataFrame) else None
     weights = res.get("fund_weights")
+    cash_weight = res.get("cash_weight") if isinstance(weights, Mapping) else None
+    stats_key = "out_user_stats" if isinstance(weights, Mapping) and weights else None
+    if not isinstance(weights, Mapping):
+        weights = res.get("ew_weights")
+        stats_key = "out_ew_stats" if isinstance(weights, Mapping) and weights else None
     if not isinstance(weights, Mapping):
         weights = None
-    if weights is None:
-        weights = res.get("ew_weights")
-        if not isinstance(weights, Mapping):
-            weights = None
 
-    return _weighted_portfolio(
+    series, used_supplied_weights = _weighted_portfolio(
         out_df,
         weights,
-        cash_weight=(
-            res.get("cash_weight") if isinstance(res.get("cash_weight"), numbers.Real) else None
-        ),
+        cash_weight=float(cash_weight) if isinstance(cash_weight, numbers.Real) else None,
         risk_free=(
             res.get("risk_free_out_sample")
             if isinstance(res.get("risk_free_out_sample"), pd.Series)
             else None
         ),
     )
+    return series, stats_key if used_supplied_weights and not walk_forward else None

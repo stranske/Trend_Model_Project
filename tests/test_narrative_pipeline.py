@@ -56,6 +56,7 @@ def test_extract_narrative_metrics_from_report_payload():
 def test_build_narrative_sections_formats_templates():
     res = {
         "out_user_stats": (0.1, 0.15, 1.1, 1.4, 0.4, -0.08),
+        "out_ew_stats": (0.08, 0.12, 0.65, 0.9, 0.0, -0.1),
         "out_sample_scaled": pd.DataFrame(
             {"Alpha": [0.01, 0.0], "Beta": [0.02, -0.01]},
             index=pd.date_range("2021-01-31", periods=2, freq="ME"),
@@ -74,6 +75,7 @@ def test_build_narrative_sections_formats_templates():
     expected_keys = list(DEFAULT_NARRATIVE_TEMPLATES)
     assert list(sections) == expected_keys
     assert list(built) == expected_keys
+    assert "1.10 Sharpe" in built["executive_summary"]
     for section_text in sections.values():
         assert "{" not in section_text
         assert "}" not in section_text
@@ -92,3 +94,11 @@ def test_generate_narrative_sections_handles_sparse_metrics():
 
     assert "nan" not in sections["executive_summary"].lower()
     assert "N/A" in sections["executive_summary"]
+
+
+def test_export_narrative_uses_user_weight_sharpe_from_mapping() -> None:
+    sections = build_narrative_sections(
+        {"out_user_stats": {"sharpe": -0.04}, "out_ew_stats": {"sharpe": 0.29}}
+    )
+
+    assert "-0.04 Sharpe" in sections["executive_summary"]

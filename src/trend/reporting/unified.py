@@ -28,7 +28,7 @@ from trend_analysis.reporting.narrative import (
 )
 from trend_analysis.reporting.portfolio_series import (
     portfolio_selection_payload,
-    select_primary_portfolio_series,
+    select_primary_portfolio_with_stats,
 )
 
 plt = init_matplotlib()
@@ -87,22 +87,22 @@ def _stats_to_dict(stats: Any) -> dict[str, float | None]:
     if stats is None:
         return values
     mapping: Mapping[str, Any] | None = None
-    if hasattr(stats, "_asdict"):
+    if isinstance(stats, Mapping):
+        mapping = stats
+    elif hasattr(stats, "_asdict"):
         try:
             mapping = cast(Mapping[str, Any], stats._asdict())
         except Exception:
             mapping = None
-    if mapping is None and hasattr(stats, "__dict__"):
-        mapping = cast(Mapping[str, Any], vars(stats))
-    if mapping is None and isinstance(stats, Mapping):
-        mapping = stats
     if mapping is not None:
         for field in fields:
             values[field] = _safe_float(mapping.get(field))
-        return values
-    if isinstance(stats, Sequence) and not isinstance(stats, (str, bytes)):
+    elif isinstance(stats, Sequence) and not isinstance(stats, (str, bytes)):
         for field, value in zip(fields, stats):
             values[field] = _safe_float(value)
+    else:
+        for field in fields:
+            values[field] = _safe_float(getattr(stats, field, None))
     return values
 
 
@@ -187,12 +187,10 @@ def _coerce_window_mode(value: Any) -> WindowMode:
 def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     details_obj = getattr(result, "details", None)
     details: Mapping[str, Any] = details_obj if isinstance(details_obj, Mapping) else {}
-    portfolio_series = select_primary_portfolio_series(portfolio_selection_payload(result, details))
-    if portfolio_series is None:
-        portfolio_series = _maybe_series(getattr(result, "portfolio", None))
-        if portfolio_series is None:
-            portfolio_series = _maybe_series(details.get("portfolio"))
-    series = portfolio_series
+    series, portfolio_stats = select_primary_portfolio_with_stats(
+        portfolio_selection_payload(result, details),
+        fallback_portfolio=getattr(result, "portfolio", None),
+    )
     if series is None or series.empty:
         return DiagnosticResult.failure(
             reason_code="NO_PORTFOLIO_SERIES",
@@ -214,7 +212,6 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     turnover_series = None
     final_weights = None
     rolling_sharpe = pd.Series(dtype=float)
-    metrics: dict[str, float] = {}
     risk_diag = details.get("risk_diagnostics") if details else None
     if isinstance(risk_diag, Mapping):
         turnover_series = _maybe_series(risk_diag.get("turnover"))
@@ -247,18 +244,17 @@ def _build_backtest(result: Any) -> DiagnosticResult[BacktestResult]:
     total_return = float((1.0 + filled).prod() - 1.0)
     n_periods = max(len(filled), 1)
     ann_return = float((1.0 + total_return) ** (periods / n_periods) - 1.0)
-    volatility = float(filled.std(ddof=0) * math.sqrt(periods)) if len(filled.dropna()) > 1 else 0.0
-    annualised_mean = float(filled.mean() * periods)
-    sharpe = annualised_mean / (volatility + 1e-12) if volatility else 0.0
     drawdown_min = float(drawdown.min()) if not drawdown.empty else 0.0
     metrics = {
         "total_return": total_return,
         "annual_return": ann_return,
-        "volatility": volatility,
-        "sharpe_ratio": sharpe,
         "max_drawdown": drawdown_min,
         "turnover_mean": float(turnover_series.mean()) if not turnover_series.empty else math.nan,
     }
+    out_stats = _stats_to_dict(portfolio_stats)
+    for metric, value in (("volatility", out_stats["vol"]), ("sharpe_ratio", out_stats["sharpe"])):
+        if value is not None:
+            metrics[metric] = value
     window_mode_value = details.get("window_mode") if details else None
     window_mode = _coerce_window_mode(window_mode_value)
     window_size_value = details.get("window_size") if details else None
@@ -713,8 +709,8 @@ def _narrative(backtest: BacktestResult | None, regime_summary: str | None = Non
     narrative = (
         f"From {start_text} through {end_text}, the portfolio compounded to "
         f"{_format_percent(metrics.get('total_return'))} overall "
-        f"({_format_percent(metrics.get('annual_return'))} annualised). Volatility averaged "
-        f"{_format_percent(metrics.get('volatility'))}, driving a Sharpe ratio of "
+        f"({_format_percent(metrics.get('annual_return'))} annualised). Annualised volatility was "
+        f"{_format_percent(metrics.get('volatility'))}, with a Sharpe ratio of "
         f"{_format_ratio(metrics.get('sharpe_ratio'))}. The deepest drawdown reached "
         f"{_format_percent(metrics.get('max_drawdown'))}, and mean turnover per rebalance was "
         f"{_format_percent(turnover)}.{alloc_sentence}"

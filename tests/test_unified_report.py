@@ -1,4 +1,10 @@
+import math
+import re
+from collections import UserDict
+from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pandas as pd
 import pytest
@@ -173,9 +179,118 @@ def test_generate_unified_report_skips_narrative_when_disabled() -> None:
     assert '<section id="narrative">' not in artifacts.html
 
 
-def test_single_period_report_narrative_and_quick_summary_use_evaluated_series() -> None:
-    from pathlib import Path
+@pytest.mark.parametrize(
+    ("config_name", "explicit_risk_free", "expected_months"),
+    [
+        pytest.param("demo.yml", False, 48, id="demo"),
+        pytest.param("demo.yml", True, 48, id="walk-forward-configured-cash"),
+        pytest.param("single_period.yml", True, 24, id="single-period-configured-cash"),
+    ],
+)
+def test_report_uses_engine_sharpe_and_volatility(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config_name: str,
+    explicit_risk_free: bool,
+    expected_months: int,
+) -> None:
+    from trend.cli import main
+    from trend.reporting.unified import _build_backtest
+    from trend_analysis.api import run_simulation
+    from trend_analysis.config import load_config
+    from trend_analysis.data import load_csv
 
+    root = Path(__file__).resolve().parents[1]
+    config_path = root / "config" / config_name
+    returns_path = root / "demo" / "demo_returns.csv"
+    if explicit_risk_free:
+        import yaml
+
+        config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        returns = pd.read_csv(returns_path, parse_dates=["Date"]).rename(
+            columns={"RF": "CashProxy"}
+        )
+        returns["CashProxy"] = (returns["Date"].dt.month + 4) / 1_000
+        returns_path = tmp_path / "returns.csv"
+        returns.to_csv(returns_path, index=False)
+        config_data["data"].update(
+            csv_path=str(returns_path), risk_free_column="CashProxy", allow_risk_free_fallback=False
+        )
+        config_path = tmp_path / "cash.yml"
+        config_path.write_text(yaml.safe_dump(config_data), encoding="utf-8")
+
+    cfg = load_config(config_path)
+    input_returns = load_csv(str(returns_path))
+    result = run_simulation(cfg, input_returns)
+    periods = result.details.get("period_results") or [result.details]
+    risk_free = pd.concat([period["risk_free_out_sample"] for period in periods])
+    assert len(risk_free) == expected_months
+    if explicit_risk_free:
+        input_cash = input_returns.set_index("Date")["CashProxy"].tz_localize(None)
+        assert risk_free.to_numpy() == pytest.approx(input_cash.loc[risk_free.index].to_numpy())
+        assert risk_free.gt(0).all() and risk_free.nunique() == 12
+    else:
+        assert risk_free.abs().gt(0).any()
+    stats = result.details["out_user_stats"]
+    backtest = _build_backtest(result).value
+    assert backtest is not None
+    assert backtest.metrics["sharpe_ratio"] == stats.sharpe
+    assert backtest.metrics["volatility"] == stats.vol
+    sharpe = f"{stats.sharpe:.2f}"
+    # Keep the fixture sensitive to the old report calculation after rounding.
+    monthly_returns = backtest.returns.fillna(0.0)
+    unadjusted_volatility = monthly_returns.std(ddof=0) * math.sqrt(12)
+    unadjusted_sharpe = monthly_returns.mean() * 12 / (unadjusted_volatility + 1e-12)
+    assert f"{unadjusted_sharpe:.2f}" != sharpe
+    volatility = f"{stats.vol:.1%}"
+    baseline_sharpe = f"{result.details['out_ew_stats'].sharpe:.2f}"
+
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "demo-report.html"
+    exports = tmp_path / "exports"
+    assert (
+        main(
+            [
+                "report",
+                "-c",
+                str(config_path),
+                "--output",
+                str(report_path),
+                "--out",
+                str(exports),
+                "--formats",
+                "csv",
+            ]
+        )
+        == 0
+    )
+    report_html = report_path.read_text(encoding="utf-8")
+    summary_html = report_html.partition('<section id="executive-summary">')[2].partition(
+        "</section>"
+    )[0]
+    baseline, summary = [], []
+    for bullet in re.findall(r"<li>(.*?)</li>", summary_html):
+        if bullet.startswith("Equal-weight baseline"):
+            baseline.append(bullet)
+        else:
+            summary.append(bullet)
+    narrative = report_html.partition('<section id="narrative">')[2].partition("</section>")[0]
+    export_narrative = "\n".join(pd.read_csv(exports / "analysis_narrative.csv")["Narrative"])
+
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(summary)) == [sharpe, sharpe]
+    assert any(f"realised volatility {volatility}" in bullet for bullet in summary)
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(baseline)) == [baseline_sharpe]
+    assert re.findall(r"\bSharpe ratio of (-?\d+\.\d+)", narrative) == [sharpe]
+    assert f"Annualised volatility was {volatility}" in narrative
+    assert re.findall(r"(-?\d+\.\d+) Sharpe\b", export_narrative) == [sharpe]
+
+
+@pytest.mark.parametrize(
+    "stats_format", ["engine", "mapping", "partial_attributes", "slots", "named_tuple", "sequence"]
+)
+def test_single_period_report_narrative_and_quick_summary_use_evaluated_series(
+    stats_format: str,
+) -> None:
     from trend.reporting.quick_summary import _extract_returns
     from trend.reporting.unified import _build_backtest
     from trend_analysis.api import run_simulation
@@ -191,6 +306,44 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series()
     expected = result.details["portfolio_user_weight"]
     expected_total = float((1.0 + expected).prod() - 1.0)
     expected_positive = int((expected > 0).sum())
+    assert result.details["risk_free_out_sample"].abs().gt(0).any()
+    stats = result.details["out_user_stats"]
+    expected_sharpe = f"{stats.sharpe:.2f}"
+    if stats_format == "mapping":
+        result.details["out_user_stats"] = UserDict(vars(stats))
+    elif stats_format == "partial_attributes":
+        result.details["out_user_stats"] = SimpleNamespace(
+            cagr=stats.cagr, vol=stats.vol, sharpe=stats.sharpe
+        )
+    elif stats_format == "slots":
+
+        @dataclass(slots=True)
+        class PortfolioStats:
+            cagr: float
+            vol: float
+            sharpe: float
+
+        result.details["out_user_stats"] = PortfolioStats(stats.cagr, stats.vol, stats.sharpe)
+    elif stats_format == "named_tuple":
+
+        class ReorderedPortfolioStats(NamedTuple):
+            sharpe: float
+            cagr: float
+            vol: float
+            sortino: float
+            max_drawdown: float
+            information_ratio: float
+
+        result.details["out_user_stats"] = ReorderedPortfolioStats(
+            stats.sharpe,
+            stats.cagr,
+            stats.vol,
+            stats.sortino,
+            stats.max_drawdown,
+            stats.information_ratio,
+        )
+    elif stats_format == "sequence":
+        result.details["out_user_stats"] = [stats.cagr, stats.vol, stats.sharpe]
 
     assert len(expected) == 24
     assert expected.index[0] == pd.Timestamp("2023-01-31")
@@ -204,15 +357,29 @@ def test_single_period_report_narrative_and_quick_summary_use_evaluated_series()
     assert backtest.returns.index[0] == pd.Timestamp("2023-01-31")
     assert backtest.returns.index[-1] == pd.Timestamp("2024-12-31")
     assert backtest.metrics["total_return"] == pytest.approx(expected_total, rel=1e-6)
+    assert backtest.metrics["sharpe_ratio"] == pytest.approx(stats.sharpe)
+    assert backtest.metrics["volatility"] == pytest.approx(stats.vol)
 
     artifacts = generate_unified_report(result, cfg, run_id="single-period", include_pdf=False)
     assert f"{expected_total:.1%}" in artifacts.html
     assert "285.4%" not in artifacts.html
+    portfolio_bullets = [
+        bullet
+        for bullet in artifacts.context["exec_summary"]
+        if bullet.startswith(("User-weight portfolio", "Portfolio compounded"))
+    ]
+    assert re.findall(r"\bSharpe (-?\d+\.\d+)", " ".join(portfolio_bullets)) == [
+        expected_sharpe,
+        expected_sharpe,
+    ]
+    assert f"Sharpe ratio of {expected_sharpe}." in artifacts.context["narrative"]
 
     narrative = extract_narrative_metrics(result.details)
     assert narrative["observations"] == "24"
     assert narrative["positive_months"] == str(expected_positive)
     assert narrative["out_total_return"] == f"{expected_total * 100:.2f}"
+    assert narrative["out_sharpe"] == expected_sharpe
+    assert narrative["out_volatility"] == f"{stats.vol * 100:.2f}"
 
     quick_returns = _extract_returns(result.details)
     assert len(quick_returns) == 24
@@ -251,6 +418,9 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
         for k, v in result.details.items()
         if k not in {"portfolio_user_weight", "portfolio_user_weight_combined"}
     }
+    ew_stats = ew_only_details["out_ew_stats"]
+    # The demo's weights produce similar stats, so give the stale user stats distinct values.
+    ew_only_details["out_user_stats"] = {"vol": 0.99, "sharpe": 9.99}
     ew_only_result = RunResult(
         metrics=result.metrics,
         details=ew_only_details,
@@ -260,8 +430,16 @@ def test_demo_walk_forward_report_evaluates_48_months_and_equal_weight_only_rend
     ew_backtest = _build_backtest(ew_only_result)
     assert ew_backtest.value is not None
     assert len(ew_backtest.value.returns) == 48
+    assert ew_backtest.value.metrics["volatility"] == ew_stats.vol
+    assert ew_backtest.value.metrics["sharpe_ratio"] == ew_stats.sharpe
     ew_artifacts = generate_unified_report(ew_only_result, cfg, run_id="ew-only", include_pdf=False)
     assert "Vol-Adj Trend Analysis Report" in ew_artifacts.html
+    assert any(
+        f"realised volatility {ew_stats.vol:.1%} and Sharpe {ew_stats.sharpe:.2f}." in bullet
+        for bullet in ew_artifacts.context["exec_summary"]
+    )
+    assert f"with a Sharpe ratio of {ew_stats.sharpe:.2f}." in ew_artifacts.context["narrative"]
+    assert extract_narrative_metrics(ew_only_details)["out_sharpe"] == f"{ew_stats.sharpe:.2f}"
 
     # Walk-forward period_count on result (absent from details) still picks stitched 48 months.
     attr_only_details = {

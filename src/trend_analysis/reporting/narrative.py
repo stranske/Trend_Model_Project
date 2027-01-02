@@ -11,7 +11,7 @@ from typing import OrderedDict as OrderedDictType
 import pandas as pd
 
 from trend_analysis.reporting.effective_window import effective_window_from_period_results
-from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
+from trend_analysis.reporting.portfolio_series import select_primary_portfolio_with_stats
 from trend_analysis.risk import PERIODS_PER_YEAR
 from trend_analysis.util.frequency import FREQUENCY_LABELS
 
@@ -288,30 +288,19 @@ def validate_narrative_quality(sections: Mapping[str, str]) -> list[NarrativeQua
     return issues
 
 
-def _coerce_stats(stats_obj: Any) -> dict[str, float | None]:
+def _coerce_stats(stats_obj: Any) -> Mapping[str, Any]:
     if stats_obj is None:
         return {}
-    if isinstance(stats_obj, tuple) and len(stats_obj) >= 6:
-        values = [float(val) if val is not None else float("nan") for val in stats_obj[:6]]
-        return {
-            "cagr": values[0],
-            "vol": values[1],
-            "sharpe": values[2],
-            "sortino": values[3],
-            "information_ratio": values[4],
-            "max_drawdown": values[5],
-        }
-    for attr in ("cagr", "vol", "sharpe", "sortino", "information_ratio", "max_drawdown"):
-        if not hasattr(stats_obj, attr):
-            return {}
-    return {
-        "cagr": getattr(stats_obj, "cagr"),
-        "vol": getattr(stats_obj, "vol"),
-        "sharpe": getattr(stats_obj, "sharpe"),
-        "sortino": getattr(stats_obj, "sortino"),
-        "information_ratio": getattr(stats_obj, "information_ratio"),
-        "max_drawdown": getattr(stats_obj, "max_drawdown"),
-    }
+    if isinstance(stats_obj, Mapping):
+        return stats_obj
+    fields = ("cagr", "vol", "sharpe", "sortino", "information_ratio", "max_drawdown")
+    if (
+        isinstance(stats_obj, Sequence)
+        and not isinstance(stats_obj, (str, bytes, bytearray))
+        and not hasattr(stats_obj, "_fields")
+    ):
+        return dict(zip(fields, stats_obj))
+    return {field: getattr(stats_obj, field, None) for field in fields}
 
 
 def _to_float(value: Any) -> float | None:
@@ -416,9 +405,10 @@ def extract_narrative_metrics(res: Mapping[str, Any]) -> dict[str, str]:
     out_df = out_df if isinstance(out_df, pd.DataFrame) else None
     weights = res.get("fund_weights")
     weights_map = weights if isinstance(weights, Mapping) else None
-    stats_obj = res.get("out_user_stats") or res.get("out_ew_stats")
+    port_series, stats_obj = select_primary_portfolio_with_stats(res)
+    if port_series is None:
+        stats_obj = res.get("out_user_stats") or res.get("out_ew_stats")
     stats = _coerce_stats(stats_obj)
-    port_series = select_primary_portfolio_series(res)
 
     total_return = _total_return(port_series)
     out_cagr = _to_float(stats.get("cagr"))

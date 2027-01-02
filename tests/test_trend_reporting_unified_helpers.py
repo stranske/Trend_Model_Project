@@ -84,11 +84,11 @@ def _build_result_with_details() -> tuple[SimpleNamespace, SimpleNamespace]:
         index=["CAGR", "Volatility", "Max Drawdown", "Sharpe", "Observations"],
     )
     details = {
-        "portfolio_equal_weight_combined": portfolio,
+        "portfolio_user_weight": portfolio,
         "risk_diagnostics": {"turnover": turnover, "final_weights": final_weights},
         "window_mode": "expanding",
         "window_size": 12,
-        "out_user_stats": SimpleNamespace(cagr=0.1, sharpe=0.8, max_drawdown=-0.2),
+        "out_user_stats": SimpleNamespace(cagr=0.1, vol=0.12, sharpe=0.8, max_drawdown=-0.2),
         "out_ew_stats": SimpleNamespace(cagr=0.05, sharpe=0.6),
         "selected_funds": ["FundA", "FundB", "FundC"],
         "performance_by_regime": regime_table,
@@ -143,9 +143,15 @@ def test_build_backtest_and_context_generation():
     assert backtest_result.diagnostic is None
     assert backtest.window_mode == "expanding"
     assert "total_return" in backtest.metrics
+    assert backtest.metrics["sharpe_ratio"] == pytest.approx(0.8)
+    assert backtest.metrics["volatility"] == pytest.approx(0.12)
 
     exec_summary = unified._build_exec_summary(result, backtest)
     assert any("out-of-sample" in item for item in exec_summary)
+    assert any(
+        "Equal-weight baseline recorded 5.0% CAGR with Sharpe 0.60" in item for item in exec_summary
+    )
+    assert any("realised volatility 12.0% and Sharpe 0.80" in item for item in exec_summary)
 
     params = unified._build_param_summary(config)
     keys = dict(params)
@@ -272,10 +278,17 @@ def test_periods_per_year_yearly_and_business(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_build_backtest_handles_fallback_portfolio():
+    from trend_analysis.reporting.narrative import (
+        build_narrative_sections,
+        extract_narrative_metrics,
+    )
+
     fallback_series = pd.Series([0.01, -0.02, 0.015], index=[0, 1, 2])
     details = {
         "portfolio": fallback_series,
         "risk_diagnostics": {"turnover": [0.05, 0.02]},
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.25, "sharpe": 0.2},
     }
     result = SimpleNamespace(details=details, portfolio=None)
 
@@ -285,6 +298,105 @@ def test_build_backtest_handles_fallback_portfolio():
     assert backtest_result.diagnostic is None
     assert backtest.calendar.empty
     assert backtest.turnover.empty is False
+    assert "sharpe_ratio" not in backtest.metrics
+    assert "volatility" not in backtest.metrics
+    metrics = extract_narrative_metrics(details)
+    assert metrics["out_sharpe"] == "N/A"
+    assert metrics["out_volatility"] == "N/A"
+    assert metrics["observations"] == "3"
+    assert float(metrics["out_total_return"]) == pytest.approx(
+        ((1 + fallback_series).prod() - 1) * 100, abs=0.005
+    )
+    assert "N/A Sharpe" in build_narrative_sections(details)["executive_summary"]
+
+
+@pytest.mark.parametrize(
+    ("series_key", "period_count"),
+    [("portfolio_user_weight_combined", 0), ("portfolio_user_weight", 2)],
+)
+def test_backtest_and_narrative_omit_stats_for_a_different_sample(series_key, period_count):
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    details = {
+        series_key: pd.Series([0.01, -0.02, 0.015]),
+        "period_count": period_count,
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    assert "sharpe_ratio" not in backtest.metrics
+    assert "volatility" not in backtest.metrics
+    assert extract_narrative_metrics(details)["out_sharpe"] == "N/A"
+
+
+def test_backtest_accepts_stitched_stats_for_a_one_period_walk_forward():
+    returns = pd.Series([0.01, -0.02, 0.015])
+    details = {
+        "portfolio_user_weight_combined": returns,
+        "period_results": [{"portfolio_user_weight": returns}],
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    assert backtest.metrics["sharpe_ratio"] == 0.8
+    assert backtest.metrics["volatility"] == 0.12
+
+
+def test_reconstructed_equal_weight_portfolio_matches_baseline_stats():
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    returns = pd.DataFrame({"A": [0.10, 0.01, 0.04], "B": [0.02, -0.03, 0.02]})
+    details = {
+        "out_sample_scaled": returns,
+        "ew_weights": {"A": 0.5, "B": 0.5},
+        "cash_weight": 0.5,
+        "risk_free_out_sample": pd.Series([0.01, 0.02, 0.01]),
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.09, "sharpe": 0.3},
+    }
+    backtest = unified._build_backtest(SimpleNamespace(details=details)).value
+
+    assert backtest is not None
+    expected = returns.mean(axis=1)
+    pd.testing.assert_series_equal(backtest.returns, expected)
+    assert backtest.metrics["sharpe_ratio"] == 0.3
+    narrative = extract_narrative_metrics(details)
+    assert narrative["out_sharpe"] == "0.30"
+    assert float(narrative["out_total_return"]) == pytest.approx(
+        ((1 + expected).prod() - 1) * 100, abs=0.005
+    )
+
+
+def test_reconstructed_portfolio_omits_stats_when_weights_fall_back_to_equal():
+    from trend_analysis.reporting.narrative import extract_narrative_metrics
+
+    returns = pd.DataFrame({"A": [0.10, 0.01, 0.04], "B": [0.02, -0.03, 0.02]})
+    risk_free = pd.Series([0.01, 0.02, 0.01])
+    details = {
+        "out_sample_scaled": returns,
+        "fund_weights": {"A": 0.0, "B": 0.0},
+        "cash_weight": 0.5,
+        "risk_free_out_sample": risk_free,
+        "out_user_stats": {"vol": 0.12, "sharpe": 0.8},
+        "out_ew_stats": {"vol": 0.09, "sharpe": 0.3},
+    }
+    result = SimpleNamespace(details=details)
+    backtest = unified._build_backtest(result).value
+
+    assert backtest is not None
+    pd.testing.assert_series_equal(backtest.returns, returns.mean(axis=1) + 0.5 * risk_free)
+    assert "volatility" not in backtest.metrics
+    assert "sharpe_ratio" not in backtest.metrics
+    assert (
+        "with realised volatility — and Sharpe —"
+        in unified._build_exec_summary(result, backtest)[-1]
+    )
+    assert "with a Sharpe ratio of —" in unified._narrative(backtest)
+    narrative = extract_narrative_metrics(details)
+    assert narrative["out_volatility"] == "N/A"
+    assert narrative["out_sharpe"] == "N/A"
 
 
 def test_build_backtest_returns_diagnostic_for_empty_series():
