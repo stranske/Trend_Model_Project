@@ -175,7 +175,6 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
 )
 def test_ensure_dataframe_reports_gap_for_configured_monthly_cadence(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     frequency: str,
     dates: list[str],
     missing_month: str,
@@ -185,13 +184,6 @@ def test_ensure_dataframe_reports_gap_for_configured_monthly_cadence(
     csv_path = tmp_path / "prices.csv"
     pd.DataFrame({"Date": dates, "Fund": [100.0] * len(dates)}).to_csv(csv_path, index=False)
     config = _make_config(data={"frequency": frequency})
-
-    def raise_cadence_error(_path: str, **_kwargs: object) -> pd.DataFrame:
-        raise trend_cli.MarketDataValidationError(
-            "Unable to infer a stable cadence from price data"
-        )
-
-    monkeypatch.setattr(trend_cli, "load_csv", raise_cadence_error)
 
     with pytest.raises(
         trend_cli.TrendCLIError, match=rf"First gap at period {missing_month}"
