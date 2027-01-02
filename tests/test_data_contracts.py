@@ -76,6 +76,7 @@ def test_validate_prices_detects_mixed_frequency() -> None:
     [
         ("ME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("ME", ["2024-01-31", "2024-03-29", "2024-05-31"], "2024-02"),
+        ("ME", ["2024-01-01", "2024-03-01", "2024-05-01"], "2024-02"),
         ("BME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("2ME", ["2024-01-31", "2024-05-31", "2024-09-30"], "2024-03"),
         ("2ME", ["2024-03-29", "2024-07-31", "2024-11-29"], "2024-05"),
@@ -85,6 +86,7 @@ def test_validate_prices_detects_mixed_frequency() -> None:
     ids=[
         "calendar-month-end",
         "business-month-end",
+        "calendar-month-start-observations",
         "business-month-end-expected",
         "two-month-cadence",
         "two-month-cadence-business-month-end",
@@ -308,6 +310,7 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     [
         ("2ME", ["2024-01-31", "2024-03-31", "2024-07-31"], "2024-05"),
         ("2ME", ["2024-01-31", "2024-03-29", "2024-07-31", "2024-09-30"], "2024-05"),
+        ("2MS", ["2024-01-01", "2024-03-29", "2024-07-01", "2024-09-01"], "2024-05"),
         ("2BME", ["2024-06-30", "2024-08-31", "2024-12-31", "2025-02-28"], "2024-10"),
         ("2ME", ["2025-11-30", "2026-01-30", "2026-05-29", "2026-07-31"], "2026-03"),
         ("2ME", ["2024-09-30", "2024-11-29", "2025-03-31", "2025-05-30"], "2025-01"),
@@ -317,6 +320,7 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
     ids=[
         "aligned",
         "business-month-end",
+        "month-start-cadence-with-off-anchor-observation",
         "calendar-month-end-after-business-anchor",
         "both-gap-neighbours-off-anchor",
         "year-rollover",
