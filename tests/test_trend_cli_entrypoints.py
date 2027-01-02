@@ -152,12 +152,20 @@ def test_ensure_dataframe_surfaces_contracts_gap_message_for_missing_month(
     assert "2024-03-31" in message
 
 
+@pytest.mark.parametrize(
+    "march_observation",
+    [
+        pytest.param("2024-03-31", id="calendar-month-end"),
+        pytest.param("2024-03-29", id="business-month-end"),
+    ],
+)
 def test_run_reports_missing_month_for_regular_two_month_observations(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], march_observation: str
 ) -> None:
     csv_path = tmp_path / "prices.csv"
     csv_path.write_text(
-        "Date,Fund\n2024-01-31,100\n2024-03-31,101\n2024-05-31,102\n", encoding="utf-8"
+        f"Date,Fund\n2024-01-31,100\n{march_observation},101\n2024-05-31,102\n",
+        encoding="utf-8",
     )
     config_path = tmp_path / "config.yml"
     config = yaml.safe_load(DEFAULTS.with_name("demo.yml").read_text(encoding="utf-8"))
@@ -168,23 +176,34 @@ def test_run_reports_missing_month_for_regular_two_month_observations(
     assert trend_cli.main(["run", "--config", str(config_path)]) == 2
     assert (
         "First gap at period 2024-02 (prior observation 2024-01-31T00:00:00+00:00, "
-        "next observation 2024-03-31T00:00:00+00:00)." in capsys.readouterr().err
+        f"next observation {march_observation}T00:00:00+00:00)." in capsys.readouterr().err
     )
 
 
-def test_ensure_dataframe_reports_two_month_gap_after_business_month_end(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "last_observation",
+    [
+        pytest.param("2024-09-30", id="single-gap"),
+        pytest.param("2024-11-29", id="two-gaps"),
+    ],
+)
+def test_ensure_dataframe_reports_first_two_month_gap_after_business_month_end(
+    tmp_path: Path, last_observation: str
+) -> None:
     csv_path = tmp_path / "prices.csv"
     csv_path.write_text(
-        "Date,Fund\n2024-01-31,100\n2024-03-29,101\n2024-07-31,102\n2024-09-30,103\n",
+        f"Date,Fund\n2024-01-31,100\n2024-03-29,101\n2024-07-31,102\n{last_observation},103\n",
         encoding="utf-8",
     )
     config = _make_config(data={"frequency": "2ME"})
 
-    with pytest.raises(trend_cli.TrendCLIError, match=r"First gap at period 2024-05") as exc:
+    with pytest.raises(trend_cli.TrendCLIError) as exc:
         trend_cli._ensure_dataframe(csv_path, config=config)
 
-    assert "prior observation 2024-03-29T" in str(exc.value)
-    assert "next observation 2024-07-31T" in str(exc.value)
+    assert (
+        "First gap at period 2024-05 (prior observation 2024-03-29T00:00:00+00:00, "
+        "next observation 2024-07-31T00:00:00+00:00)." in str(exc.value)
+    )
 
 
 def test_ensure_dataframe_infers_monthly_gap_without_freq_keyword(
