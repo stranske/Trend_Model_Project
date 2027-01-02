@@ -474,7 +474,7 @@ def test_render_validate_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stub3.info_messages[-1] == "warn-one"
 
 
-def test_render_run_failure_and_provenance_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_render_run_failure_then_provenance_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     page, stub = _setup_render(monkeypatch)
     monkeypatch.setattr(page, "load_scenario", lambda _n: _scenario())
 
@@ -494,7 +494,13 @@ def test_render_run_failure_and_provenance_fallback(monkeypatch: pytest.MonkeyPa
     assert stub.error_messages[-1] == "Simulation failed."
     assert stub.session_state[page.MC_LAST_ERROR_KEY] == "run-boom"
     assert stub.write_calls[-1] == "run-boom"
+    # a failed run drops the earlier results instead of rendering them
+    assert captured == {}
+    assert stub.session_state[page.MC_RESULTS_KEY] is None
     # provenance fallback: stored results without provenance string uses local provenance
+    stub.session_state[page.MC_RESULTS_KEY] = {"results_frame": pd.DataFrame({"a": [1]})}
+    stub.button_responses = [False, False]
+    page.render()
     assert captured["kwargs"]["provenance"].startswith("Monte Carlo provenance:")
 
 

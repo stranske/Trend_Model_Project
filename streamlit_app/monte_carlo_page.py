@@ -596,6 +596,12 @@ def _clear_last_error_state() -> None:
     st.session_state[MC_LAST_ERROR_CONTEXT_KEY] = None
 
 
+def _clear_results_state() -> None:
+    st.session_state[MC_RESULTS_KEY] = None
+    st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
+    st.session_state.pop("_mc_download_snapshot", None)
+
+
 def _record_last_error_context(
     *,
     signature: tuple[Any, ...] | None,
@@ -624,9 +630,7 @@ def _render_no_usable_results_error(
         return None
     summary_error, details = failure
     if clear_session or st.session_state.get(MC_RESULTS_KEY) is results:
-        st.session_state[MC_RESULTS_KEY] = None
-        st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
-        st.session_state.pop("_mc_download_snapshot", None)
+        _clear_results_state()
     st.session_state[MC_LAST_ERROR_KEY] = summary_error
     st.session_state[MC_LAST_ERROR_DETAILS_KEY] = list(details)
     _record_last_error_context(
@@ -901,6 +905,13 @@ def _render_results(
     filtered_results = _filter_results_by_fold(results_frame, fold_selection)
     if filtered_results.empty:
         st.warning("No results available for the selected fold.")
+        return
+    # The run-level check above passes when any other fold is usable.
+    if _usable_results_row_count(filtered_results) == 0:
+        st.warning("No usable results for the selected fold.")
+        with st.expander("Details"):
+            for message in _extract_failed_evaluation_details(filtered_results):
+                st.write(message)
         return
 
     from streamlit_app.components import mc_plots, mc_tables
@@ -1348,6 +1359,7 @@ def render() -> None:
                     "warnings": [],
                     "ok": False,
                 }
+            _clear_results_state()
             summary_error = blocking_errors[0]
             st.session_state[MC_LAST_ERROR_KEY] = summary_error
             rendered_messages = [
@@ -1397,11 +1409,12 @@ def render() -> None:
                     st.success("Simulation completed.")
             except _RunCancelled:
                 st.warning("Simulation cancelled.")
-                st.session_state[MC_RESULTS_KEY] = None
-                st.session_state[MC_RESULTS_PROVENANCE_KEY] = None
-                st.session_state.pop("_mc_download_snapshot", None)
+                _clear_results_state()
             except Exception as exc:
                 st.error("Simulation failed.")
+                # Stored results take precedence over error replay on the next rerender,
+                # so an earlier run's exports must not outlive this failure.
+                _clear_results_state()
                 st.session_state[MC_LAST_ERROR_KEY] = str(exc)
                 st.session_state[MC_LAST_ERROR_DETAILS_KEY] = None
                 _record_last_error_context(
