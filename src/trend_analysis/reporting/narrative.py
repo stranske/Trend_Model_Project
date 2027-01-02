@@ -10,7 +10,9 @@ from typing import OrderedDict as OrderedDictType
 
 import pandas as pd
 
-from trend_analysis.reporting.effective_window import effective_window_from_period_results
+from trend_analysis.reporting.effective_window import (
+    effective_window_from_period_results,
+)
 from trend_analysis.reporting.portfolio_series import select_primary_portfolio_series
 from trend_analysis.risk import PERIODS_PER_YEAR
 from trend_analysis.util.frequency import FREQUENCY_LABELS
