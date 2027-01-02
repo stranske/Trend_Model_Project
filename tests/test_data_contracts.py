@@ -79,6 +79,7 @@ def test_validate_prices_detects_mixed_frequency() -> None:
         ("BME", ["2024-01-31", "2024-03-31", "2024-05-31"], "2024-02"),
         ("2ME", ["2024-01-31", "2024-05-31", "2024-09-30"], "2024-03"),
         ("2ME", ["2024-03-29", "2024-07-31", "2024-11-29"], "2024-05"),
+        ("M", ["2024-11-29", "2025-01-31", "2025-03-31"], "2024-12"),
     ],
     ids=[
         "calendar-month-end",
@@ -86,6 +87,7 @@ def test_validate_prices_detects_mixed_frequency() -> None:
         "business-month-end-expected",
         "two-month-cadence",
         "two-month-cadence-business-month-end",
+        "legacy-month-end-across-year-end",
     ],
 )
 def test_validate_prices_rejects_regular_gaps_in_monthly_data(
@@ -307,6 +309,7 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
         ("2ME", ["2025-11-30", "2026-01-30", "2026-05-29", "2026-07-31"], "2026-03"),
         ("2ME", ["2024-09-30", "2024-11-29", "2025-03-31", "2025-05-30"], "2025-01"),
         ("3ME", ["2024-05-31", "2024-08-30", "2025-02-28", "2025-05-31"], "2024-11"),
+        ("2M", ["2025-12-31", "2026-02-27", "2026-05-29", "2026-07-31"], "2026-04"),
     ],
     ids=[
         "aligned",
@@ -314,6 +317,7 @@ def test_coerce_to_utc_converts_existing_timezones() -> None:
         "both-gap-neighbours-off-anchor",
         "year-rollover",
         "three-month-cadence",
+        "legacy-two-month-cadence-one-month-late",
     ],
 )
 def test_validate_prices_multi_month_gap_detection(
