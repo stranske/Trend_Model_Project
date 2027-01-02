@@ -1555,6 +1555,98 @@ def test_mixed_run_with_failed_and_usable_strategies_shows_usable_results(
     assert stub.downloads
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected_error"),
+    [
+        ("raised", "Simulation failed."),
+        ("blocked", "Simulation blocked by validation: RF column missing"),
+    ],
+)
+def test_failed_rerun_replaces_previous_results_with_latest_error(
+    monkeypatch: pytest.MonkeyPatch, failure: str, expected_error: str
+) -> None:
+    page, stub = _load_page(monkeypatch)
+    monkeypatch.setattr(
+        page,
+        "list_scenarios",
+        lambda **_kwargs: [
+            ScenarioRegistryEntry(
+                name="macro",
+                path=Path("config/scenarios/monte_carlo/example.yml"),
+                description="Macro scenario",
+                tags=("macro",),
+            )
+        ],
+    )
+    monkeypatch.setattr(page, "load_scenario", lambda name: _make_scenario(name))
+
+    fail_next = {"raised": False, "blocked": False}
+
+    class FlakyRunner:
+        def __init__(self, _scenario: MonteCarloScenario, **_kwargs: Any) -> None:
+            return None
+
+        def run(self, **_kwargs: Any) -> DummyResults:
+            if fail_next["raised"]:
+                raise RuntimeError("boom during rerun")
+            return _sample_results()
+
+    monkeypatch.setattr(page, "MonteCarloRunner", FlakyRunner)
+    monkeypatch.setattr(
+        page,
+        "_risk_free_run_blocking_errors",
+        lambda *_args, **_kwargs: ["RF column missing"] if fail_next["blocked"] else [],
+    )
+
+    stub.button_responses = [True, False]
+    page.render()
+    assert stub.downloads
+    assert "_mc_download_snapshot" in stub.session_state
+
+    # The second run fails, then Streamlit rerenders without another click.
+    fail_next[failure] = True
+    for run_clicked in (True, False):
+        stub.error_messages.clear()
+        stub.downloads.clear()
+        stub.button_responses = [run_clicked, False]
+        page.render()
+
+        assert stub.error_messages == [expected_error]
+        assert stub.downloads == []
+        assert stub.session_state.get(page.MC_RESULTS_KEY) is None
+        assert stub.session_state.get(page.MC_RESULTS_PROVENANCE_KEY) is None
+        assert "_mc_download_snapshot" not in stub.session_state
+
+
+def test_diagnostic_only_fold_in_mixed_run_shows_reason_not_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, stub = _load_page(monkeypatch)
+    frame = _unequal_fold_results_frame()
+    frame["reason_code"] = [None, None, "PIPELINE_NO_FUNDS_SELECTED", "PIPELINE_NO_FUNDS_SELECTED"]
+    metric_columns = ["sharpe", "max_drawdown", "terminal_wealth"]
+    frame.loc[frame["fold_id"] == 2, metric_columns] = float("nan")
+    results = DummyResults(results_frame=frame, nav_paths=_sample_results().nav_paths)
+    stub.session_state[page.MC_RESULTS_KEY] = results
+
+    page._render_results(results, fold_selection="Fold 2")
+
+    assert stub.warning_messages == ["No usable results for the selected fold."]
+    assert "A: PIPELINE_NO_FUNDS_SELECTED" in stub.write_calls
+    assert not stub.dataframes
+    assert not stub.plotly_calls
+    assert not stub.downloads
+    # The run itself succeeded, so its other fold must stay available.
+    assert stub.session_state[page.MC_RESULTS_KEY] is results
+    assert stub.session_state.get(page.MC_LAST_ERROR_KEY) is None
+
+    page._render_results(results, fold_selection="Fold 1")
+
+    assert stub.dataframes
+    assert stub.plotly_calls
+    assert stub.downloads
+
+
 def test_cancel_button_sets_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     page, stub = _load_page(monkeypatch)
 
